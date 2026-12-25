@@ -51,6 +51,7 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   const raw = (match.minute || match.statusText || "").replace(/'/g, "").trim();
   if (match.sport && match.sport !== "football") return raw;
   if (halted(match) || match.state !== "in") return raw === "HT" ? "中场" : raw;
+  if (match.period >= 5 || /点球|^点$|Pen|PSO/i.test(`${match.statusText || ""} ${match.minute || ""}`)) return "点球";
   if ((!raw || !/^\d/.test(raw)) && match.state === "in") {
     const kick = Date.parse(match.kickoff);
     if (Number.isFinite(kick)) {

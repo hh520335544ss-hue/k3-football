@@ -132,6 +132,7 @@ export function StadiumPitch({
   live = false,
   halftime = false,
   halted = false,
+  goalBurst = false,
 }: {
   side: "home" | "away" | "mid";
   phase: PitchPhase;
@@ -143,6 +144,7 @@ export function StadiumPitch({
   halted?: boolean;
   homeLogo?: string;
   awayLogo?: string;
+  goalBurst?: boolean;
 }) {
   const moving = live && !halftime && !halted;
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -153,12 +155,26 @@ export function StadiumPitch({
   const dangerRef = useRef<SVGGElement | null>(null);
   const chevronRefs = useRef<Array<SVGGElement | null>>([]);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const netHomeRef = useRef<SVGGElement | null>(null);
+  const netAwayRef = useRef<SVGGElement | null>(null);
   const passRef = useRef({ from: { u: 0.5, v: 0.5 }, to: { u: 0.56, v: 0.48 }, start: 0, seq: 1 });
   const ballRefState = useRef<Point>({ u: 0.5, v: 0.5 });
+  const goalFlight = useRef({ active: false, start: 0, from: { u: 0.5, v: 0.5 }, hit: false });
   const zone = useMemo(() => zoneFor(side, phase, cornerNear), [side, phase, cornerNear]);
-  const label = phaseLabel(phase, actionLabel, live, halted, halftime);
+  const scoring = Boolean(goalBurst);
+  const label = scoring ? "进球" : phaseLabel(phase, actionLabel, live, halted, halftime);
   const attackName = side === "mid" ? "双方" : shortName(teamName || (side === "home" ? "主队" : "客队"));
   const dangerOn = moving && dangerPhase(phase, side);
+
+  useEffect(() => {
+    if (!scoring) {
+      goalFlight.current = { active: false, start: 0, from: ballRefState.current, hit: false };
+      netHomeRef.current?.classList.remove("hit");
+      netAwayRef.current?.classList.remove("hit");
+      return;
+    }
+    goalFlight.current = { active: true, start: performance.now(), from: ballRefState.current, hit: false };
+  }, [scoring, side]);
 
   useEffect(() => {
     passRef.current = {
@@ -178,7 +194,16 @@ export function StadiumPitch({
       let ball = ballRefState.current;
       let lineOpacity = 0;
       let pulseT = -1;
-      if (moving && !reduce) {
+      if (scoring && !reduce) {
+        const flight = goalFlight.current;
+        const target = side === "away" ? { u: 0.035, v: 0.5 } : { u: 0.965, v: 0.5 };
+        const t = easeOut(clamp((now - flight.start) / 720, 0, 1));
+        ball = { u: lerp(flight.from.u, target.u, t), v: lerp(flight.from.v, target.v, t) };
+        if (t >= 1 && !flight.hit) {
+          flight.hit = true;
+          (side === "away" ? netAwayRef : netHomeRef).current?.classList.add("hit");
+        }
+      } else if (moving && !reduce) {
         const elapsed = now - pass.start;
         if (elapsed <= PASS_MS) {
           const t = easeOut(clamp(elapsed / PASS_MS, 0, 1));
@@ -240,13 +265,15 @@ export function StadiumPitch({
       });
       if (cardRef.current) {
         const placeBelow = ball.v < 0.46;
-        const card = iso(
-          clamp(ball.u + (side === "away" ? 0.1 : -0.1), 0.2, 0.8),
-          clamp(placeBelow ? ball.v + 0.22 : ball.v - 0.2, 0.34, 0.78),
-        );
+        const card = scoring
+          ? iso(side === "away" ? 0.22 : 0.78, 0.28)
+          : iso(
+            clamp(ball.u + (side === "away" ? 0.1 : -0.1), 0.2, 0.8),
+            clamp(placeBelow ? ball.v + 0.22 : ball.v - 0.2, 0.34, 0.78),
+          );
         cardRef.current.style.left = `${((card.x / VIEW.width) * 100).toFixed(2)}%`;
         cardRef.current.style.top = `${((card.y / VIEW.height) * 100).toFixed(2)}%`;
-        cardRef.current.style.transform = placeBelow ? "translate(-50%, 14%)" : "translate(-50%, -118%)";
+        cardRef.current.style.transform = scoring || !placeBelow ? "translate(-50%, -118%)" : "translate(-50%, 14%)";
       }
       const svg = svgRef.current;
       if (svg) {
@@ -257,11 +284,11 @@ export function StadiumPitch({
         svg.setAttribute("data-halted", halted || halftime || !live ? "1" : "0");
         svg.setAttribute("data-pass", String(pass.seq));
       }
-      if (moving && !reduce) frame = requestAnimationFrame(paint);
+      if ((moving || scoring) && !reduce) frame = requestAnimationFrame(paint);
     };
     frame = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(frame);
-  }, [phase, side, zone, moving, halted, halftime, live]);
+  }, [phase, side, zone, moving, halted, halftime, live, scoring]);
 
   const seed = iso(0.5, 0.5);
   const center = iso(0.5, 0.5);
@@ -333,8 +360,14 @@ export function StadiumPitch({
           <path d={ellipsePath(0.885, 0.5, 0.012, 0.02)} />
         </g>
         <text className="pitch-watermark" x={center.x} y={center.y + 14} textAnchor="middle">K3足球</text>
-        <rect x={goalAway.x - 8} y={goalAway.y - 28} width="10" height="56" rx="2" fill="none" stroke={LINE} strokeWidth="2.4" />
-        <rect x={goalHome.x - 2} y={goalHome.y - 28} width="10" height="56" rx="2" fill="none" stroke={LINE} strokeWidth="2.4" />
+        <g ref={netAwayRef} className="pitch-goal-net">
+          <rect x={goalAway.x - 8} y={goalAway.y - 28} width="10" height="56" rx="2" fill="none" stroke={LINE} strokeWidth="2.4" />
+          <path d={`M${goalAway.x - 6} ${goalAway.y - 24} L${goalAway.x + 1} ${goalAway.y + 24} M${goalAway.x - 2} ${goalAway.y - 24} L${goalAway.x - 5} ${goalAway.y + 24}`} stroke="rgba(236,253,245,0.55)" strokeWidth="1.2" />
+        </g>
+        <g ref={netHomeRef} className="pitch-goal-net">
+          <rect x={goalHome.x - 2} y={goalHome.y - 28} width="10" height="56" rx="2" fill="none" stroke={LINE} strokeWidth="2.4" />
+          <path d={`M${goalHome.x} ${goalHome.y - 24} L${goalHome.x + 7} ${goalHome.y + 24} M${goalHome.x + 6} ${goalHome.y - 24} L${goalHome.x + 1} ${goalHome.y + 24}`} stroke="rgba(236,253,245,0.55)" strokeWidth="1.2" />
+        </g>
 
         {[0, 1, 2].map((index) => (
           <g
@@ -371,11 +404,11 @@ export function StadiumPitch({
           <circle r="2.4" fill="#FFF7AE" />
         </g>
       </svg>
-      <div ref={cardRef} className={`pitch-status-card side-${side}`} data-phase={label}>
+      <div ref={cardRef} className={`pitch-status-card side-${side}${scoring ? " goal" : ""}`} data-phase={label}>
         <i className="pitch-status-gold" />
         <div>
           <em>{attackName}</em>
-          <b>{label}</b>
+          <b>{scoring ? `${attackName} · 进球` : label}</b>
         </div>
       </div>
     </>

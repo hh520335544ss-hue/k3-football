@@ -7,7 +7,10 @@ import { ChatRoom, GiftComboBanner, PitchDanmaku, latestGift, loadDanmakuPref, s
 import { ModelBoard } from "@/components/ModelBoard";
 import { OddsBoard } from "@/components/OddsBoard";
 import { StadiumPitch } from "@/components/StadiumPitch";
+import { GoalCelebration, type GoalCelebrationPayload } from "@/components/GoalCelebration";
+import { PenaltyTracker } from "@/components/PenaltyTracker";
 import { TeamCrest } from "@/components/SportArt";
+import { playGoalWhistle } from "@/lib/alert-audio";
 import { safeFetchJson } from "@/lib/safe-fetch";
 import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
@@ -73,6 +76,8 @@ export function MatchDetailView({
   watchedLive = [],
   flashIds = {},
   onOpenMatch,
+  soundOn = true,
+  goalPopup = true,
 }: {
   match: Match | MatchDetail;
   starred: boolean;
@@ -90,17 +95,24 @@ export function MatchDetailView({
   watchedLive?: Match[];
   flashIds?: Record<string, string>;
   onOpenMatch?: (match: Match) => void;
+  soundOn?: boolean;
+  goalPopup?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("live");
   const [pill, setPill] = useState<LivePill>("events");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [danmaku, setDanmaku] = useState(true);
-  const [cleanWatch, setCleanWatch] = useState(false);
+  const [cleanWatch, setCleanWatch] = useState(() => (typeof window === "undefined" ? false : loadCleanWatchPref()));
   const [speedMode, setSpeedMode] = useState(false);
   const [watchCollapsed, setWatchCollapsed] = useState(false);
   const [picked, setPicked] = useState<LineupPlayer | null>(null);
   const [pickedSide, setPickedSide] = useState<"home" | "away" | null>(null);
   const [giftBanner, setGiftBanner] = useState<ChatMessage | null>(null);
+  const [celebration, setCelebration] = useState<GoalCelebrationPayload | null>(null);
+  const [goalBurst, setGoalBurst] = useState(false);
+  const [goalSide, setGoalSide] = useState<"home" | "away">("home");
+  const scoreSeen = useRef("");
+  const goalTimer = useRef(0);
   const seenGift = useRef<string>("");
   const giftTimer = useRef<number>(0);
   const detail = match as MatchDetail;
@@ -148,7 +160,57 @@ export function MatchDetailView({
     giftTimer.current = window.setTimeout(() => setGiftBanner(null), 4600);
   }, [chatMessages]);
 
-  useEffect(() => () => window.clearTimeout(giftTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(giftTimer.current);
+    window.clearTimeout(goalTimer.current);
+  }, []);
+
+  const fireGoal = (side: "home" | "away", penalty = false) => {
+    const team = side === "away" ? match.away : match.home;
+    setGoalSide(side);
+    const score = penalty && match.penaltyHome != null && match.penaltyAway != null
+      ? `${match.penaltyHome} : ${match.penaltyAway}`
+      : `${match.home.score ?? 0} : ${match.away.score ?? 0}`;
+    setGoalBurst(true);
+    window.clearTimeout(goalTimer.current);
+    goalTimer.current = window.setTimeout(() => setGoalBurst(false), 2800);
+    if (cleanWatch || goalPopup === false) return;
+    setCelebration({
+      teamName: team.nameZh,
+      logo: team.logo,
+      score,
+      penalty,
+    });
+    telegramHaptic("success");
+    if (soundOn) {
+      try { playGoalWhistle(); } catch { /* autoplay may be blocked until a tap */ }
+    }
+  };
+
+  useEffect(() => {
+    const stamp = `${match.id}|${match.home.score ?? ""}|${match.away.score ?? ""}|${match.penaltyHome ?? ""}|${match.penaltyAway ?? ""}`;
+    const previous = scoreSeen.current;
+    scoreSeen.current = stamp;
+    if (!previous || !previous.startsWith(`${match.id}|`)) return;
+    const [, prevHome, prevAway, prevPenHome, prevPenAway] = previous.split("|");
+    const home = match.home.score ?? 0;
+    const away = match.away.score ?? 0;
+    const penHome = match.penaltyHome;
+    const penAway = match.penaltyAway;
+    if (penHome != null && prevPenHome !== "" && penHome > Number(prevPenHome)) fireGoal("home", true);
+    else if (penAway != null && prevPenAway !== "" && penAway > Number(prevPenAway)) fireGoal("away", true);
+    else if (prevHome !== "" && home > Number(prevHome)) fireGoal("home");
+    else if (prevAway !== "" && away > Number(prevAway)) fireGoal("away");
+  }, [match.id, match.home.score, match.away.score, match.penaltyHome, match.penaltyAway, cleanWatch, goalPopup, soundOn]);
+
+  useEffect(() => {
+    const onPreview = (event: Event) => {
+      const detail = (event as CustomEvent<{ side?: "home" | "away"; penalty?: boolean }>).detail || {};
+      fireGoal(detail.side === "away" ? "away" : "home", Boolean(detail.penalty));
+    };
+    window.addEventListener("k3-preview-goal", onPreview);
+    return () => window.removeEventListener("k3-preview-goal", onPreview);
+  }, [match.id, match.home.nameZh, match.away.nameZh, match.home.score, match.away.score, match.penaltyHome, match.penaltyAway, cleanWatch, goalPopup, soundOn]);
 
   const openPlayer = (player: LineupPlayer, side: "home" | "away") => {
     const pid = player.id || player.aid || "";
@@ -194,7 +256,8 @@ export function MatchDetailView({
       <PitchHeader
         match={match}
         starred={starred}
-        phase={phase}
+        phase={goalBurst ? { phase: "进球", side: goalSide } : phase}
+        goalBurst={goalBurst}
         danmaku={showDanmaku}
         cleanWatch={cleanWatch}
         speedMode={speedMode}
@@ -288,6 +351,10 @@ export function MatchDetailView({
       </div>
       {picked && pickedSide && typeof document !== "undefined" ? createPortal(
         <PlayerSheet match={detail} player={picked} side={pickedSide} onClose={closePlayer} />,
+        document.body,
+      ) : null}
+      {celebration && typeof document !== "undefined" ? createPortal(
+        <GoalCelebration payload={celebration} onDone={() => setCelebration(null)} />,
         document.body,
       ) : null}
     </div>
@@ -408,6 +475,7 @@ function PitchHeader({
   match,
   starred,
   phase,
+  goalBurst = false,
   danmaku,
   cleanWatch,
   speedMode,
@@ -423,6 +491,7 @@ function PitchHeader({
   match: Match;
   starred: boolean;
   phase: { phase: PitchPhase; side: "home" | "away" | "mid" };
+  goalBurst?: boolean;
   danmaku: boolean;
   cleanWatch: boolean;
   speedMode: boolean;
@@ -466,7 +535,7 @@ function PitchHeader({
           </div>
           <div className="pitch-center">
             <span className={match.state === "other" && /^(中断|腰斩|暂停)$/.test(match.statusText || "") ? "status stop" : undefined}>{status} {ht}</span>
-            <strong>{boardScoreText(match, true)}</strong>
+            <strong className={goalBurst ? "goal-score" : undefined}>{boardScoreText(match, true)}</strong>
             {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
           </div>
           <div className="pitch-team">
@@ -498,7 +567,9 @@ function PitchHeader({
           halted={match.state !== "in" || isHalftimeMatch(match) || /^(中断|腰斩|暂停)$/.test(match.statusText || "")}
           homeLogo={match.home.logo}
           awayLogo={match.away.logo}
+          goalBurst={goalBurst}
         />
+        <PenaltyTracker match={match} />
         {cleanWatch || !giftBanner ? null : <GiftStage token={giftBanner.id} giftId={giftBanner.giftId || ""} qty={giftBanner.giftQty || 1} />}
         <PitchDanmaku messages={messages} enabled={danmaku && messages.length > 0} />
         {danmaku ? <GiftComboBanner message={giftBanner} /> : null}

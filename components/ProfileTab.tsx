@@ -251,6 +251,7 @@ export function ProfileTab({
         <div className="cardbox profile-panel">
           <h3>演练模式</h3>
           <label className="field"><span><input type="checkbox" checked={settings.demoMode} onChange={(e) => onChange({ ...settings, demoMode: e.target.checked })} /> 打开模拟滚球，便于测试提醒</span></label>
+          <button type="button" className="primary" onClick={() => window.dispatchEvent(new CustomEvent("k3-preview-goal", { detail: { side: "home" } }))}>预览进球特效</button>
         </div>
       )}
 

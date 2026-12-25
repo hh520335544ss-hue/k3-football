@@ -97,6 +97,7 @@ export function finishBadge(match: Match): string {
 export function isLiveExtraTime(match: Match): boolean {
   if (match.state !== "in") return false;
   const clock = `${match.minute || ""} ${match.statusText || ""}`;
+  if (match.period >= 5 || /点球|Pen|AP|PSO/i.test(clock)) return false;
   if (/\d+\+\d+/.test(match.minute || "") && match.extraHome == null && match.extraAway == null && match.period < 3) return false;
   if (match.period >= 3) return true;
   if (match.extraHome != null || match.extraAway != null) return true;

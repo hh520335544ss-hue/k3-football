@@ -306,6 +306,8 @@ export function FootballApp() {
   const homeSeq = useRef(0);
   const refreshSeq = useRef(0);
   const openSeq = useRef(0);
+  const selectedRef = useRef<Match | null>(null);
+  selectedRef.current = selected;
 
   const pushToast = useCallback((text: string, holdMs = 2800) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -1142,6 +1144,22 @@ export function FootballApp() {
     const match = matchLookup.current.get(id) || readMatchSnapshot(id);
     if (match) void openMatch(match);
   }, [openMatch]);
+
+  useEffect(() => {
+    const onPreview = (event: Event) => {
+      if (selectedRef.current) return;
+      const detail = (event as CustomEvent<{ side?: "home" | "away"; penalty?: boolean }>).detail || {};
+      const demo = tickDemoMatches(createDemoMatches(), demoTick).find((match) => match.id === (detail.penalty ? "demo-pen" : "demo-1"));
+      if (!demo) return;
+      if (!settings?.demoMode) setSettings((prev) => (prev ? { ...prev, demoMode: true } : prev));
+      void openMatch(demo);
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("k3-preview-goal", { detail }));
+      }, 480);
+    };
+    window.addEventListener("k3-preview-goal", onPreview);
+    return () => window.removeEventListener("k3-preview-goal", onPreview);
+  }, [demoTick, openMatch, settings?.demoMode]);
   const starMatchById = useCallback((id: string) => {
     toggleStar(id);
   }, [toggleStar]);
@@ -1983,6 +2001,8 @@ export function FootballApp() {
           watchedLive={watchedLive}
           flashIds={flashIds}
           onOpenMatch={(match) => void openMatch(match)}
+          soundOn={settings?.sound !== false}
+          goalPopup={settings?.goalPopup !== false}
         />
       )}
 
@@ -2040,6 +2060,7 @@ export function FootballApp() {
               </select>
             </div>
             <label className="toggle-row"><span>演练模式</span><input type="checkbox" checked={settings.demoMode} onChange={(e) => setSettings({ ...settings, demoMode: e.target.checked })} /></label>
+            <button type="button" className="ghost" onClick={() => window.dispatchEvent(new CustomEvent("k3-preview-goal", { detail: { side: "home" } }))}>预览进球特效</button>
             <label className="toggle-row"><span>进球提示</span><input type="checkbox" checked={settings.goalPopup !== false} onChange={(e) => setSettings({ ...settings, goalPopup: e.target.checked, goalSound: e.target.checked })} /></label>
             <label className="toggle-row"><span>红牌提示</span><input type="checkbox" checked={settings.redPopup !== false} onChange={(e) => setSettings({ ...settings, redPopup: e.target.checked, redSound: e.target.checked })} /></label>
             <label className="toggle-row"><span>角球提示</span><input type="checkbox" checked={settings.cornerPopup !== false} onChange={(e) => setSettings({ ...settings, cornerPopup: e.target.checked })} /></label>
@@ -2712,6 +2733,7 @@ function mergeLiveDetail(detail: MatchDetail, live: Match): MatchDetail {
     extraHome: live.extraHome ?? detail.extraHome,
     extraAway: live.extraAway ?? detail.extraAway,
     penaltyHome: live.penaltyHome ?? detail.penaltyHome,
+    penaltyKicks: live.penaltyKicks ?? detail.penaltyKicks,
     penaltyAway: live.penaltyAway ?? detail.penaltyAway,
     home: {
       ...detail.home,

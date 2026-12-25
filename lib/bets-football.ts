@@ -169,6 +169,8 @@ export function mapBetsFootball(row: Json): Match | null {
     },
     htHome: num(half.home),
     htAway: num(half.away),
+    penaltyHome: num(asRecord(scores.pen || scores.penalty || scores.pso).home),
+    penaltyAway: num(asRecord(scores.pen || scores.penalty || scores.pso).away),
     venue: "",
     events: [],
     stats,

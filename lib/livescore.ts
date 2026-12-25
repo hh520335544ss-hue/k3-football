@@ -576,6 +576,7 @@ function mapState(epr: number | null, eps: string): MatchState {
   if (epr === 1) return "in";
   if (epr === 0) return "pre";
   if (/^(FT|AET|AP)$/i.test(eps)) return "post";
+  if (/^(Pen|P)$/i.test(eps)) return "in";
   if (/^\d/.test(eps) || eps === "HT" || /^(OT|ET|\d?OT)$/i.test(eps) || /Q[1-4]|OT|ET/i.test(eps)) return "in";
   return "pre";
 }
@@ -647,6 +648,7 @@ function statusText(state: MatchState, eps: string, sport: SportId, epr: number 
   if (state === "post") return "完场";
   if (state === "in") {
     if (sport === "basketball") return basketballStatusZh(eps);
+    if (/^(Pen|P)$/i.test(eps) || /点球/.test(eps)) return "点球";
     if (extraTime) {
       const clock = (eps || "").replace(/'/g, "").trim();
       return clock ? `加时 ${clock}'` : "加时";
@@ -744,7 +746,7 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     clockSeconds: null,
     clockSyncedAt: state === "in" ? Date.now() : null,
     timerRunning: state === "in" && eps !== "HT",
-    period: extraTimeLive ? (liveMinute > 105 ? 4 : 3) : state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
+    period: /^(Pen|P)$/i.test(eps) ? 5 : extraTimeLive ? (liveMinute > 105 ? 4 : 3) : state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
     home: teamFrom(event.T1, homeScore, league, country),
     away: teamFrom(event.T2, awayScore, league, country),
     htHome: num(event.Trh1),
@@ -794,6 +796,10 @@ function overlayLiveScore(base: Match, live: Match): Match {
     htAway: live.htAway ?? base.htAway,
     home: { ...base.home, score: live.home.score ?? base.home.score },
     away: { ...base.away, score: live.away.score ?? base.away.score },
+    penaltyHome: live.penaltyHome ?? base.penaltyHome,
+    penaltyAway: live.penaltyAway ?? base.penaltyAway,
+    penaltyKicks: live.penaltyKicks ?? base.penaltyKicks,
+    finishKind: live.finishKind || base.finishKind,
   };
 }
 
@@ -1107,7 +1113,43 @@ function incidentPeriods(payload: Json): unknown {
   return ordered;
 }
 
-function parseIncidents(payload: Json, homeId: string, awayId: string): { events: MatchEvent[]; yellow: [number, number]; red: [number, number] } {
+function shootoutKickResult(row: Json): "scored" | "missed" | null {
+  const blob = `${str(row.Pn)} ${str(row.Scr)} ${str(row.Res)} ${str(row.Txt)} ${str(row.IT)}`.toLowerCase();
+  if (/miss|saved|wide|post|射失|罚失|被扑|未进/.test(blob)) return "missed";
+  if (/score|goal|进|命中/.test(blob)) return "scored";
+  return null;
+}
+
+function isShootoutIncident(key: string, row: Json): boolean {
+  const blob = `${key} ${str(row.Pn)} ${str(row.Txt)} ${str(row.Min)}`.toLowerCase();
+  if (/^(5|pen|pso|shoot)/i.test(key)) return true;
+  return /点球|shoot-?out|pso|\bpen\b/.test(blob);
+}
+
+function parseShootoutKicks(payload: Json): { home: Array<"scored" | "missed">; away: Array<"scored" | "missed"> } | null {
+  const incs = payload.Incs;
+  if (!incs || typeof incs !== "object" || Array.isArray(incs)) return null;
+  const home: Array<"scored" | "missed"> = [];
+  const away: Array<"scored" | "missed"> = [];
+  for (const [key, value] of Object.entries(incs as Json)) {
+    if (key === "1" || key === "2" || key === "3" || key === "4") continue;
+    const groups: Json[][] = [];
+    flattenIncidentGroups(value, groups);
+    for (const group of groups) {
+      for (const row of group) {
+        if (!isShootoutIncident(key, row)) continue;
+        const kick = shootoutKickResult(row);
+        if (!kick) continue;
+        if (num(row.Nm) === 2) away.push(kick);
+        else if (num(row.Nm) === 1) home.push(kick);
+      }
+    }
+  }
+  if (!home.length && !away.length) return null;
+  return { home, away };
+}
+
+function parseIncidents(payload: Json, homeId: string, awayId: string): { events: MatchEvent[]; yellow: [number, number]; red: [number, number]; penaltyKicks: { home: Array<"scored" | "missed">; away: Array<"scored" | "missed"> } | null } {
   const groups: Json[][] = [];
   flattenIncidentGroups(incidentPeriods(payload), groups);
   const events: MatchEvent[] = [];
@@ -1175,7 +1217,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
     }
   }
   events.sort((a, b) => minuteSort(a.minute) - minuteSort(b.minute));
-  return { events, yellow, red };
+  return { events, yellow, red, penaltyKicks: parseShootoutKicks(payload) };
 }
 
 function statsFromRows(home: Json, away: Json): MatchStats {
@@ -1227,6 +1269,7 @@ export interface LiveScoreFacts {
   events: MatchEvent[];
   htHome: number | null;
   htAway: number | null;
+  penaltyKicks?: { home: Array<"scored" | "missed">; away: Array<"scored" | "missed"> } | null;
 }
 
 function cardPair(payload: Json): { yellow: { home: number; away: number }; red: { home: number; away: number } } | null {
@@ -1303,6 +1346,7 @@ export async function loadLiveScoreMatchFacts(
     events: parsed?.events ?? cached?.events ?? [],
     htHome: incidents ? num(incidents.Trh1) : cached?.htHome ?? null,
     htAway: incidents ? num(incidents.Trh2) : cached?.htAway ?? null,
+    penaltyKicks: parsed?.penaltyKicks ?? cached?.penaltyKicks ?? null,
   };
   cacheSet(cacheKey, facts, ttl);
   if (!needEvents) cacheSet(`ls:facts:v6:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
@@ -1322,6 +1366,7 @@ export function applyLiveScoreFacts(match: Match, facts: LiveScoreFacts): Match 
     away: { ...match.away, corners: awayCorners, yellow: yellow.away, red: red.away },
     stats: facts.stats ?? match.stats,
     events: facts.events.length ? facts.events : match.events,
+    penaltyKicks: facts.penaltyKicks ?? match.penaltyKicks ?? null,
     corners: homeCorners != null && awayCorners != null ? { home: homeCorners, away: awayCorners } : match.corners ?? null,
     yellowCards: yellow,
     redCards: red,

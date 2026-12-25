@@ -119,6 +119,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
     extraAway: detail.extraAway ?? snap.extraAway,
     penaltyHome: detail.penaltyHome ?? snap.penaltyHome,
     penaltyAway: detail.penaltyAway ?? snap.penaltyAway,
+    penaltyKicks: detail.penaltyKicks ?? snap.penaltyKicks,
     home: {
       ...detail.home,
       id: placeholderName(detail.home.id) ? (snap.home.id || detail.home.id) : (detail.home.id || snap.home.id),
@@ -165,6 +166,7 @@ export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): Match
     extraAway: primary.extraAway ?? live.extraAway,
     penaltyHome: primary.penaltyHome ?? live.penaltyHome,
     penaltyAway: primary.penaltyAway ?? live.penaltyAway,
+    penaltyKicks: primary.penaltyKicks ?? live.penaltyKicks,
     home: {
       ...primary.home,
       name: pickName(primary.home.name, live.home.name),

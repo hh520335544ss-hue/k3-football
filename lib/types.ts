@@ -146,6 +146,7 @@ export interface Match {
   extraAway?: number | null;
   penaltyHome?: number | null;
   penaltyAway?: number | null;
+  penaltyKicks?: { home: Array<"scored" | "missed">; away: Array<"scored" | "missed"> } | null;
   venue: string;
   venueCity?: string;
   events: MatchEvent[];
