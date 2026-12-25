@@ -1,5 +1,5 @@
 import { applyAnalysisRanks, loadMatchAnalysis } from "@/lib/analysis";
-import { buildCommentary } from "@/lib/commentary";
+import { buildLiveCommentary } from "@/lib/commentary";
 import { loadBetsFootballDetail } from "@/lib/bets-football";
 import { loadApiFootballDetail, serverApiFootballKey } from "@/lib/api-football";
 import { backfillMatchDetail, detailFromSnapshot } from "@/lib/detail-fallback";
@@ -39,7 +39,7 @@ async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDe
     const ranked = applyAnalysisRanks(match, analysis);
     const commentary = (detail.commentary && detail.commentary.length > 8)
       ? localizeEventLines(detail.commentary)
-      : buildCommentary({ ...match, events: match.events });
+      : buildLiveCommentary({ ...match, events: match.events });
     return {
       ...base,
       ...ranked,
@@ -50,7 +50,7 @@ async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDe
     return {
       ...base,
       analysis: null,
-      commentary: (detail.commentary && detail.commentary.length) ? localizeEventLines(detail.commentary) : buildCommentary(match),
+      commentary: (detail.commentary && detail.commentary.length) ? localizeEventLines(detail.commentary) : buildLiveCommentary(match),
     };
   }
 }
@@ -84,7 +84,7 @@ async function finishFootballDetail(
   const ranked = applyAnalysisRanks(merged, analysis);
   const commentary = (merged.commentary && merged.commentary.length > 8)
     ? localizeEventLines(merged.commentary)
-    : buildCommentary({ ...merged, events: merged.events });
+    : buildLiveCommentary({ ...merged, events: merged.events });
   const match = localizeMatchNames({
     ...merged,
     ...ranked,

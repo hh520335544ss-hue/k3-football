@@ -412,6 +412,10 @@ function crestRemote(logo: string): string {
   return /^https:\/\//.test(value) ? value : "";
 }
 
+export function crestDisplaySrc(logo?: string): string {
+  return crestSrc(logo || "");
+}
+
 function crestSrc(logo: string): string {
   const remote = crestRemote(logo);
   if (!remote) return "";

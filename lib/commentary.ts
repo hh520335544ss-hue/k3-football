@@ -48,7 +48,7 @@ export function runningScores(match: Match): Array<{ event: MatchEvent; home: nu
 
 export function commentaryLine(match: Match, event: MatchEvent, homeScore: number, awayScore: number): string {
   const side = sideOf(match, event);
-  const who = `${side.name}（${side.tag}）`;
+  const who = side.tag ? `[${side.tag}] ${side.name}` : side.name;
   const named = eventHasNamedPlayer(event);
   const player = named ? playerNameZh(event.player) : "";
   const unnamedGoal = unnamedEventLabel(side.home, event.type === "own-goal" ? "own-goal" : "goal");
@@ -76,8 +76,42 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   return `${minute} 【${label}】${who}${player ? ` ${player}` : ""}`;
 }
 
+export function isHalftimeMatch(match: Match): boolean {
+  const blob = `${match.minute || ""} ${match.statusText || ""}`;
+  return match.state === "in" && (/中场/.test(blob) || /\bHT\b/i.test(blob));
+}
+
+export function liveClockLabel(match: Match): string {
+  if (match.state === "post") return "90'";
+  if (isHalftimeMatch(match)) return "45'";
+  const raw = (match.minute || match.statusText || "").replace(/'/g, "").trim();
+  if (/^\d/.test(raw)) return `${raw}'`;
+  const minute = Math.max(1, minuteValue(match.minute || match.statusText) || 1);
+  return `${minute}'`;
+}
+
+function scoreColon(match: Match): string {
+  return `${match.home.score ?? 0}:${match.away.score ?? 0}`;
+}
+
+function halfScore(match: Match): string {
+  const home = match.htHome ?? match.home.score ?? 0;
+  const away = match.htAway ?? match.away.score ?? 0;
+  return `${home}:${away}`;
+}
+
 export function buildCommentary(match: Match): string[] {
-  return runningScores(match).map(({ event, home, away }) => commentaryLine(match, event, home, away));
+  return buildLiveCommentary(match);
+}
+
+export function buildLiveCommentary(match: Match): string[] {
+  return [...buildTimeline(match)].reverse().map((item) => {
+    const tag = item.teamTag ? `[${item.teamTag}] ` : "";
+    const team = item.teamName ? `${item.teamName} ` : "";
+    const score = item.score ? `，当前比分 ${item.score.replace("-", ":")}` : "";
+    const title = item.title.startsWith(item.minute) ? item.title : `${item.minute} ${item.title}`;
+    return `${tag}${team}${title}${score}`.replace(/\s+/g, " ").trim();
+  });
 }
 
 function cleanMinute(minute: string): string {
@@ -93,10 +127,94 @@ function minuteBadge(minute: string): string {
 }
 
 function isKeyCommentary(text: string): boolean {
-  return /进球|破门|点球|乌龙|黄牌|红牌|换人|换上|换下|比赛开始|上半场结束|下半场比赛开始|全场比赛结束|首发名单|yellow card|red card|substitution|penalty|\bgoal\b/i.test(text);
+  return /进球|破门|点球|乌龙|黄牌|红牌|换人|换上|换下|比赛开始|比赛正式开始|比赛进行中|上半场结束|下半场|全场比赛结束|首发名单|yellow card|red card|substitution|penalty|\bgoal\b/i.test(text);
 }
 
-export function buildTimeline(match: Match, extraLines: string[] = []): TimelineItem[] {
+export interface StatSnapshot {
+  shots: [number | null, number | null];
+  shotsOnTarget: [number | null, number | null];
+  corners: [number | null, number | null];
+  danger: [number | null, number | null];
+  possession: [number | null, number | null];
+}
+
+export function readStatSnapshot(match: Match): StatSnapshot {
+  return {
+    shots: match.stats?.shots ?? [null, null],
+    shotsOnTarget: match.stats?.shotsOnTarget ?? [null, null],
+    corners: match.stats?.corners ?? [match.home.corners, match.away.corners],
+    danger: match.stats?.danger ?? [null, null],
+    possession: match.stats?.possession ?? [null, null],
+  };
+}
+
+function pairText(pair: [number | null, number | null]): string {
+  return `${pair[0] ?? 0}:${pair[1] ?? 0}`;
+}
+
+function deltaItem(match: Match, side: 0 | 1, title: string, key: string): TimelineItem {
+  const home = side === 0;
+  return {
+    key,
+    kind: "note",
+    minute: liveClockLabel(match),
+    teamName: home ? match.home.nameZh : match.away.nameZh,
+    teamTag: home ? "主" : "客",
+    title,
+    detail: "",
+    score: "",
+    home,
+  };
+}
+
+export function diffStatSnapshots(match: Match, prev: StatSnapshot, next: StatSnapshot): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  const clock = liveClockLabel(match);
+  (["corners", "shots", "shotsOnTarget", "danger"] as const).forEach((field) => {
+    const labels = {
+      corners: "获得角球",
+      shots: "完成射门",
+      shotsOnTarget: "射正",
+      danger: "危险进攻",
+    } as const;
+    const totals = {
+      corners: "角球",
+      shots: "射门",
+      shotsOnTarget: "射正",
+      danger: "危险进攻",
+    } as const;
+    ([0, 1] as const).forEach((side) => {
+      const before = prev[field][side];
+      const after = next[field][side];
+      if (before == null || after == null || after <= before) return;
+      items.push(deltaItem(
+        match,
+        side,
+        `${labels[field]}（当前${totals[field]} ${pairText(next[field])}）`,
+        `delta-${field}-${side}-${after}-${clock}`,
+      ));
+    });
+  });
+  const prevHome = prev.possession[0];
+  const nextHome = next.possession[0];
+  if (prevHome != null && nextHome != null && Math.abs(nextHome - prevHome) >= 2) {
+    const awayPoss = next.possession[1] ?? (100 - nextHome);
+    items.push({
+      key: `delta-poss-${nextHome}-${clock}`,
+      kind: "note",
+      minute: clock,
+      teamName: "",
+      teamTag: "",
+      title: `控球率更新为 ${match.home.nameZh} ${nextHome}% · ${match.away.nameZh} ${awayPoss}%`,
+      detail: "",
+      score: "",
+      home: true,
+    });
+  }
+  return items;
+}
+
+export function buildTimeline(match: Match, extraLines: string[] = [], deltaLines: TimelineItem[] = []): TimelineItem[] {
   const items: TimelineItem[] = [];
   const scored = runningScores(match);
   for (const { event, home, away } of scored) {
@@ -160,7 +278,7 @@ export function buildTimeline(match: Match, extraLines: string[] = []): Timeline
       minute: minuteBadge(event.minute),
       teamName: side.name,
       teamTag: side.tag,
-      title: event.text || "比赛事件",
+      title: /VAR|视频助理/.test(event.text || "") ? `视频助理裁判 · ${event.text || "判罚复核"}` : (event.text || "比赛事件"),
       detail: player,
       score: "",
       home: side.home,
@@ -184,28 +302,46 @@ export function buildTimeline(match: Match, extraLines: string[] = []): Timeline
     });
   });
 
-  const htReady = match.state === "post" || match.period >= 2 || match.statusText === "中场" || match.minute === "HT" || minuteValue(match.minute) > 45;
+  deltaLines.forEach((item) => {
+    if (!items.some((row) => row.key === item.key)) items.push(item);
+  });
+
+  const secondHalf = match.state === "post" || match.period >= 2 || (!isHalftimeMatch(match) && minuteValue(match.minute || match.statusText) >= 46);
+  const htReady = match.state === "post" || match.period >= 2 || isHalftimeMatch(match) || minuteValue(match.minute || match.statusText) > 45;
   if (match.state === "post" || match.statusText === "完场") {
     items.push({
       key: "ft",
       kind: "milestone",
-      minute: "完",
+      minute: "90'",
       teamName: "",
       teamTag: "",
-      title: `全场比赛结束，最终比分 ${match.home.score ?? 0}-${match.away.score ?? 0}`,
+      title: `全场比赛结束，最终比分 ${scoreColon(match)}`,
       detail: "",
       score: "",
       home: true,
     });
   }
-  if (htReady && match.htHome != null && match.htAway != null) {
+  if (secondHalf && (match.state === "in" || match.state === "post")) {
+    items.push({
+      key: "sh",
+      kind: "milestone",
+      minute: "46'",
+      teamName: "",
+      teamTag: "",
+      title: "下半场易边再战",
+      detail: "",
+      score: "",
+      home: true,
+    });
+  }
+  if (htReady) {
     items.push({
       key: "ht",
       kind: "milestone",
-      minute: "HT",
+      minute: "45'",
       teamName: "",
       teamTag: "",
-      title: `上半场结束，半场比分 ${match.htHome}-${match.htAway}`,
+      title: `上半场结束，当前比分 ${halfScore(match)}`,
       detail: "",
       score: "",
       home: true,
@@ -218,17 +354,37 @@ export function buildTimeline(match: Match, extraLines: string[] = []): Timeline
       minute: "0'",
       teamName: "",
       teamTag: "",
-      title: "比赛正式开始",
+      title: `比赛正式开始，${match.home.nameZh} vs ${match.away.nameZh}`,
       detail: "",
+      score: "",
+      home: true,
+    });
+  }
+  if (match.state === "in") {
+    const clock = liveClockLabel(match);
+    const liveTitle = isHalftimeMatch(match)
+      ? `中场休息 · 当前比分 ${scoreColon(match)}，实时监听下半场开球与后续事件…`
+      : `比赛进行中 · 当前比分 ${scoreColon(match)}，双方正在中场争夺，实时监听进球、红黄牌与角球推送…`;
+    items.push({
+      key: "live",
+      kind: "milestone",
+      minute: clock,
+      teamName: "",
+      teamTag: "",
+      title: liveTitle,
+      detail: "实时状态",
       score: "",
       home: true,
     });
   }
 
   const rank = (item: TimelineItem) => {
+    if (item.key === "live") return 2000;
     if (item.key === "ft") return 1000;
+    if (item.key === "sh") return 46;
     if (item.key === "ht") return 45.5;
     if (item.key === "ko") return -1;
+    if (item.key.startsWith("delta-")) return minuteValue(cleanMinute(item.minute)) + 0.03;
     const base = minuteValue(cleanMinute(item.minute));
     return item.kind === "note" ? base + 0.01 : base + 0.02;
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChatRoom, GiftComboBanner, PitchDanmaku, latestGift, loadDanmakuPref, saveDanmakuPref } from "@/components/ChatRoom";
 import { ModelBoard } from "@/components/ModelBoard";
@@ -11,7 +11,7 @@ import { TeamCrest } from "@/components/SportArt";
 import { safeFetchJson } from "@/lib/safe-fetch";
 import { depthTiltHandlers } from "@/components/DepthTilt";
 import { boardScoreText, finishBadge, finishSubline } from "@/lib/catalog";
-import { buildTimeline, commentaryLine, runningScores } from "@/lib/commentary";
+import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
 import { playerNameZh } from "@/lib/player-zh";
@@ -104,6 +104,7 @@ export function MatchDetailView({
   const pressure = derivedPressure(match);
   const momentum = useMemo(() => buildMomentum(match), [match]);
   const phase = usePitchPhase(match);
+  const statDeltas = useLiveStatDeltas(match);
   const showDanmaku = danmaku && !cleanWatch;
   const otherWatched = watchedLive.filter((item) => item.id !== match.id);
   const showWatchBar = watchedLive.length >= 1 && otherWatched.length >= 1;
@@ -265,8 +266,8 @@ export function MatchDetailView({
           {pill === "events" && (speedMode
             ? null
             : <LiveBoard match={match} momentum={momentum} pressure={pressure} onOpenEvent={openEventPlayer} />)}
-          {pill === "now" && <NowPanel match={match} phase={phase.phase} />}
-          {pill === "text" && <TextPanel match={match} commentary={detail.commentary || []} pending={!("commentary" in match) && match.state !== "pre"} onOpenEvent={openEventPlayer} />}
+          {pill === "now" && <NowPanel match={match} phase={phase.phase} commentary={detail.commentary || []} deltas={statDeltas} onOpenEvent={openEventPlayer} />}
+          {pill === "text" && <TextPanel match={match} commentary={detail.commentary || []} deltas={statDeltas} pending={!("commentary" in match) && match.state !== "pre"} onOpenEvent={openEventPlayer} />}
           {pill === "lineup" && <LineupPanel match={detail} onOpenPlayer={openPlayer} />}
           {pill === "stats" && <StatsBoard match={match} pressure={pressure} />}
         </>
@@ -319,7 +320,7 @@ function usePitchPhase(match: Match) {
 
   useEffect(() => {
     const current = matchRef.current;
-    if (current.state === "pre") {
+    if (current.state === "pre" || isHalftimeMatch(current)) {
       setPhase({ phase: "中场控球", side: "mid" });
       return;
     }
@@ -337,17 +338,17 @@ function usePitchPhase(match: Match) {
       setPhase({ phase: "射门", side: homeShots >= awayShots ? "home" : "away" });
       holdUntil.current = Date.now() + 4000;
     }
-  }, [signature, shots, match.state]);
+  }, [signature, shots, match.state, match.minute, match.statusText]);
 
   useEffect(() => {
-    if (match.state !== "in") return;
+    if (match.state !== "in" || isHalftimeMatch(match)) return;
     const timer = window.setInterval(() => {
       if (Date.now() < holdUntil.current) return;
       step.current += 1;
       setPhase(livePhaseStep(matchRef.current, step.current));
     }, 3500);
     return () => window.clearInterval(timer);
-  }, [match.id, match.state]);
+  }, [match.id, match.state, match.minute, match.statusText]);
 
   return phase;
 }
@@ -357,7 +358,7 @@ function latestEvent(match: Match) {
 }
 
 function seedPhase(match: Match) {
-  if (match.state === "pre") return { phase: "中场控球" as PitchPhase, side: "mid" as const };
+  if (match.state === "pre" || isHalftimeMatch(match)) return { phase: "中场控球" as PitchPhase, side: "mid" as const };
   return phaseFromEvent(match, latestEvent(match));
 }
 
@@ -367,6 +368,7 @@ function shortTeam(name: string): string {
 
 function phaseCopy(match: Match, phase: { phase: PitchPhase; side: "home" | "away" | "mid" }) {
   if (match.state === "pre") return { teamName: "", actionLabel: "未开赛" };
+  if (isHalftimeMatch(match)) return { teamName: "", actionLabel: "中场休息" };
   if (phase.phase === "进球") {
     const teamName = phase.side === "away" ? match.away.nameZh : match.home.nameZh;
     return { teamName: shortTeam(teamName), actionLabel: "进球" };
@@ -500,8 +502,12 @@ function PitchHeader({
           side={phase.side}
           phase={phase.phase}
           teamName={copy.teamName}
-          actionLabel={copy.actionLabel}
+          actionLabel={phase.phase === "控球推进" || phase.phase === "进攻" ? "进攻推进" : copy.actionLabel}
           cornerNear={minuteValue(match.minute || match.statusText) % 2 === 0}
+          live={match.state === "in"}
+          halftime={isHalftimeMatch(match)}
+          homeLogo={match.home.logo}
+          awayLogo={match.away.logo}
         />
         {cleanWatch ? null : <GiftStage token={giftBanner?.id || ""} giftId={giftBanner?.giftId || ""} qty={giftBanner?.giftQty || 1} />}
         <PitchDanmaku messages={messages} enabled={danmaku && messages.length > 0} />
@@ -845,32 +851,86 @@ function EventFeed({ match, onOpenEvent }: { match: Match; onOpenEvent?: (event:
   );
 }
 
-function NowPanel({ match, phase }: { match: Match; phase: string }) {
+function useLiveStatDeltas(match: Match): TimelineItem[] {
+  const [lines, setLines] = useState<TimelineItem[]>([]);
+  const prev = useRef<StatSnapshot | null>(null);
+  const signature = JSON.stringify(readStatSnapshot(match));
+
+  useEffect(() => {
+    prev.current = null;
+    setLines([]);
+  }, [match.id]);
+
+  useEffect(() => {
+    if (match.state !== "in") return;
+    const next = readStatSnapshot(match);
+    if (!prev.current) {
+      prev.current = next;
+      return;
+    }
+    const added = diffStatSnapshots(match, prev.current, next);
+    prev.current = next;
+    if (added.length) setLines((current) => [...added, ...current].slice(0, 24));
+  }, [match, signature]);
+
+  return lines;
+}
+
+function NowPanel({
+  match,
+  phase,
+  commentary,
+  deltas,
+  onOpenEvent,
+}: {
+  match: Match;
+  phase: string;
+  commentary: string[];
+  deltas: TimelineItem[];
+  onOpenEvent?: (event: MatchEvent) => void;
+}) {
   return (
-    <div className="detail-panel">
-      <h3>即时态势</h3>
-      <p>{match.home.nameZh} {boardScoreText(match)} {match.away.nameZh}</p>
-      <p className="muted">{match.state === "in" ? `当前 ${match.minute || match.statusText} · ${phase}` : match.statusText || "未开赛"}</p>
-      <p className="muted">半场 {match.htHome ?? "—"}:{match.htAway ?? "—"} · 角球 {match.home.corners ?? "—"}-{match.away.corners ?? "—"}</p>
-      {match.referenceLine && (
-        <p>参考盘：让球 {match.referenceLine.handicapLabel || "—"} · 大小 {match.referenceLine.overUnderLabel || match.referenceLine.overUnder || "—"}</p>
-      )}
+    <div className="now-live">
+      <div className="detail-panel">
+        <h3>即时态势</h3>
+        <p>{match.home.nameZh} {boardScoreText(match)} {match.away.nameZh}</p>
+        <p className="muted">{match.state === "in" ? `当前 ${match.minute || match.statusText} · ${phase}` : match.statusText || "未开赛"}</p>
+        <p className="muted">半场 {match.htHome ?? "—"}:{match.htAway ?? "—"} · 角球 {match.home.corners ?? match.stats?.corners[0] ?? "—"}-{match.away.corners ?? match.stats?.corners[1] ?? "—"}</p>
+        {match.referenceLine && (
+          <p>参考盘：让球 {match.referenceLine.handicapLabel || "—"} · 大小 {match.referenceLine.overUnderLabel || match.referenceLine.overUnder || "—"}</p>
+        )}
+      </div>
+      <TextPanel match={match} commentary={commentary} deltas={deltas} pending={false} onOpenEvent={onOpenEvent} />
     </div>
   );
 }
 
-function TextPanel({ match, commentary, pending, onOpenEvent }: { match: Match; commentary: string[]; pending: boolean; onOpenEvent?: (event: MatchEvent) => void }) {
-  const items = buildTimeline(match, commentary);
-  if (!items.length) return <p className="empty-detail">{pending ? "正在读取文字直播…" : match.state === "pre" ? "比赛尚未开始，暂无文字直播。" : "本场暂无文字直播。"}</p>;
+function TextPanel({ match, commentary, deltas = [], pending, onOpenEvent }: { match: Match; commentary: string[]; deltas?: TimelineItem[]; pending: boolean; onOpenEvent?: (event: MatchEvent) => void }) {
+  const items = buildTimeline(match, commentary, deltas);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const heightRef = useRef(0);
+  const keys = items.map((item) => item.key).join("|");
+
+  useLayoutEffect(() => {
+    const scroller = rootRef.current?.closest(".detail") as HTMLElement | null;
+    if (!scroller) return;
+    const nextHeight = scroller.scrollHeight;
+    if (heightRef.current && scroller.scrollTop > 28) {
+      scroller.scrollTop += nextHeight - heightRef.current;
+    }
+    heightRef.current = nextHeight;
+  }, [keys]);
+
+  if (!items.length) return <p className="empty-detail">{pending ? "正在读取文字直播…" : match.state === "pre" ? "比赛尚未开始，暂无文字直播。" : "正在同步本场实时文字…"}</p>;
   return (
-    <div className="text-timeline">
+    <div className="text-timeline" ref={rootRef} data-live-log={match.state === "in" ? "1" : "0"}>
       {items.map((item) => {
         const event = match.events.find((row) => item.key.startsWith(`${row.minute}-`) && (row.player ? item.key.includes(row.player) : true) && (item.kind === "milestone" || item.kind === row.type || item.kind === "note"));
         const named = event ? eventHasNamedPlayer(event) : false;
         return item.kind === "milestone" ? (
-          <div className="tl-milestone" key={item.key}>
+          <div className={`tl-milestone${item.key === "live" ? " live" : ""}`} key={item.key}>
             <span className="tl-min">{item.minute}</span>
-            <p>⏱ {item.title}</p>
+            <p>{item.key === "live" ? "● " : "⏱ "}{item.title}</p>
           </div>
         ) : named && event && onOpenEvent ? (
           <button type="button" className={`tl-row tl-${item.kind}`} key={item.key} onClick={() => onOpenEvent(event)}>
@@ -880,7 +940,7 @@ function TextPanel({ match, commentary, pending, onOpenEvent }: { match: Match; 
                 {item.kind === "goal" || item.kind === "penalty" || item.kind === "own-goal" ? "⚽" : item.kind === "red" ? "🟥" : item.kind === "yellow" ? "🟨" : item.kind === "sub" ? "⇄" : "•"}
               </i>
               <div>
-                {item.teamTag ? <b className="tl-team">{item.teamName}（{item.teamTag}）</b> : null}
+                {item.teamTag ? <b className="tl-team">[{item.teamTag}] {item.teamName}</b> : null}
                 <strong>{item.title}</strong>
                 {item.detail ? <p>{item.detail}</p> : null}
               </div>
@@ -895,7 +955,7 @@ function TextPanel({ match, commentary, pending, onOpenEvent }: { match: Match; 
                 {item.kind === "goal" || item.kind === "penalty" || item.kind === "own-goal" ? "⚽" : item.kind === "red" ? "🟥" : item.kind === "yellow" ? "🟨" : item.kind === "sub" ? "⇄" : "•"}
               </i>
               <div>
-                {item.teamTag ? <b className="tl-team">{item.teamName}（{item.teamTag}）</b> : null}
+                {item.teamTag ? <b className="tl-team">[{item.teamTag}] {item.teamName}</b> : null}
                 <strong>{item.title}</strong>
                 {item.detail ? <p>{item.detail}</p> : null}
               </div>
