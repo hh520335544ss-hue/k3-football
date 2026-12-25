@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { formatSingaporeClock } from "@/lib/time";
 import { convertOddsTable, parseOddsInput } from "@/lib/odds";
 import { watchSummary } from "@/lib/catalog";
 import type { AlertRule, AppSettings, OddsFormat, RefreshInterval, WatchEntry } from "@/lib/types";
@@ -26,7 +27,6 @@ export function ProfileTab({
   watch,
   updatedAt,
   swVersion,
-  clock,
   panel,
   onPanel,
   onChange,
@@ -40,7 +40,6 @@ export function ProfileTab({
   watch: WatchEntry[];
   updatedAt: string;
   swVersion: string;
-  clock: string;
   panel: Panel;
   onPanel: (panel: Panel) => void;
   onChange: (settings: AppSettings) => void;
@@ -52,6 +51,7 @@ export function ProfileTab({
   const [euro, setEuro] = useState("1.90");
   const [sources, setSources] = useState<SourceStatus | null>(null);
   const [tgBadge, setTgBadge] = useState("");
+  const [clock, setClock] = useState("");
   const table = useMemo(() => {
     const eu = parseOddsInput(euro, "EU");
     return eu ? convertOddsTable(eu) : null;
@@ -59,6 +59,9 @@ export function ProfileTab({
 
   useEffect(() => {
     setTgBadge(telegramUserBadge());
+    setClock(formatSingaporeClock());
+    const timer = window.setInterval(() => setClock(formatSingaporeClock()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {

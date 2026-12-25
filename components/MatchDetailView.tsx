@@ -2,14 +2,13 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import { ChatRoom, GiftComboBanner, PitchDanmaku, latestGift, loadDanmakuPref, saveDanmakuPref } from "@/components/ChatRoom";
 import { ModelBoard } from "@/components/ModelBoard";
 import { OddsBoard } from "@/components/OddsBoard";
-import { GiftStage } from "@/components/GiftStage";
 import { StadiumPitch } from "@/components/StadiumPitch";
 import { TeamCrest } from "@/components/SportArt";
 import { safeFetchJson } from "@/lib/safe-fetch";
-import { depthTiltHandlers } from "@/components/DepthTilt";
 import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
@@ -38,6 +37,8 @@ import {
 import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
 import { loadCleanWatchPref, loadSpeedModePref, saveCleanWatchPref, saveSpeedModePref } from "@/lib/storage";
 import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
+
+const GiftStage = dynamic(() => import("@/components/GiftStage").then((mod) => mod.GiftStage), { ssr: false });
 
 const WATCH_BAR_KEY = "lvyin-detail-watch-collapsed";
 
@@ -323,7 +324,7 @@ function usePitchPhase(match: Match) {
 
   useEffect(() => {
     const current = matchRef.current;
-    if (current.state === "pre" || isHalftimeMatch(current)) {
+    if (current.state !== "in" || isHalftimeMatch(current) || /^(中断|腰斩|暂停)$/.test(current.statusText || "")) {
       setPhase({ phase: "中场控球", side: "mid" });
       return;
     }
@@ -344,7 +345,7 @@ function usePitchPhase(match: Match) {
   }, [signature, shots, match.state, match.minute, match.statusText]);
 
   useEffect(() => {
-    if (match.state !== "in" || isHalftimeMatch(match)) return;
+    if (match.state !== "in" || isHalftimeMatch(match) || /^(中断|腰斩|暂停)$/.test(match.statusText || "")) return;
     const timer = window.setInterval(() => {
       if (Date.now() < holdUntil.current) return;
       step.current += 1;
@@ -361,7 +362,7 @@ function latestEvent(match: Match) {
 }
 
 function seedPhase(match: Match) {
-  if (match.state === "pre" || isHalftimeMatch(match)) return { phase: "中场控球" as PitchPhase, side: "mid" as const };
+  if (match.state !== "in" || isHalftimeMatch(match) || /^(中断|腰斩|暂停)$/.test(match.statusText || "")) return { phase: "中场控球" as PitchPhase, side: "mid" as const };
   return phaseFromEvent(match, latestEvent(match));
 }
 
@@ -372,6 +373,7 @@ function shortTeam(name: string): string {
 function phaseCopy(match: Match, phase: { phase: PitchPhase; side: "home" | "away" | "mid" }) {
   if (match.state === "pre") return { teamName: "", actionLabel: "未开赛" };
   if (isHalftimeMatch(match)) return { teamName: "", actionLabel: "中场休息" };
+  if (match.state === "other" || /^(中断|腰斩|暂停)$/.test(match.statusText || "")) return { teamName: "", actionLabel: match.statusText || "中断" };
   if (phase.phase === "进球") {
     const teamName = phase.side === "away" ? match.away.nameZh : match.home.nameZh;
     return { teamName: shortTeam(teamName), actionLabel: "进球" };
@@ -477,7 +479,7 @@ function PitchHeader({
         </div>
         <div className="pitch-scoreline">
           <div className="pitch-team">
-            <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={44} />
+            <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={44} eager />
             <b>{match.home.nameZh}</b>
           </div>
           <div className="pitch-center">
@@ -486,7 +488,7 @@ function PitchHeader({
             {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
           </div>
           <div className="pitch-team">
-            <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={44} />
+            <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={44} eager />
             <b>{match.away.nameZh}</b>
           </div>
         </div>
@@ -502,19 +504,20 @@ function PitchHeader({
           </div>
         </div>
       ) : (
-      <div className={`pitch-stage depth-tilt side-${phase.side}${phase.phase === "进球" ? " goal-burst" : ""}`} data-state={match.state} {...depthTiltHandlers()}>
+      <div className={`pitch-stage side-${phase.side}${phase.phase === "进球" ? " goal-burst" : ""}`} data-state={match.state}>
         <StadiumPitch
           side={phase.side}
           phase={phase.phase}
           teamName={copy.teamName}
           actionLabel={phase.phase === "控球推进" || phase.phase === "进攻" ? "进攻推进" : copy.actionLabel}
           cornerNear={minuteValue(match.minute || match.statusText) % 2 === 0}
-          live={match.state === "in"}
+          live={match.state === "in" && !isHalftimeMatch(match) && !/^(中断|腰斩|暂停)$/.test(match.statusText || "")}
           halftime={isHalftimeMatch(match)}
+          halted={match.state !== "in" || isHalftimeMatch(match) || /^(中断|腰斩|暂停)$/.test(match.statusText || "")}
           homeLogo={match.home.logo}
           awayLogo={match.away.logo}
         />
-        {cleanWatch ? null : <GiftStage token={giftBanner?.id || ""} giftId={giftBanner?.giftId || ""} qty={giftBanner?.giftQty || 1} />}
+        {cleanWatch || !giftBanner ? null : <GiftStage token={giftBanner.id} giftId={giftBanner.giftId || ""} qty={giftBanner.giftQty || 1} />}
         <PitchDanmaku messages={messages} enabled={danmaku && messages.length > 0} />
         {danmaku ? <GiftComboBanner message={giftBanner} /> : null}
         <div className="pitch-toolbar">

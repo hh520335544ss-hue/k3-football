@@ -441,7 +441,7 @@ function monogram(name: string): string {
 
 const failedCrests = new Set<string>();
 
-export function TeamCrest({ logo, name, size = 48 }: { logo?: string; name: string; size?: number }) {
+export function TeamCrest({ logo, name, size = 48, eager = false }: { logo?: string; name: string; size?: number; eager?: boolean }) {
   const [failed, setFailed] = useState(false);
   const [src, setSrc] = useState(() => crestSrc(logo || ""));
   useEffect(() => {
@@ -458,6 +458,8 @@ export function TeamCrest({ logo, name, size = 48 }: { logo?: string; name: stri
           alt=""
           width={size}
           height={size}
+          loading={eager || size >= 40 ? "eager" : "lazy"}
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => {
             const proxy = crestProxy(logo || "");

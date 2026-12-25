@@ -1491,12 +1491,12 @@ img { display: block; }
   position: relative;
   height: auto;
   aspect-ratio: 16 / 9;
-  background: #146b38;
+  background: #1B3A1E;
   color: var(--on-accent);
   overflow: hidden;
   isolation: isolate;
-  clip-path: inset(0);
-  border-radius: 0;
+  clip-path: inset(0 round 16px);
+  border-radius: 16px;
 }
 .pitch-fallback,
 .pitch-light,
@@ -1510,7 +1510,7 @@ img { display: block; }
 .pitch-fallback {
   z-index: 0;
   background:
-    radial-gradient(ellipse at 50% 46%, #4ade80 0%, #22c55e 46%, #15803d 78%, #166534 100%);
+    linear-gradient(180deg, #1B3A1E 0%, #254C28 42%, #2E5C31 100%);
 }
 .pitch-stage .pitch-photo {
   z-index: 1;
@@ -4459,3 +4459,228 @@ button.tl-row {
   .live-watch-chip { max-width: 78vw; }
   .score-float .pitch-center { min-width: 84px; }
 }
+
+/* v2.4.8 · 60fps mobile / Telegram WebView */
+html, body {
+  -webkit-tap-highlight-color: transparent;
+  background: #0B101B;
+}
+button, a, .match-card, .feed-card, .insight-card, .news-card, .feature-card, .tab, .star, .feed-star {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.tab-pane[hidden],
+header[hidden] { display: none !important; }
+.match-slot, .feed-card, .insight-card, .news-card {
+  content-visibility: auto;
+  contain: layout style;
+}
+.match-slot { contain-intrinsic-size: auto 92px; }
+.feed-card { contain-intrinsic-size: auto 108px; }
+.insight-card, .news-card { contain-intrinsic-size: auto 96px; }
+.list-sentinel { height: 1px; width: 100%; pointer-events: none; }
+
+.match-card,
+html:not([data-theme="light"]) .match-card,
+.side .team-crest-wrap,
+html:not([data-theme="light"]) .side .team-crest-wrap,
+html:not([data-theme="light"]) .feed-score .team-crest-wrap {
+  box-shadow: none;
+  filter: none;
+}
+.match-card {
+  background: #131B2E;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  position: relative;
+}
+.side .team-crest-wrap,
+.feed-score .team-crest-wrap {
+  border: 1px solid rgba(245, 183, 49, 0.28);
+}
+.feed-card, .insight-card, .cardbox, .news-card, .model-card,
+html:not([data-theme="light"]) .feed-card,
+html:not([data-theme="light"]) .insight-card,
+html:not([data-theme="light"]) .cardbox,
+html:not([data-theme="light"]) .news-card,
+html:not([data-theme="light"]) .model-card {
+  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #131B2E;
+}
+
+.topbar,
+.tabbar,
+html:not([data-theme="light"]) .topbar,
+html:not([data-theme="light"]) .tabbar,
+html:not([data-theme="light"]) .home-hero-bar,
+html:not([data-theme="light"]) .insight-hero,
+html:not([data-theme="light"]) .library-hero {
+  background: rgba(11, 16, 27, 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.tabbar,
+html:not([data-theme="light"]) .tabbar {
+  box-shadow: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.sync-badge, .settings-pill, .pitch-board, .score-float, .gift-banner,
+html:not([data-theme="light"]) .pitch-icon {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.score-float { background: rgba(19, 27, 46, 0.96); box-shadow: none; }
+.pitch-board { background: rgba(11, 16, 27, 0.92); }
+.gift-banner { background: #1A2540; box-shadow: none; }
+
+.page-stage, .detail-stage {
+  perspective: none;
+  transform-style: flat;
+}
+.page-stage,
+.detail.page-enter .detail-stage {
+  animation: none;
+}
+.cards-enter .feature-card,
+.cards-enter .feed-card,
+.cards-enter .match-card,
+.cards-enter .insight-card,
+.cards-enter .cardbox,
+.cards-enter .news-card,
+.cards-enter .shortcut,
+.cards-enter .model-card {
+  animation: none;
+}
+
+button, .match-card, .feed-card, .insight-card, .news-card, .feature-card, .tab, .sheet-grid button, .odds-grid tr, .live-pills button, .odds-pills button {
+  transition: transform 75ms ease, background-color 75ms ease, color 75ms ease;
+}
+button:active, .match-card:active, .feed-card:active, .insight-card:active, .news-card:active, .tab:active, .sheet-grid button:active, .live-pills button:active, .odds-pills button:active, .chip-row button:active, .feed-tabs button:active {
+  transform: scale(0.98);
+}
+
+.match-card.flash,
+.match-card.flash-goal,
+.match-card.flash-red,
+.match-card.flash-corner,
+html:not([data-theme="light"]) .match-card.flash,
+html:not([data-theme="light"]) .match-card.flash-goal,
+html:not([data-theme="light"]) .match-card.flash-red,
+html:not([data-theme="light"]) .match-card.flash-corner {
+  animation: none;
+  background: #131B2E;
+}
+.match-card.flash::after,
+.match-card.flash-goal::after,
+.match-card.flash-red::after,
+.match-card.flash-corner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.9;
+  animation: flashfade 0.7s ease-in-out 3;
+}
+.match-card.flash::after,
+.match-card.flash-goal::after { background: rgba(245, 183, 49, 0.22); }
+.match-card.flash-red::after { background: rgba(255, 77, 109, 0.22); }
+.match-card.flash-corner::after { background: rgba(56, 189, 248, 0.18); }
+@keyframes flashfade {
+  0%, 100% { opacity: 0.28; }
+  40% { opacity: 1; }
+}
+
+.score-cell.scored {
+  animation: scoregold 0.5s ease-in-out 6;
+}
+@keyframes scoregold {
+  0%, 100% { transform: scale(1); opacity: 1; background: transparent; color: #FF4D6D; }
+  40% { transform: scale(1.08); opacity: 1; background: rgba(245, 183, 49, 0.38); color: #F5B731; }
+}
+
+.pitch-icon.pulse i {
+  position: relative;
+  box-shadow: none;
+  animation: none;
+}
+.pitch-icon.pulse i::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  animation: livepulse 1.6s ease-out infinite;
+}
+@keyframes livepulse {
+  0% { transform: scale(0.72); opacity: 0.9; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+.pitch-ball { filter: none; }
+.pitch-pass {
+  fill: none;
+  stroke: #FFFFFF;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+.pitch-sonar {
+  fill: none;
+  stroke: #FACC15;
+  stroke-width: 5.2;
+}
+.pitch-danger { transition: opacity 280ms ease; }
+.pitch-chevron { pointer-events: none; }
+.pitch-chevron-text {
+  fill: #FFFFFF;
+  font-size: 58px;
+  font-weight: 800;
+  letter-spacing: -0.08em;
+  paint-order: stroke fill;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1.6;
+}
+.pitch-watermark {
+  fill: rgba(245, 183, 49, 0.28);
+  font-size: 64px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+.pitch-status-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 108px;
+  padding: 6px 10px 6px 0;
+  border-radius: 10px;
+  background: rgba(11, 16, 27, 0.82);
+  color: #F8FAFC;
+  pointer-events: none;
+  transform: translate(-50%, -118%);
+  will-change: left, top, transform;
+}
+.pitch-status-gold {
+  width: 4px;
+  border-radius: 10px 0 0 10px;
+  background: #F5B731;
+}
+.pitch-status-card em {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.2;
+  color: rgba(248, 250, 252, 0.86);
+}
+.pitch-status-card b {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.15;
+  font-weight: 800;
+}
+@keyframes gift-pulse {
+  50% { transform: scale(1.04); opacity: 0.92; }
+}
+.glossy-sport { filter: none; }

@@ -40,10 +40,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="icon" href="/icons/favicon-64.png" sizes="64x64" type="image/png" />
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <script src="https://telegram.org/js/telegram-web-app.js" />
-        <link rel="preload" as="image" href="/images/gifts/rocket.png" />
-        <link rel="preload" as="image" href="/images/gifts/trophy.png" />
-        <link rel="preload" as="image" href="/images/gifts/crown.png" />
-        <link rel="preload" as="image" href="/images/gifts/football.png" />
         <meta property="og:title" content="K3足球" />
         <meta property="og:image" content="/og.jpg" />
         <meta property="og:image:type" content="image/jpeg" />

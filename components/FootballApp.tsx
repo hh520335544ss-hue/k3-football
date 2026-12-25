@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { HomeTab, type FeedTab } from "@/components/HomeTab";
 import { InsightsTab, type InsightMode } from "@/components/InsightsTab";
 import { LibraryTab } from "@/components/LibraryTab";
@@ -49,7 +49,6 @@ import type {
   AlertRule,
   AppSettings,
   CrownTrack,
-  LiveTick,
   MarketBook,
   Match,
   MatchDetail,
@@ -57,11 +56,16 @@ import type {
   RefreshInterval,
   ScoreboardPayload,
   SportId,
+  LiveTick,
   WatchEntry,
   WatchResult,
 } from "@/lib/types";
 import { APP_NAME, APP_VERSION } from "@/lib/version";
 import { activateTelegramSession, setTelegramBackButton, syncTelegramChrome, telegramHaptic } from "@/lib/telegram";
+import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
+import { applyLiveTicks, mergeTickBatch, tickMatches } from "@/lib/live-ticks";
+import { boardCacheKey, readBoard, readHomeBoard, readMatchDetail, readMatchSnapshot, rememberBoard, rememberDetail, rememberHomeBoard, rememberMatch, rememberMatches } from "@/lib/match-cache";
+import { useProgressiveCount } from "@/lib/progressive";
 
 type Tab = "home" | "matches" | "insights" | "library" | "me" | "watch";
 type Filter = "all" | "live" | "pre" | "post" | "stars";
@@ -204,94 +208,13 @@ function isHalfTime(match: Match): boolean {
   return match.statusText === "中场" || match.minute === "中场" || match.minute === "HT" || match.statusText === "HT";
 }
 
-function liveMinuteLabel(match: Match, syncedAt?: number, now = Date.now()): string {
-  const raw = (match.minute || match.statusText || "").replace(/'/g, "").trim();
-  if ((!raw || !/^\d/.test(raw)) && match.state === "in" && (!match.sport || match.sport === "football")) {
-    const kick = Date.parse(match.kickoff);
-    if (Number.isFinite(kick)) {
-      const elapsed = Math.max(1, Math.floor((now - kick) / 60_000));
-      if (elapsed <= 45) return String(elapsed);
-      if (elapsed < 60) return "中场";
-      return String(Math.min(90, elapsed - 15));
-    }
-  }
-  if (!raw) return "";
-  if (match.sport && match.sport !== "football") return raw;
-  if (raw === "HT" || raw === "中场" || !/^\d+/.test(raw) || !syncedAt) return raw;
-  const base = Number(raw.match(/^(\d+)/)?.[1] || 0);
-  const extra = Number(raw.match(/\+(\d+)/)?.[1] || 0);
-  const advanced = Math.min(2, Math.floor((now - syncedAt) / 60_000));
-  return extra ? `${base}+${extra + advanced}` : `${base + advanced}`;
-}
-
-const TICK_ALIAS: Record<string, string> = {
-  baladiyyatalmehalla: "baladiyetelmahallah",
-  baladiyetelmahallah: "baladiyetelmahallah",
-  maleyeitkafrelzayiat: "maleyatkafrelzayat",
-  maleyatkafrelzayat: "maleyatkafrelzayat",
-  kahrbaaalasmalia: "kahrabaismailia",
-  kahrabaismailia: "kahrabaismailia",
-  haraselhodood: "haraselhodood",
-  haraselhedoud: "haraselhodood",
-  alarabiirbid: "alarabi",
-  alarabi: "alarabi",
-};
-
-function tickName(value: string): string {
-  const raw = value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
-  return TICK_ALIAS[raw] || raw;
-}
-
-function tickNameHit(left: string, right: string): boolean {
-  const a = tickName(left);
-  const b = tickName(right);
-  if (!a || !b || a.length < 2 || b.length < 2) return false;
-  if (a === b) return true;
-  return a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a));
-}
-
-function tickMatches(match: Match, tick: LiveTick): boolean {
-  if (tick.id === match.id) return true;
-  const home = [match.home.name, match.home.nameZh];
-  const away = [match.away.name, match.away.nameZh];
-  return home.some((name) => tickNameHit(name, tick.homeName))
-    && away.some((name) => tickNameHit(name, tick.awayName));
-}
-
-function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
-  if (!ticks.length) return matches;
-  return matches.map((match) => {
-    const tick = ticks.find((item) => tickMatches(match, item));
-    if (!tick || match.state === "other") return match;
-    const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
-    return {
-      ...match,
-      state: tick.state === "in" || match.state === "in" ? "in" : tick.state,
-      minute: tick.minute || match.minute,
-      statusText: extra ? match.statusText : (tick.statusText || match.statusText),
-      home: {
-        ...match.home,
-        score: tick.homeScore ?? match.home.score,
-        yellow: tick.homeYellow,
-        red: tick.homeRed,
-        corners: tick.homeCorners ?? match.home.corners,
-      },
-      away: {
-        ...match.away,
-        score: tick.awayScore ?? match.away.score,
-        yellow: tick.awayYellow,
-        red: tick.awayRed,
-        corners: tick.awayCorners ?? match.away.corners,
-      },
-      corners: tick.homeCorners != null && tick.awayCorners != null ? { home: tick.homeCorners, away: tick.awayCorners } : match.corners,
-      yellowCards: { home: tick.homeYellow, away: tick.awayYellow },
-      redCards: { home: tick.homeRed, away: tick.awayRed },
-    };
-  });
+function subscribeIdleClock() {
+  return () => undefined;
 }
 
 export function FootballApp() {
   const [tab, setTab] = useState<Tab>("home");
+  const [mountedTabs, setMountedTabs] = useState({ home: true, matches: false, insights: false, library: false, me: false });
   const [homeCategory, setHomeCategory] = useState<HomeCategoryId>("hot");
   const [newsTopic, setNewsTopic] = useState<NewsTopic>("all");
   const [homeFeed, setHomeFeed] = useState<FeedTab>("football");
@@ -351,7 +274,7 @@ export function FootballApp() {
   const prevWater = useRef<Record<string, string>>({});
   const waterTimer = useRef<number | null>(null);
   const [pull, setPull] = useState(0);
-  const [clockNow, setClockNow] = useState(Date.now());
+  const pullRef = useRef(0);
   const syncedAt = useRef<Record<string, number>>({});
   const listScroll = useRef(0);
   const prevRed = useRef<Record<string, number>>({});
@@ -360,7 +283,6 @@ export function FootballApp() {
   const [updateReady, setUpdateReady] = useState(false);
   const [swVersion, setSwVersion] = useState(APP_VERSION);
   const [demoTick, setDemoTick] = useState(0);
-  const [clock, setClock] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [leagueSheet, setLeagueSheet] = useState(false);
   const [sortSheet, setSortSheet] = useState(false);
@@ -373,7 +295,13 @@ export function FootballApp() {
   const touchY = useRef<number | null>(null);
   const waitingWorker = useRef<ServiceWorker | null>(null);
   const hydrated = useRef(false);
+  const visitedTabs = useRef<Set<Tab>>(new Set(["home"]));
+  const pendingTicks = useRef<LiveTick[]>([]);
+  const tickFlush = useRef<number | null>(null);
+  const matchLookup = useRef<Map<string, Match>>(new Map());
   const newsSeq = useRef(0);
+  const newsRef = useRef<NewsItem[]>([]);
+  newsRef.current = news;
   const homeSeq = useRef(0);
   const refreshSeq = useRef(0);
   const openSeq = useRef(0);
@@ -406,9 +334,6 @@ export function FootballApp() {
     setMiniHidden(loadMiniTrackerHidden());
     setMiniCollapsed(loadMiniTrackerCollapsed());
     hydrated.current = true;
-    setClock(formatSingaporeClock());
-    const timer = window.setInterval(() => setClock(formatSingaporeClock()), 1000);
-    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -445,7 +370,7 @@ export function FootballApp() {
 
   const refreshNews = useCallback(async (fresh = false) => {
     const seq = ++newsSeq.current;
-    setNewsLoading(true);
+    setNewsLoading((prev) => prev || newsRef.current.length === 0);
     try {
       const params = new URLSearchParams({ category: newsCategoryOf(homeCategory), topic: newsTopic });
       if (fresh) params.set("refresh", "1");
@@ -464,6 +389,8 @@ export function FootballApp() {
   }, [homeCategory, newsTopic]);
 
   const boardAbort = useRef<AbortController | null>(null);
+  const payloadRef = useRef<ScoreboardPayload | null>(null);
+  payloadRef.current = payload;
   const refresh = useCallback(
     async (manual = false) => {
       if (!settings) return;
@@ -501,33 +428,38 @@ export function FootballApp() {
           });
           setScopeMatches(matches);
         } else {
-          const boardSport = tab === "matches" ? sport : "football";
+          const boardSport = sport;
           const params = new URLSearchParams({ date, provider: settings.provider, sport: boardSport });
           if (boardSport !== "football") params.set("nearby", "1");
           const json = await safeFetchJson<ScoreboardPayload>(`/api/matches?${params}`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新，已保留上次内容");
           if (!json.ok) throw new Error(json.error || "比分暂时无法刷新，已保留上次内容");
           if (seq !== refreshSeq.current) return;
-          setPayload((prev) => mergeBoardKeepingFreshTicks(prev, json, syncedAt.current));
+          const mergedBoard = mergeBoardKeepingFreshTicks(payloadRef.current, json, syncedAt.current);
+          rememberBoard(boardCacheKey(date, boardSport), mergedBoard);
+          rememberMatches(mergedBoard.matches);
+          setPayload(mergedBoard);
           if (tab !== "home" || homeSportOf(homeCategory) === "football" || homeSportOf(homeCategory) === "stars") setLoading(false);
           if (json.warning) setError(json.warning);
           else setError("");
-          if (boardSport === "football") {
-            const today = formatSingaporeDate();
-            const tomorrow = shiftSingaporeDate(today, 1);
-            const extraDates = [today, tomorrow].filter((day) => day !== date);
-            const refreshExtras = manual || Date.now() - extrasAt.current > 30_000;
-            const extras = refreshExtras
-              ? await Promise.all(extraDates.map(async (day) => {
-                const extraJson = await safeFetchJson<ScoreboardPayload>(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新");
-                return extraJson.ok ? extraJson.matches : [];
-              }))
-              : [];
-            if (seq !== refreshSeq.current) return;
-            if (refreshExtras) extrasAt.current = Date.now();
-            const merged = new Map<string, Match>();
-            for (const match of [...json.matches, ...extras.flat()]) merged.set(match.id, match);
+          const today = formatSingaporeDate();
+          const tomorrow = shiftSingaporeDate(today, 1);
+          const footballSeed = boardSport === "football" ? json.matches : [];
+          const extraDates = [today, tomorrow].filter((day) => boardSport !== "football" || day !== date);
+          const refreshExtras = boardSport !== "football" || manual || Date.now() - extrasAt.current > 30_000;
+          const extras = refreshExtras
+            ? await Promise.all(extraDates.map(async (day) => {
+              const extraJson = await safeFetchJson<ScoreboardPayload>(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新");
+              if (extraJson.ok) rememberBoard(boardCacheKey(day, "football"), extraJson);
+              return extraJson.ok ? extraJson.matches : [];
+            }))
+            : [];
+          if (seq !== refreshSeq.current) return;
+          if (refreshExtras) extrasAt.current = Date.now();
+          const merged = new Map<string, Match>();
+          for (const match of [...footballSeed, ...extras.flat()]) merged.set(match.id, match);
+          if (merged.size) {
             setScopeMatches((prev) => {
-              if (!refreshExtras) {
+              if (!refreshExtras && boardSport === "football") {
                 const next = new Map(prev.map((match) => [match.id, match]));
                 for (const match of json.matches) next.set(match.id, match);
                 return [...next.values()];
@@ -556,6 +488,7 @@ export function FootballApp() {
             if (match.sport === homeSport) merged.set(match.id, match);
           }
           const nextMatches = [...merged.values()];
+          rememberHomeBoard(String(homeSport), nextMatches);
           setHomeMatches(nextMatches);
           setHomeHint(nextMatches.length ? "" : homeJson.unlockHint || tomorrowJson.unlockHint || "");
           setLoading(false);
@@ -611,6 +544,12 @@ export function FootballApp() {
   }, [settings?.demoMode]);
 
   useEffect(() => {
+    const cached = readBoard(boardCacheKey(date, sport));
+    if (cached) {
+      setPayload(cached);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
   }, [date, sport]);
 
@@ -799,13 +738,30 @@ export function FootballApp() {
           }
         }
       }
-      setPayload((prev) => (prev ? { ...prev, matches: applyLiveTicks(prev.matches, ticks), liveCount: applyLiveTicks(prev.matches, ticks).filter((match) => match.state === "in").length } : prev));
-      setUpdatedAt(formatSingaporeClock());
+      setPayload((prev) => {
+        if (!prev) return prev;
+        const nextMatches = applyLiveTicks(prev.matches, ticks);
+        if (nextMatches === prev.matches) return prev;
+        rememberMatches(nextMatches);
+        return { ...prev, matches: nextMatches, liveCount: nextMatches.filter((match) => match.state === "in").length };
+      });
+    };
+    const flushTicks = () => {
+      tickFlush.current = null;
+      const batch = pendingTicks.current;
+      pendingTicks.current = [];
+      if (batch.length) apply(batch);
+    };
+    const queueTicks = (ticks: LiveTick[]) => {
+      if (!ticks.length || closed) return;
+      pendingTicks.current = mergeTickBatch(pendingTicks.current, ticks);
+      if (tickFlush.current != null) return;
+      tickFlush.current = window.requestAnimationFrame(flushTicks);
     };
     const poll = async () => {
       try {
         const json = await safeFetchJson<{ ok?: boolean; ticks?: LiveTick[] }>("/api/live-fast", { cache: "no-store", headers }, "即时比分暂时无法刷新");
-        if (!closed && json.ok) apply(json.ticks || []);
+        if (!closed && json.ok) queueTicks(json.ticks || []);
       } catch {
         /* keep the last scoreboard */
       }
@@ -829,7 +785,7 @@ export function FootballApp() {
       source.addEventListener("snapshot", (event) => {
         try {
           const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[] };
-          apply(json.ticks || []);
+          queueTicks(json.ticks || []);
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }
@@ -837,7 +793,7 @@ export function FootballApp() {
       source.addEventListener("diff", (event) => {
         try {
           const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[] };
-          apply(json.ticks || []);
+          queueTicks(json.ticks || []);
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }
@@ -858,13 +814,10 @@ export function FootballApp() {
       source?.close();
       if (fallback != null) window.clearInterval(fallback);
       window.clearTimeout(watch);
+      if (tickFlush.current != null) window.cancelAnimationFrame(tickFlush.current);
+      pendingTicks.current = [];
     };
   }, [settings, showEventBanner]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!settings || matches.length === 0) return;
@@ -1133,42 +1086,61 @@ export function FootballApp() {
     });
   }, [matches, tab, stars, filter, leaguePick, leagueNone, oddsOnly, moveOnly, crown, query, sortMode, sport, gameFilter, listBooks]);
 
-  function toggleStar(id: string) {
+  const toggleStar = useCallback((id: string) => {
     telegramHaptic("light");
     setStars((prev) => {
       const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
       saveStars(next);
       return next;
     });
-    if (!stars.includes(id)) {
+    if (!starsRef.current.includes(id)) {
       setMiniHidden("");
       saveMiniTrackerHidden("");
     }
-  }
+  }, []);
 
-  async function openMatch(match: Match) {
+  const openMatch = useCallback(async (match: Match) => {
     const seq = ++openSeq.current;
     listScroll.current = window.scrollY;
-    setSelected(match);
-    setDetail(null);
+    const snap = readMatchSnapshot(match.id) || match;
+    rememberMatch(snap);
+    setSelected(snap);
+    const cachedDetail = readMatchDetail(match.id);
+    setDetail(cachedDetail);
     if (match.demo) {
       setDetail(demoDetail(match));
       return;
     }
     if (!canOpenDetail(match.id)) {
-      setDetail({ ...match, commentary: [], analysis: null });
+      setDetail({ ...snap, commentary: [], analysis: null });
       return;
     }
     try {
       const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${match.id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法读取");
       if (seq !== openSeq.current) return;
-      if (json.ok && json.match) setDetail(json.match);
-      else setDetail({ ...match, commentary: [], analysis: null });
+      if (json.ok && json.match) {
+        rememberDetail(json.match);
+        setDetail(json.match);
+      } else if (!cachedDetail) {
+        setDetail({ ...snap, commentary: [] });
+      }
     } catch {
       if (seq !== openSeq.current) return;
-      setDetail({ ...match, commentary: [], analysis: null });
+      if (!cachedDetail) setDetail({ ...snap, commentary: [] });
     }
-  }
+  }, [settings]);
+
+  const openMatchById = useCallback((id: string) => {
+    const match = matchLookup.current.get(id) || readMatchSnapshot(id);
+    if (match) void openMatch(match);
+  }, [openMatch]);
+  const starMatchById = useCallback((id: string) => {
+    toggleStar(id);
+  }, [toggleStar]);
+  const oddsMatchById = useCallback((id: string) => {
+    const match = matchLookup.current.get(id) || readMatchSnapshot(id);
+    if (match) setMoveMatch(match);
+  }, []);
 
   function applyUpdate() {
     waitingWorker.current?.postMessage("SKIP_WAITING");
@@ -1199,6 +1171,7 @@ export function FootballApp() {
   starsRef.current = stars;
   settingsRef.current = settings;
   liveIndex.current = [...matches, ...homeMatches, ...scopeMatches];
+  matchLookup.current = new Map([...matches, ...homeMatches, ...scopeMatches, ...boardMatches].map((match) => [match.id, match]));
   const starCount = matches.filter((match) => stars.includes(match.id)).length;
   const activeFilter: Filter = filter;
   const liveEmpty = filter === "live" && visible.length === 0 && !payload?.unlockHint;
@@ -1208,6 +1181,10 @@ export function FootballApp() {
       : visible;
     return settings?.pinStars === false ? base : pinStarredFirst(base, stars);
   }, [liveEmpty, matches, visible, stars, settings?.pinStars]);
+  const pinnedFloor = useMemo(() => listed.reduce((count, match) => count + (stars.includes(match.id) ? 1 : 0), 0), [listed, stars]);
+  const listEpoch = `${date}|${sport}|${filter}|${gameFilter}|${query}|${sortMode}|${leagueNone ? "none" : leaguePick.join(",")}|${oddsOnly ? "odds" : "all"}|${moveOnly ? "move" : "all"}|${listView}|${groupMode ? "group" : "flat"}`;
+  const { count: paintedCount, sentinelRef } = useProgressiveCount(listed.length, listEpoch, Math.max(40, pinnedFloor));
+  const painted = listed.slice(0, paintedCount);
   const watchedLive = useMemo(() => {
     const pool = new Map<string, Match>();
     for (const match of [...matches, ...boardMatches, ...homeMatches, ...scopeMatches]) pool.set(match.id, match);
@@ -1470,9 +1447,12 @@ export function FootballApp() {
   }, [selected, profilePanel, tab, moveMatch, quickSettings, leagueSheet, sortSheet, sheetOpen]);
 
   useEffect(() => {
-    setCardsEnter(true);
-    const timer = window.setTimeout(() => setCardsEnter(false), 340);
-    return () => window.clearTimeout(timer);
+    const key = tab === "watch" ? "me" : tab;
+    setMountedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }, [tab]);
+
+  useEffect(() => {
+    setCardsEnter(false);
   }, [cardMotionKey]);
 
   return (
@@ -1502,9 +1482,9 @@ export function FootballApp() {
         ))}
       </div>
 
-      <div className={`page-stage${cardsEnter ? " cards-enter" : ""}`} key={tab}>
-      {tab === "matches" && (
-        <header className="topbar sport-header">
+      <div className="page-stage">
+      {(mountedTabs.matches || tab === "matches") && (
+        <header className="topbar sport-header" hidden={tab !== "matches"}>
           <div className="sport-row">
             <div className="top-side">
               <button className="icon-btn" onClick={() => setQuickSettings(true)} aria-label="设置">
@@ -1523,7 +1503,13 @@ export function FootballApp() {
                     setSport(id);
                     resetLeagueFilter();
                     setGameFilter("all");
-                    setLoading(true);
+                    const cached = readBoard(boardCacheKey(date, id));
+                    if (cached) {
+                      setPayload(cached);
+                      setLoading(false);
+                    } else {
+                      setLoading(true);
+                    }
                   }}
                 >
                   <GlossySportIcon sport={id} active={sport === id} />
@@ -1675,7 +1661,8 @@ export function FootballApp() {
 
       {error && <div className="banner">{error}。可打开设置中的演练模式继续测试提醒。</div>}
 
-      {tab === "home" && (
+      {(mountedTabs.home || tab === "home") && (
+        <div className="tab-pane" hidden={tab !== "home"}>
         <HomeTab
           matches={homeMatchesFor(homeCategory, boardMatches, homeMatches)}
           category={homeCategory}
@@ -1687,12 +1674,23 @@ export function FootballApp() {
           newsError={newsError}
           unlockHint={homeHint}
           onCategory={(id) => {
-            setHomeCategory(id as HomeCategoryId);
+            const next = id as HomeCategoryId;
+            setHomeCategory(next);
             setHomeHint("");
-            setHomeMatches([]);
-            setNews([]);
             setNewsTopic("all");
-            setLoading(true);
+            const sportId = homeSportOf(next);
+            if (sportId !== "football" && sportId !== "stars") {
+              const cached = readHomeBoard(String(sportId));
+              if (cached) {
+                setHomeMatches(cached);
+                setLoading(false);
+              } else {
+                setHomeMatches([]);
+                setLoading(true);
+              }
+            } else {
+              setLoading(false);
+            }
           }}
           onFeed={setHomeFeed}
           onOpen={(match) => void openMatch(match)}
@@ -1725,9 +1723,11 @@ export function FootballApp() {
             }
           }}
         />
+        </div>
       )}
 
-      {tab === "insights" && (
+      {(mountedTabs.insights || tab === "insights") && (
+        <div className="tab-pane" hidden={tab !== "insights"}>
         <InsightsTab
           key={insightMode}
           matches={boardMatches}
@@ -1741,9 +1741,11 @@ export function FootballApp() {
           onSettings={(next) => setSettings(next)}
           onTogglePin={() => settings && setSettings({ ...settings, pinStars: settings.pinStars === false })}
         />
+        </div>
       )}
 
-      {tab === "library" && (
+      {(mountedTabs.library || tab === "library") && (
+        <div className="tab-pane" hidden={tab !== "library"}>
         <LibraryTab
           matches={boardMatches}
           favorites={favorites}
@@ -1775,9 +1777,11 @@ export function FootballApp() {
             setTab("matches");
           }}
         />
+        </div>
       )}
 
-      {tab === "me" && settings && (
+      {(mountedTabs.me || tab === "me" || tab === "watch") && settings && (
+        <div className="tab-pane" hidden={tab !== "me"}>
         <ProfileTab
           settings={settings}
           stars={stars}
@@ -1785,7 +1789,6 @@ export function FootballApp() {
           watch={watch}
           updatedAt={updatedAt}
           swVersion={swVersion}
-          clock={clock}
           panel={profilePanel}
           onPanel={setProfilePanel}
           onChange={setSettings}
@@ -1796,20 +1799,30 @@ export function FootballApp() {
             setTab("library");
           }}
         />
+        </div>
       )}
 
-      {tab === "matches" && (
+      {(mountedTabs.matches || tab === "matches") && (
         <div
+          className="tab-pane"
+          hidden={tab !== "matches"}
           onTouchStart={(e) => {
             if (window.scrollY <= 0) touchY.current = e.touches[0].clientY;
           }}
           onTouchMove={(e) => {
             if (touchY.current == null) return;
             const delta = e.touches[0].clientY - touchY.current;
-            if (delta > 0) setPull(Math.min(delta, 80));
+            if (delta <= 0) return;
+            const next = Math.min(delta, 80);
+            pullRef.current = next;
+            setPull((prev) => {
+              if ((prev > 8) === (next > 8) && (prev > 56) === (next > 56)) return prev;
+              return next;
+            });
           }}
           onTouchEnd={() => {
-            if (pull > 56) void refresh(true);
+            if (pullRef.current > 56) void refresh(true);
+            pullRef.current = 0;
             setPull(0);
             touchY.current = null;
           }}
@@ -1821,7 +1834,7 @@ export function FootballApp() {
             <strong>{date} {formatSingaporeWeekday(date)}</strong>
             <button onClick={() => setDate(shiftSingaporeDate(date, 1))} aria-label="后一天">›</button>
           </div>
-          {loading && <div className="empty">正在读取即时比分…</div>}
+          {loading && matches.length === 0 && <div className="empty">正在读取即时比分…</div>}
           {!loading && leagueFilterOn ? (
             <div className="filter-reset-bar">
               <span>已筛选 {selectedLeagueCount} 个联赛 · 显示 {visible.length} 场 · 隐藏 {hiddenMatchCount} 场</span>
@@ -1859,14 +1872,14 @@ export function FootballApp() {
             {!loading && liveEmpty ? (
               <div className="live-empty">当前暂无进行中比赛</div>
             ) : null}
-            {listed.map((match, index) => (
-              <div key={match.id}>
-                {(index === 0 ? match.singaporeDate !== date : listed[index - 1].singaporeDate !== match.singaporeDate) && (filter !== "all" || index === 0 || (listed[index - 1].state === "pre" && match.state === "pre")) ? (
+            {painted.map((match, index) => (
+              <div key={match.id} className="match-slot">
+                {(index === 0 ? match.singaporeDate !== date : painted[index - 1].singaporeDate !== match.singaporeDate) && (filter !== "all" || index === 0 || (painted[index - 1].state === "pre" && match.state === "pre")) ? (
                   <div className="date-bar">
                     <strong>{match.singaporeDate} {formatSingaporeWeekday(match.singaporeDate)}</strong>
                   </div>
                 ) : null}
-                {groupMode && (index === 0 || listed[index - 1].leagueId !== match.leagueId || listed[index - 1].singaporeDate !== match.singaporeDate) ? (
+                {groupMode && (index === 0 || painted[index - 1].leagueId !== match.leagueId || painted[index - 1].singaporeDate !== match.singaporeDate) ? (
                   <div className="league-group">{shortLeagueTag(match.leagueNameZh, match.leagueName)}</div>
                 ) : null}
                 <MatchRow
@@ -1880,23 +1893,25 @@ export function FootballApp() {
                   crown={crown[match.id]}
                   showYellow={settings?.showYellow !== false}
                   showRank={settings?.showRank !== false}
-                  minuteText={liveMinuteLabel(match, syncedAt.current[match.id], clockNow)}
+                  syncedAt={syncedAt.current[match.id]}
                   stagger={index}
                   oddsView={listView === "odds"}
                   oddsFormat={settings?.oddsFormat || "HK"}
                   book={primaryListBook(match, listBooks[match.id])}
-                  onOpen={() => void openMatch(match)}
-                  onOdds={() => setMoveMatch(match)}
-                  onStar={() => toggleStar(match.id)}
+                  onOpen={openMatchById}
+                  onOdds={oddsMatchById}
+                  onStar={starMatchById}
                 />
                 {extraTimeNote(match) ? <div className="extra-note">{extraTimeNote(match)}</div> : null}
               </div>
             ))}
+            {paintedCount < listed.length ? <div ref={sentinelRef} className="list-sentinel" aria-hidden="true" /> : null}
           </div>
         </div>
       )}
 
       {tab === "watch" && settings && (
+        <div className="tab-pane">
         <WatchPanel
           entries={watch}
           matches={matches}
@@ -1907,6 +1922,7 @@ export function FootballApp() {
             saveWatch(next);
           }}
         />
+        </div>
       )}
       </div>
 
@@ -2098,7 +2114,7 @@ export function FootballApp() {
                 </button>
               ))}
             </div>
-            <p className="muted" style={{ marginTop: 10 }}>新加坡·北京时间 {clock} · 上次更新 {updatedAt || "--:--:--"}</p>
+            <p className="muted" style={{ marginTop: 10 }}>新加坡·北京时间 {formatSingaporeClock()} · 上次更新 {updatedAt || "--:--:--"}</p>
             <button className="ghost" onClick={() => { setSortSheet(false); void refresh(true); }}>立即刷新</button>
           </div>
         </div>
@@ -2150,26 +2166,73 @@ export function FootballApp() {
   );
 }
 
-function MatchRow({
-  match,
-  indexLabel,
-  starred,
-  pinned = false,
-  flash,
-  goalSide = "",
-  waterMove = false,
-  crown,
-  showYellow = true,
-  showRank = true,
-  minuteText,
-  stagger,
-  oddsView = false,
-  oddsFormat = "HK",
-  book,
-  onOpen,
-  onOdds,
-  onStar,
-}: {
+function sameBook(left?: MarketBook | null, right?: MarketBook | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.ahLive?.line === right.ahLive?.line
+    && left.ahLive?.leftEu === right.ahLive?.leftEu
+    && left.ahLive?.rightEu === right.ahLive?.rightEu
+    && left.ouLive?.line === right.ouLive?.line
+    && left.ouLive?.leftEu === right.ouLive?.leftEu
+    && left.ouLive?.rightEu === right.ouLive?.rightEu
+    && left.ahOpen?.line === right.ahOpen?.line
+    && left.ouOpen?.line === right.ouOpen?.line
+    && left.mlLive?.homeEu === right.mlLive?.homeEu
+    && left.mlLive?.drawEu === right.mlLive?.drawEu
+    && left.mlLive?.awayEu === right.mlLive?.awayEu;
+}
+
+function sameMatchView(left: Match, right: Match): boolean {
+  if (left === right) return true;
+  return left.id === right.id
+    && left.state === right.state
+    && left.minute === right.minute
+    && left.statusText === right.statusText
+    && left.home.score === right.home.score
+    && left.away.score === right.away.score
+    && left.home.yellow === right.home.yellow
+    && left.away.yellow === right.away.yellow
+    && left.home.red === right.home.red
+    && left.away.red === right.away.red
+    && left.home.corners === right.home.corners
+    && left.away.corners === right.away.corners
+    && left.htHome === right.htHome
+    && left.htAway === right.htAway
+    && left.home.nameZh === right.home.nameZh
+    && left.away.nameZh === right.away.nameZh
+    && left.home.logo === right.home.logo
+    && left.away.logo === right.away.logo
+    && left.leagueNameZh === right.leagueNameZh
+    && left.kickoffTime === right.kickoffTime
+    && left.period === right.period
+    && left.extraHome === right.extraHome
+    && left.extraAway === right.extraAway
+    && left.regularHome === right.regularHome
+    && left.regularAway === right.regularAway
+    && sameBook(left.market, right.market);
+}
+
+function sameMatchRow(prev: MatchRowProps, next: MatchRowProps): boolean {
+  return sameMatchView(prev.match, next.match)
+    && prev.indexLabel === next.indexLabel
+    && prev.starred === next.starred
+    && prev.pinned === next.pinned
+    && prev.flash === next.flash
+    && prev.goalSide === next.goalSide
+    && prev.waterMove === next.waterMove
+    && prev.crown === next.crown
+    && prev.showYellow === next.showYellow
+    && prev.showRank === next.showRank
+    && prev.syncedAt === next.syncedAt
+    && prev.oddsView === next.oddsView
+    && prev.oddsFormat === next.oddsFormat
+    && sameBook(prev.book, next.book)
+    && prev.onOpen === next.onOpen
+    && prev.onOdds === next.onOdds
+    && prev.onStar === next.onStar;
+}
+
+interface MatchRowProps {
   match: Match;
   indexLabel: string;
   starred: boolean;
@@ -2180,17 +2243,40 @@ function MatchRow({
   crown?: CrownTrack;
   showYellow?: boolean;
   showRank?: boolean;
-  minuteText?: string;
+  syncedAt?: number;
   stagger?: number;
   oddsView?: boolean;
   oddsFormat?: OddsFormat;
   book?: MarketBook | null;
-  onOpen: () => void;
-  onOdds?: () => void;
-  onStar: () => void;
-}) {
+  onOpen: (id: string) => void;
+  onOdds?: (id: string) => void;
+  onStar: (id: string) => void;
+}
+
+const MatchRow = memo(function MatchRow({
+  match,
+  indexLabel,
+  starred,
+  pinned = false,
+  flash,
+  goalSide = "",
+  waterMove = false,
+  crown,
+  showYellow = true,
+  showRank = true,
+  syncedAt,
+  stagger,
+  oddsView = false,
+  oddsFormat = "HK",
+  book,
+  onOpen,
+  onOdds,
+  onStar,
+}: MatchRowProps) {
   const ht = isHalfTime(match);
   const live = match.state === "in" && !ht;
+  const clock = useSyncExternalStore(live ? subscribeLiveClock : subscribeIdleClock, getLiveClock, getLiveClock);
+  const minuteText = liveMinuteLabel(match, syncedAt, clock);
   const upcoming = match.state === "pre";
   const interrupted = /^(中断|腰斩|暂停)$/.test(match.statusText || "");
   const cancelled = !interrupted && (match.state === "other" || /取消|延期/.test(match.statusText || ""));
@@ -2216,7 +2302,7 @@ function MatchRow({
     periodMeta,
   ].filter(Boolean).join("   ");
   return (
-    <article className={`match-card ${flash ? `flash flash-${flash}` : ""}`} style={stagger != null ? { ["--stagger" as string]: String(Math.min(stagger, 8)) } : undefined} onClick={onOpen}>
+    <article className={`match-card ${flash ? `flash flash-${flash}` : ""}`} style={stagger != null ? { ["--stagger" as string]: String(Math.min(stagger, 8)) } : undefined} onClick={() => onOpen(match.id)}>
       <div className="left-col">
         <span className="league-name" style={{ color: match.leagueColor }}>
           {shortLeagueTag(match.leagueNameZh, match.leagueName)}
@@ -2270,7 +2356,7 @@ function MatchRow({
             className={`odds-row-pack${waterMove ? " water-move" : ""}`}
             onClick={(event) => {
               event.stopPropagation();
-              onOdds?.();
+              onOdds?.(match.id);
             }}
           >
             {oddsLines.length ? oddsLines.map((line) => (
@@ -2291,7 +2377,7 @@ function MatchRow({
           className={`star ${starred ? "on" : ""}`}
           onClick={(e) => {
             e.stopPropagation();
-            onStar();
+            onStar(match.id);
           }}
           aria-label="关注"
         >
@@ -2302,7 +2388,7 @@ function MatchRow({
       </div>
     </article>
   );
-}
+}, sameMatchRow);
 
 function CardBadges({ team, side, showYellow = true }: { team: Match["home"]; side: "home" | "away"; showYellow?: boolean }) {
   const yellow = showYellow && team.yellow > 0 ? <span className="badge-card y">{team.yellow}</span> : null;

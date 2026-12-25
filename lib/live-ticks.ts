@@ -1,0 +1,105 @@
+import type { LiveTick, Match } from "./types";
+
+const TICK_ALIAS: Record<string, string> = {
+  baladiyyatalmehalla: "baladiyetelmahallah",
+  baladiyetelmahallah: "baladiyetelmahallah",
+  maleyeitkafrelzayiat: "maleyatkafrelzayat",
+  maleyatkafrelzayat: "maleyatkafrelzayat",
+  kahrbaaalasmalia: "kahrabaismailia",
+  kahrabaismailia: "kahrabaismailia",
+  haraselhodood: "haraselhodood",
+  haraselhedoud: "haraselhodood",
+  alarabiirbid: "alarabi",
+  alarabi: "alarabi",
+};
+
+function tickName(value: string): string {
+  const raw = value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  return TICK_ALIAS[raw] || raw;
+}
+
+function tickNameHit(left: string, right: string): boolean {
+  const a = tickName(left);
+  const b = tickName(right);
+  if (!a || !b || a.length < 2 || b.length < 2) return false;
+  if (a === b) return true;
+  return a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a));
+}
+
+export function tickMatches(match: Match, tick: LiveTick): boolean {
+  if (tick.id === match.id) return true;
+  const home = [match.home.name, match.home.nameZh];
+  const away = [match.away.name, match.away.nameZh];
+  return home.some((name) => tickNameHit(name, tick.homeName))
+    && away.some((name) => tickNameHit(name, tick.awayName));
+}
+
+function sameTickView(match: Match, tick: LiveTick): boolean {
+  const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
+  const nextState = tick.state === "in" || match.state === "in" ? "in" : tick.state;
+  const nextMinute = tick.minute || match.minute;
+  const nextStatus = extra ? match.statusText : (tick.statusText || match.statusText);
+  const nextHomeScore = tick.homeScore ?? match.home.score;
+  const nextAwayScore = tick.awayScore ?? match.away.score;
+  const nextHomeCorners = tick.homeCorners ?? match.home.corners;
+  const nextAwayCorners = tick.awayCorners ?? match.away.corners;
+  const nextCorners = tick.homeCorners != null && tick.awayCorners != null
+    ? tick.homeCorners === match.corners?.home && tick.awayCorners === match.corners?.away
+    : true;
+  return match.state === nextState
+    && match.minute === nextMinute
+    && match.statusText === nextStatus
+    && match.home.score === nextHomeScore
+    && match.away.score === nextAwayScore
+    && match.home.yellow === tick.homeYellow
+    && match.away.yellow === tick.awayYellow
+    && match.home.red === tick.homeRed
+    && match.away.red === tick.awayRed
+    && match.home.corners === nextHomeCorners
+    && match.away.corners === nextAwayCorners
+    && nextCorners;
+}
+
+export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
+  if (!ticks.length) return matches;
+  let changed = false;
+  const next = matches.map((match) => {
+    const tick = ticks.find((item) => tickMatches(match, item));
+    if (!tick || match.state === "other") return match;
+    if (sameTickView(match, tick)) return match;
+    changed = true;
+    const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
+    const nextState: Match["state"] = tick.state === "in" || match.state === "in" ? "in" : tick.state;
+    return {
+      ...match,
+      state: nextState,
+      minute: tick.minute || match.minute,
+      statusText: extra ? match.statusText : (tick.statusText || match.statusText),
+      home: {
+        ...match.home,
+        score: tick.homeScore ?? match.home.score,
+        yellow: tick.homeYellow,
+        red: tick.homeRed,
+        corners: tick.homeCorners ?? match.home.corners,
+      },
+      away: {
+        ...match.away,
+        score: tick.awayScore ?? match.away.score,
+        yellow: tick.awayYellow,
+        red: tick.awayRed,
+        corners: tick.awayCorners ?? match.away.corners,
+      },
+      corners: tick.homeCorners != null && tick.awayCorners != null ? { home: tick.homeCorners, away: tick.awayCorners } : match.corners,
+      yellowCards: { home: tick.homeYellow, away: tick.awayYellow },
+      redCards: { home: tick.homeRed, away: tick.awayRed },
+    };
+  });
+  return changed ? next : matches;
+}
+
+export function mergeTickBatch(current: LiveTick[], incoming: LiveTick[]): LiveTick[] {
+  if (!incoming.length) return current;
+  const map = new Map(current.map((tick) => [tick.id, tick]));
+  for (const tick of incoming) map.set(tick.id, tick);
+  return [...map.values()];
+}
