@@ -17,9 +17,9 @@
   --gold-soft: rgba(245, 183, 49, 0.14);
   --gold-line: rgba(245, 183, 49, 0.32);
   --strip: #1A2540;
-  --tab-bg: rgba(11, 16, 27, 0.88);
+  --tab-bg: #0B101B;
   --on-accent: #F8FAFC;
-  --frost: rgba(11, 16, 27, 0.88);
+  --frost: #0B101B;
   --shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
   --shadow-up: 0 -12px 32px rgba(2, 6, 23, 0.55);
   --inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -54,9 +54,9 @@
   --gold-soft: rgba(245, 183, 49, 0.14);
   --gold-line: rgba(245, 183, 49, 0.32);
   --strip: #1A2540;
-  --tab-bg: rgba(11, 16, 27, 0.88);
+  --tab-bg: #0B101B;
   --on-accent: #F8FAFC;
-  --frost: rgba(11, 16, 27, 0.88);
+  --frost: #0B101B;
   --shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
   --shadow-up: 0 -12px 32px rgba(2, 6, 23, 0.55);
   --inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -4515,14 +4515,18 @@ html:not([data-theme="light"]) .tabbar,
 html:not([data-theme="light"]) .home-hero-bar,
 html:not([data-theme="light"]) .insight-hero,
 html:not([data-theme="light"]) .library-hero {
-  background: rgba(11, 16, 27, 0.96);
+  background: #0B101B;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+.topbar,
+html:not([data-theme="light"]) .topbar {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .tabbar,
 html:not([data-theme="light"]) .tabbar {
   box-shadow: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 .sync-badge, .settings-pill, .pitch-board, .score-float, .gift-banner,
 html:not([data-theme="light"]) .pitch-icon {

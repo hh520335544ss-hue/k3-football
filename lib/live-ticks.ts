@@ -34,10 +34,25 @@ export function tickMatches(match: Match, tick: LiveTick): boolean {
     && away.some((name) => tickNameHit(name, tick.awayName));
 }
 
+function minuteRank(raw: string): number {
+  if (!raw || raw === "HT" || raw === "中场") return raw === "HT" || raw === "中场" ? 4500 : 0;
+  const match = raw.match(/(\d+)(?:\+(\d+))?/);
+  if (!match) return 0;
+  return Number(match[1]) * 100 + Number(match[2] || 0);
+}
+
+function fresherMinute(match: Match, tick: LiveTick): string {
+  const next = tick.minute || match.minute;
+  if (!next) return match.minute;
+  if (tick.state !== "in" || match.state !== "in") return next;
+  if (/中场|HT|中断|腰斩|暂停|完场/.test(next) || /中场|HT/.test(match.minute || "")) return next;
+  return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
+}
+
 function sameTickView(match: Match, tick: LiveTick): boolean {
   const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
   const nextState = tick.state === "in" || match.state === "in" ? "in" : tick.state;
-  const nextMinute = tick.minute || match.minute;
+  const nextMinute = fresherMinute(match, tick);
   const nextStatus = extra ? match.statusText : (tick.statusText || match.statusText);
   const nextHomeScore = tick.homeScore ?? match.home.score;
   const nextAwayScore = tick.awayScore ?? match.away.score;
@@ -57,7 +72,10 @@ function sameTickView(match: Match, tick: LiveTick): boolean {
     && match.away.red === tick.awayRed
     && match.home.corners === nextHomeCorners
     && match.away.corners === nextAwayCorners
-    && nextCorners;
+    && nextCorners
+    && match.clockSeconds === (tick.clockSeconds ?? match.clockSeconds)
+    && match.timerRunning === (tick.timerRunning ?? match.timerRunning)
+    && match.clockSyncedAt === (tick.clockSyncedAt ?? match.clockSyncedAt);
 }
 
 export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
@@ -73,7 +91,7 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     return {
       ...match,
       state: nextState,
-      minute: tick.minute || match.minute,
+      minute: fresherMinute(match, tick),
       statusText: extra ? match.statusText : (tick.statusText || match.statusText),
       home: {
         ...match.home,
@@ -92,6 +110,10 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
       corners: tick.homeCorners != null && tick.awayCorners != null ? { home: tick.homeCorners, away: tick.awayCorners } : match.corners,
       yellowCards: { home: tick.homeYellow, away: tick.awayYellow },
       redCards: { home: tick.homeRed, away: tick.awayRed },
+      clockSeconds: tick.clockSeconds ?? match.clockSeconds,
+      clockSyncedAt: tick.clockSyncedAt ?? Date.now(),
+      timerRunning: tick.timerRunning ?? match.timerRunning,
+      period: tick.period || match.period,
     };
   });
   return changed ? next : matches;

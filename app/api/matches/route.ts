@@ -14,6 +14,8 @@ import { localizeMatchNames } from "@/lib/zh-names";
 import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { rememberMatchSnapshots } from "@/lib/match-snapshot";
 import { withBoardCache } from "@/lib/board-response-cache";
+import { getLiveFast } from "@/lib/live-fast";
+import { applyLiveTicks } from "@/lib/live-ticks";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -33,6 +35,16 @@ async function finishFootball(matches: import("@/lib/types").Match[], tab: strin
       ? matches.filter((match) => match.state === "post")
       : matches;
   return enrichFootballRanks(await enrichFootballStats(scoped));
+}
+
+async function overlayLiveClocks(matches: import("@/lib/types").Match[], token: string) {
+  if (!matches.some((match) => match.state === "in")) return matches;
+  try {
+    const snapshot = await getLiveFast(token);
+    return applyLiveTicks(matches, snapshot.ticks);
+  } catch {
+    return matches;
+  }
 }
 
 function headerKey(request: Request, name: string, max = 120): string {
@@ -122,12 +134,12 @@ async function loadMatches(request: Request) {
     if (wantsPersonal || wantsHosted || wantsHostedWithoutBets) {
       const key = wantsPersonal ? personalFootball : hostedFootball;
       const loaded = await loadApiFootball(dateParam, key, wantsPersonal ? "user" : "server");
-      const matches = await finishFootball(await attachMarkets(loaded, {
+      const matches = await overlayLiveClocks(await finishFootball(await attachMarkets(loaded, {
         sport: "football",
         date: dateParam,
         betsToken: personalBets || hostedBets,
         apiFootballKey: key,
-      }), tab);
+      }), tab), personalBets || hostedBets);
       rememberMatchIds(matches);
       rememberMatchSnapshots(matches);
       const payload: ScoreboardPayload = {
@@ -152,12 +164,12 @@ async function loadMatches(request: Request) {
     const today = formatSingaporeDate();
     if (provider === "espn") {
       const board = await loadScoreboard(dateParam, dateParam === today);
-      const matches = await finishFootball(await attachMarkets(board.matches, {
+      const matches = await overlayLiveClocks(await finishFootball(await attachMarkets(board.matches, {
         sport: "football",
         date: dateParam,
         betsToken: personalBets || hostedBets,
         apiFootballKey: personalFootball || hostedFootball,
-      }), tab);
+      }), tab), personalBets || hostedBets);
       rememberMatchIds(matches);
       rememberMatchSnapshots(matches);
       const warning = board.warning;
@@ -197,12 +209,12 @@ async function loadMatches(request: Request) {
     const merged = betsMatches.length ? mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
     const localized = merged.map((match) => localizeMatchNames(match));
     const withEspnOdds = await attachEspnOdds(localized, dateParam);
-    const matches = await finishFootball(await attachMarkets(withEspnOdds, {
+    const matches = await overlayLiveClocks(await finishFootball(await attachMarkets(withEspnOdds, {
       sport: "football",
       date: dateParam,
       betsToken: personalBets || hostedBets,
       apiFootballKey: personalFootball || hostedFootball,
-    }), tab);
+    }), tab), betsToken);
     rememberMatchIds(matches);
     rememberMatchIds(localized);
     rememberMatchSnapshots(matches);
@@ -234,7 +246,7 @@ async function loadMatches(request: Request) {
       try {
         const today = formatSingaporeDate();
         const board = await loadScoreboard(dateParam, dateParam === today);
-        const matches = await finishFootball(board.matches, tab);
+        const matches = await overlayLiveClocks(await finishFootball(board.matches, tab), hostedBets);
         rememberMatchIds(matches);
         rememberMatchSnapshots(matches);
         const warning = board.warning;

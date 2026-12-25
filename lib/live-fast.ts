@@ -5,7 +5,7 @@ import type { LiveTick, Match } from "./types";
 type Json = Record<string, unknown>;
 
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
-const FAST_TTL_MS = 2_500;
+const FAST_TTL_MS = 4_000;
 
 interface FastSnapshot {
   at: number;
@@ -64,6 +64,10 @@ function tickFromMatch(match: Match): LiveTick {
     awayRed: match.redCards?.away ?? match.away.red,
     homeCorners: match.corners?.home ?? match.home.corners,
     awayCorners: match.corners?.away ?? match.away.corners,
+    clockSeconds: match.clockSeconds,
+    clockSyncedAt: match.clockSyncedAt ?? Date.now(),
+    timerRunning: match.timerRunning,
+    period: match.period,
   };
 }
 
@@ -105,15 +109,22 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const scoreB = (b.homeScore ?? 0) + (b.awayScore ?? 0);
   const winner = scoreB > scoreA || (scoreB === scoreA && minuteValue(b.minute) > minuteValue(a.minute)) ? b : a;
   const other = winner === a ? b : a;
+  const clocked = a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner;
   return {
     ...winner,
     id: a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id,
+    minute: clocked.minute || winner.minute,
+    statusText: clocked.statusText || winner.statusText,
     homeYellow: Math.max(a.homeYellow, b.homeYellow),
     awayYellow: Math.max(a.awayYellow, b.awayYellow),
     homeRed: Math.max(a.homeRed, b.homeRed),
     awayRed: Math.max(a.awayRed, b.awayRed),
     homeCorners: winner.homeCorners ?? other.homeCorners,
     awayCorners: winner.awayCorners ?? other.awayCorners,
+    clockSeconds: clocked.clockSeconds ?? winner.clockSeconds,
+    clockSyncedAt: clocked.clockSyncedAt ?? winner.clockSyncedAt,
+    timerRunning: clocked.timerRunning ?? winner.timerRunning,
+    period: clocked.period ?? winner.period,
   };
 }
 
@@ -154,6 +165,9 @@ async function fetchEspnLive(): Promise<LiveTick[]> {
         awayRed: 0,
         homeCorners: null,
         awayCorners: null,
+        clockSeconds: null,
+        clockSyncedAt: Date.now(),
+        timerRunning: true,
       });
     }
     return ticks;
@@ -223,7 +237,9 @@ async function refresh(token: string): Promise<FastSnapshot> {
       source = free.source;
       ticks = free.ticks;
     }
-    const snapshot = { at: Date.now(), source, ticks };
+    const at = Date.now();
+    ticks = ticks.map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
+    const snapshot = { at, source, ticks };
     snapshots.set(key, snapshot);
     if (snapshots.size > 40) {
       const oldest = snapshots.keys().next().value;
@@ -276,7 +292,10 @@ export function diffTicks(previous: LiveTick[], next: LiveTick[]): LiveTick[] {
       || old.homeYellow !== tick.homeYellow
       || old.awayYellow !== tick.awayYellow
       || old.homeCorners !== tick.homeCorners
-      || old.awayCorners !== tick.awayCorners;
+      || old.awayCorners !== tick.awayCorners
+      || old.clockSeconds !== tick.clockSeconds
+      || old.timerRunning !== tick.timerRunning
+      || old.period !== tick.period;
   });
 }
 
@@ -291,7 +310,7 @@ export function watchLiveFast(token: string, listener: (snapshot: FastSnapshot) 
     timer = setInterval(() => {
       if (freeListeners.size) void refresh("").catch(() => undefined);
       if (paidListeners.size && activeToken) void refresh(activeToken).catch(() => undefined);
-    }, 2500);
+    }, 4000);
   }
   void getLiveFast(token).then(listener).catch(() => undefined);
   return () => {

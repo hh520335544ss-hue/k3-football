@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { ChatRoom, GiftComboBanner, PitchDanmaku, latestGift, loadDanmakuPref, saveDanmakuPref } from "@/components/ChatRoom";
@@ -15,6 +15,7 @@ import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
 import { playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
+import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import {
   buildMomentum,
   currentMinute,
@@ -395,31 +396,12 @@ function CornerFlagMark() {
 }
 
 function useTickingMinute(match: Match): string {
-  const [now, setNow] = useState(Date.now());
-  const anchor = useRef({ minute: match.minute || match.statusText, at: Date.now() });
-  const raw = match.minute || match.statusText || "";
-  if (anchor.current.minute !== raw) anchor.current = { minute: raw, at: Date.now() };
-  useEffect(() => {
-    if (match.state !== "in") return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [match.state, match.id]);
-  const label = raw.replace(/'/g, "").trim();
-  if (label === "HT" || label === "中场") return label;
-  if ((!label || !/^\d/.test(label)) && match.state === "in") {
-    const kick = Date.parse(match.kickoff);
-    if (Number.isFinite(kick)) {
-      const elapsed = Math.max(1, Math.floor((now - kick) / 60_000));
-      if (elapsed <= 45) return `${elapsed}'`;
-      if (elapsed < 60) return "中场";
-      return `${Math.min(90, elapsed - 15)}'`;
-    }
-  }
-  if (!label || label === "HT" || label === "中场" || !/^\d/.test(label)) return label;
-  const base = Number(label.match(/^(\d+)/)?.[1] || 0);
-  const extra = Number(label.match(/\+(\d+)/)?.[1] || 0);
-  const advanced = Math.min(2, Math.floor((now - anchor.current.at) / 60_000));
-  return extra ? `${base}+${extra + advanced}'` : `${base + advanced}'`;
+  const live = match.state === "in" && match.timerRunning !== false && match.statusText !== "中场" && match.minute !== "HT" && !/^(中断|腰斩|暂停)$/.test(match.statusText || "");
+  const clock = useSyncExternalStore(live ? subscribeLiveClock : () => () => undefined, getLiveClock, getLiveClock);
+  const label = liveMinuteLabel(match, match.clockSyncedAt || undefined, clock);
+  if (!label) return "";
+  if (label === "HT" || label === "中场") return "中场";
+  return /^\d/.test(label) ? `${label.replace(/'/g, "")}'` : label;
 }
 
 function PitchHeader({

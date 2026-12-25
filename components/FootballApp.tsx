@@ -276,6 +276,7 @@ export function FootballApp() {
   const [pull, setPull] = useState(0);
   const pullRef = useRef(0);
   const syncedAt = useRef<Record<string, number>>({});
+  const lastTicks = useRef<LiveTick[]>([]);
   const listScroll = useRef(0);
   const prevRed = useRef<Record<string, number>>({});
   const prevLines = useRef<Record<string, string>>({});
@@ -435,9 +436,11 @@ export function FootballApp() {
           if (!json.ok) throw new Error(json.error || "比分暂时无法刷新，已保留上次内容");
           if (seq !== refreshSeq.current) return;
           const mergedBoard = mergeBoardKeepingFreshTicks(payloadRef.current, json, syncedAt.current);
-          rememberBoard(boardCacheKey(date, boardSport), mergedBoard);
-          rememberMatches(mergedBoard.matches);
-          setPayload(mergedBoard);
+          const liveMatches = lastTicks.current.length ? applyLiveTicks(mergedBoard.matches, lastTicks.current) : mergedBoard.matches;
+          const liveBoard = { ...mergedBoard, matches: liveMatches, liveCount: liveMatches.filter((match) => match.state === "in").length };
+          rememberBoard(boardCacheKey(date, boardSport), liveBoard);
+          rememberMatches(liveBoard.matches);
+          setPayload(liveBoard);
           if (tab !== "home" || homeSportOf(homeCategory) === "football" || homeSportOf(homeCategory) === "stars") setLoading(false);
           if (json.warning) setError(json.warning);
           else setError("");
@@ -616,8 +619,13 @@ export function FootballApp() {
     const headers = sportHeaders(settings);
     const apply = (ticks: LiveTick[]) => {
       if (!ticks.length) return;
+      lastTicks.current = mergeTickBatch(lastTicks.current, ticks);
       const stamp = Date.now();
-      for (const tick of ticks) syncedAt.current[tick.id] = stamp;
+      for (const tick of ticks) {
+        syncedAt.current[tick.id] = tick.clockSyncedAt || stamp;
+        const found = liveIndex.current.find((match) => match.id === tick.id || tickMatches(match, tick));
+        if (found) syncedAt.current[found.id] = tick.clockSyncedAt || stamp;
+      }
       if (settings) {
         for (const tick of ticks) {
           const home = tick.homeScore ?? 0;
@@ -2205,6 +2213,9 @@ function sameMatchView(left: Match, right: Match): boolean {
     && left.leagueNameZh === right.leagueNameZh
     && left.kickoffTime === right.kickoffTime
     && left.period === right.period
+    && left.clockSeconds === right.clockSeconds
+    && left.clockSyncedAt === right.clockSyncedAt
+    && left.timerRunning === right.timerRunning
     && left.extraHome === right.extraHome
     && left.extraAway === right.extraAway
     && left.regularHome === right.regularHome
@@ -2653,16 +2664,22 @@ function mergeBoardKeepingFreshTicks(
   const matches = next.matches.map((match) => {
     const current = previous.get(match.id);
     const stamp = synced[match.id];
-    if (!current || match.state !== "in" || current.state !== "in" || !stamp || Date.now() - stamp > 8_000) return match;
+    if (!current || match.state !== "in" || current.state !== "in" || !stamp || Date.now() - stamp > 12_000) return match;
     const boardTotal = (match.home.score ?? 0) + (match.away.score ?? 0);
     const liveTotal = (current.home.score ?? 0) + (current.away.score ?? 0);
-    if (liveTotal <= boardTotal) return match;
+    const boardMinute = Number((match.minute || "").match(/(\d+)/)?.[1] || 0);
+    const liveMinute = Number((current.minute || "").match(/(\d+)/)?.[1] || 0);
+    if (liveTotal < boardTotal && liveMinute <= boardMinute) return match;
     return {
       ...match,
-      minute: current.minute || match.minute,
-      statusText: current.statusText || match.statusText,
-      home: { ...match.home, score: current.home.score, yellow: current.home.yellow, red: current.home.red },
-      away: { ...match.away, score: current.away.score, yellow: current.away.yellow, red: current.away.red },
+      minute: liveMinute >= boardMinute ? (current.minute || match.minute) : match.minute,
+      statusText: liveMinute >= boardMinute ? (current.statusText || match.statusText) : match.statusText,
+      clockSeconds: current.clockSeconds ?? match.clockSeconds,
+      clockSyncedAt: current.clockSyncedAt ?? match.clockSyncedAt,
+      timerRunning: current.timerRunning ?? match.timerRunning,
+      period: current.period || match.period,
+      home: { ...match.home, score: liveTotal >= boardTotal ? current.home.score : match.home.score, yellow: current.home.yellow, red: current.home.red },
+      away: { ...match.away, score: liveTotal >= boardTotal ? current.away.score : match.away.score, yellow: current.away.yellow, red: current.away.red },
     };
   });
   return { ...next, matches, liveCount: matches.filter((match) => match.state === "in").length };
@@ -2684,6 +2701,8 @@ function mergeLiveDetail(detail: MatchDetail, live: Match): MatchDetail {
     minute: takeLive ? (live.minute || detail.minute) : (detail.minute || live.minute),
     statusText: keepStopped ? (stopped(detail) ? detail.statusText : live.statusText) : takeLive ? (live.statusText || detail.statusText) : (detail.statusText || live.statusText),
     clockSeconds: live.clockSeconds ?? detail.clockSeconds,
+    clockSyncedAt: live.clockSyncedAt ?? detail.clockSyncedAt,
+    timerRunning: live.timerRunning ?? detail.timerRunning,
     period: live.period || detail.period,
     htHome: live.htHome ?? detail.htHome,
     htAway: live.htAway ?? detail.htAway,

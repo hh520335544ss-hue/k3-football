@@ -132,6 +132,8 @@ export interface Match {
   statusText: string;
   minute: string;
   clockSeconds: number | null;
+  clockSyncedAt?: number | null;
+  timerRunning?: boolean;
   period: number;
   home: TeamSide;
   away: TeamSide;
@@ -352,4 +354,8 @@ export interface LiveTick {
   awayRed: number;
   homeCorners: number | null;
   awayCorners: number | null;
+  clockSeconds?: number | null;
+  clockSyncedAt?: number | null;
+  timerRunning?: boolean;
+  period?: number;
 }

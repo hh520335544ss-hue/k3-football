@@ -5,11 +5,12 @@ import { leagueNameZh } from "./livescore";
 import { teamNameZh } from "./teams-zh";
 import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
 import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
+import { betsDisplayClock } from "./football-clock";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
 type Json = Record<string, unknown>;
 
-const INPLAY_TTL_MS = 12_000;
+const INPLAY_TTL_MS = 4_500;
 const DAY_TTL_MS = 4 * 60_000;
 const ENDED_TTL_MS = 3 * 60_000;
 const EN_NAME_TTL_MS = 30 * 60_000;
@@ -63,18 +64,12 @@ function scorePair(raw: string): [number | null, number | null] {
   return [parts[0] ?? null, parts[1] ?? null];
 }
 
-function minuteOf(row: Json, state: MatchState): { minute: string; statusText: string; clockSeconds: number | null } {
-  if (state === "pre") return { minute: "", statusText: "未开", clockSeconds: null };
-  if (state === "post") return { minute: "", statusText: "完场", clockSeconds: null };
-  if (state !== "in") return { minute: "待定", statusText: "待定", clockSeconds: null };
-  const timer = asRecord(row.timer);
-  const minute = num(timer.tm);
-  const extra = num(timer.ta);
-  const seconds = num(timer.ts);
-  if (minute == null) return { minute: "进行中", statusText: "进行中", clockSeconds: null };
-  if (minute === 45 && str(timer.tt) === "0") return { minute: "HT", statusText: "中场", clockSeconds: seconds };
-  const label = extra && extra > 0 ? `${minute}+${extra}'` : `${minute}'`;
-  return { minute: label, statusText: label, clockSeconds: seconds };
+function minuteOf(row: Json, state: MatchState): { minute: string; statusText: string; clockSeconds: number | null; timerRunning: boolean; period: number; clockSyncedAt: number | null } {
+  if (state === "pre") return { minute: "", statusText: "未开", clockSeconds: null, timerRunning: false, period: 0, clockSyncedAt: null };
+  if (state === "post") return { minute: "", statusText: "完场", clockSeconds: null, timerRunning: false, period: 0, clockSyncedAt: null };
+  if (state !== "in") return { minute: "待定", statusText: "待定", clockSeconds: null, timerRunning: false, period: 0, clockSyncedAt: null };
+  const clock = betsDisplayClock(asRecord(row.timer));
+  return { ...clock, clockSyncedAt: Date.now() };
 }
 
 function statsOf(row: Json): MatchStats | null {
@@ -145,7 +140,9 @@ export function mapBetsFootball(row: Json): Match | null {
     statusText: clock.statusText,
     minute: clock.minute,
     clockSeconds: clock.clockSeconds,
-    period: state === "in" && clock.minute === "HT" ? 2 : 1,
+    clockSyncedAt: clock.clockSyncedAt,
+    timerRunning: clock.timerRunning,
+    period: clock.period || (state === "in" ? 1 : 0),
     home: {
       id: str(home.id),
       name: str(home.name),
@@ -441,6 +438,9 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       statusText: keepBaseLive ? match.statusText : hit.state === "in" ? hit.statusText || match.statusText : match.statusText,
       minute: keepBaseLive ? match.minute : hit.state === "in" ? hit.minute || match.minute : match.minute,
       clockSeconds: keepBaseLive ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
+      clockSyncedAt: keepBaseLive ? match.clockSyncedAt : hit.state === "in" ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
+      timerRunning: keepBaseLive ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
+      period: keepBaseLive ? match.period : hit.state === "in" ? hit.period || match.period : match.period,
       home: {
         ...match.home,
         score: keepBaseLive || keepCupScore || keepStopped ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,
@@ -596,24 +596,29 @@ const inplayState = new Map<string, { at: number; since: number; rows: Json[] }>
 export async function loadBetsInplay(token: string): Promise<Match[]> {
   const key = token.slice(-6);
   const cached = inplayState.get(key);
+  const stamp = (rows: Json[], at: number) => rows
+    .map(mapBetsFootball)
+    .filter((match): match is Match => Boolean(match))
+    .map((match) => (match.state === "in" ? { ...match, clockSyncedAt: at } : match));
   if (cached && Date.now() - cached.at < INPLAY_TTL_MS) {
-    return cached.rows.map(mapBetsFootball).filter((match): match is Match => Boolean(match));
+    return stamp(cached.rows, cached.at);
   }
   const path = "/v3/events/inplay?sport_id=1&skip_esports=1";
   if (betsCoolingDown() && cached?.rows.length) {
-    return cached.rows.map(mapBetsFootball).filter((match): match is Match => Boolean(match));
+    return stamp(cached.rows, cached.at);
   }
   let incoming: Json[] = [];
   try {
     incoming = (await localizedRows(path, token, 60_000)).rows;
   } catch (error) {
     if (cached?.rows.length) {
-      return cached.rows.map(mapBetsFootball).filter((match): match is Match => Boolean(match));
+      return stamp(cached.rows, cached.at);
     }
     throw error;
   }
-  inplayState.set(key, { at: Date.now(), since: Math.floor(Date.now() / 1000) - 2, rows: incoming });
-  return incoming.map(mapBetsFootball).filter((match): match is Match => Boolean(match));
+  const at = Date.now();
+  inplayState.set(key, { at, since: Math.floor(at / 1000) - 2, rows: incoming });
+  return stamp(incoming, at);
 }
 
 async function fetchDayPage(kind: "upcoming" | "ended", day: string, page: number, token: string): Promise<{ batch: Json[]; total: number | null; perPage: number }> {
