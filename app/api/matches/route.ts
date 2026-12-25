@@ -13,6 +13,7 @@ import type { ScoreboardPayload, SportId } from "@/lib/types";
 import { localizeMatchNames } from "@/lib/zh-names";
 import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { rememberMatchSnapshots } from "@/lib/match-snapshot";
+import { withBoardCache } from "@/lib/board-response-cache";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -40,6 +41,14 @@ function headerKey(request: Request, name: string, max = 120): string {
 }
 
 export async function GET(request: Request) {
+  const personal = ["x-api-football-key", "x-api-sports-key", "x-pandascore-key", "x-betsapi-token"].some((name) => request.headers.get(name));
+  if (personal) return loadMatches(request);
+  const url = new URL(request.url);
+  const key = [...url.searchParams.entries()].sort().map(([k, v]) => `${k}=${v}`).join("&");
+  return withBoardCache(key, () => loadMatches(request));
+}
+
+async function loadMatches(request: Request) {
   if (!rateLimit(clientKey(request))) {
     return liveJson({ ok: false, error: "请求过于频繁，请稍后再试" }, 429);
   }

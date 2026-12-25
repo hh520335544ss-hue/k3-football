@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  images: { unoptimized: true },
+  poweredByHeader: false,
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
   async headers() {
     return [

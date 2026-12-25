@@ -1,5 +1,6 @@
 import { fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
+import { mapLimit } from "./limit";
 import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
 import { leagueById } from "./leagues";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
@@ -9,6 +10,7 @@ type Json = Record<string, unknown>;
 
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const ODDS_TTL_MS = 4_000;
+const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
 const BETS_PRE_ODDS_TTL_MS = 5 * 60_000;
 
@@ -570,21 +572,20 @@ async function loadEspnOddsEvents(sport: SportId, date: string): Promise<Json[]>
       ]);
   const events: Json[] = [];
   const seen = new Set<string>();
-  for (const url of urls) {
-    try {
-      const json = await fetchJson(url);
-      for (const raw of asArray(json.events)) {
-        const event = asRecord(raw);
-        const id = str(event.id);
-        if (id && seen.has(id)) continue;
-        if (id) seen.add(id);
-        events.push(event);
-      }
-    } catch {
-      /* public odds are optional */
+  // These requests used to run one after another (~1.6 s each, ~20 URLs), which made
+  // every uncached /api/matches call take 20 s+. Fetch them in parallel instead.
+  const results = await mapLimit(urls, 16, (url) => fetchJson(url));
+  for (const result of results) {
+    if (result.status !== "fulfilled") continue; // public odds are optional
+    for (const raw of asArray(result.value.events)) {
+      const event = asRecord(raw);
+      const id = str(event.id);
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      events.push(event);
     }
   }
-  cacheSet(cacheKey, events, ODDS_TTL_MS);
+  cacheSet(cacheKey, events, ESPN_ODDS_TTL_MS);
   return events;
 }
 
@@ -661,8 +662,9 @@ export async function attachEspnOdds(matches: Match[], date: string): Promise<Ma
   const dates = [...new Set([date, ...matches.map((match) => match.singaporeDate).filter(Boolean)])];
   const events: Json[] = [];
   const seen = new Set<string>();
-  for (const day of dates) {
-    for (const event of await loadEspnOddsEvents("football", day)) {
+  const perDay = await Promise.all(dates.map((day) => loadEspnOddsEvents("football", day).catch(() => [] as Json[])));
+  for (const dayEvents of perDay) {
+    for (const event of dayEvents) {
       const id = str(event.id);
       if (id && seen.has(id)) continue;
       if (id) seen.add(id);

@@ -3,8 +3,8 @@ import { applyLiveScoreFacts, loadLiveScoreMatchFacts } from "./livescore";
 import type { Match } from "./types";
 
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
-const ENRICH_BUDGET_MS = 6500;
-const CONCURRENCY = 8;
+const ENRICH_BUDGET_MS = 1500;
+const CONCURRENCY = 4;
 
 type Json = Record<string, unknown>;
 

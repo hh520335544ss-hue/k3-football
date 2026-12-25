@@ -241,7 +241,24 @@ export async function getLiveFast(token = ""): Promise<FastSnapshot> {
   const key = token ? `bets:${token.slice(-6)}` : "free";
   const cached = snapshots.get(key);
   if (cached && Date.now() - cached.at < FAST_TTL_MS) return cached;
-  return refresh(token);
+  if (cached) {
+    // Stale-while-revalidate: answer instantly from the last snapshot and refresh in the background.
+    // Render's health check hits this route and restarts the instance if it takes over 5 s.
+    void refresh(token).catch(() => undefined);
+    return cached;
+  }
+  // Cold start: never block longer than 3.5 s; the refresh keeps running and fills the cache.
+  const pending = refresh(token);
+  pending.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = new Promise<FastSnapshot>((resolve) => {
+    timer = setTimeout(() => resolve({ at: Date.now(), source: "espn", ticks: [] }), 3_500);
+  });
+  try {
+    return await Promise.race([pending, fallback]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function diffTicks(previous: LiveTick[], next: LiveTick[]): LiveTick[] {

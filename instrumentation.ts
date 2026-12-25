@@ -2,4 +2,37 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { sql } = await import("@/lib/db");
   await sql("select 1");
+  if (process.env.npm_lifecycle_event !== "build" && process.env.NEXT_PHASE !== "phase-production-build") {
+    setTimeout(() => void warmBoard().catch(() => undefined), 1500);
+  }
+}
+
+// Warm the football board cache in the background so the first visitor after a
+// restart or free-tier wake-up gets a cached response instead of a cold 10 s+ load.
+export async function warmBoard() {
+  const port = process.env.PORT || "3000";
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      const res = await fetch(`${base}/api/version`, { cache: "no-store" });
+      if (res.ok) break;
+    } catch {
+      /* server not listening yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  const { formatSingaporeDate, shiftSingaporeDate } = await import("@/lib/time");
+  const today = formatSingaporeDate();
+  for (const day of [today]) {
+    try {
+      await fetch(`${base}/api/matches?date=${day}&provider=auto&sport=football`, { cache: "no-store" });
+    } catch {
+      /* best effort */
+    }
+  }
+  try {
+    await fetch(`${base}/api/live-fast`, { cache: "no-store" });
+  } catch {
+    /* best effort */
+  }
 }

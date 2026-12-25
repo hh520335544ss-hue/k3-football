@@ -1,0 +1,61 @@
+// Stale-while-revalidate cache for whole /api/matches JSON responses.
+// Fresh (< FRESH_MS): serve cached. Stale (< STALE_MS): serve cached and refresh in background.
+type Entry = { at: number; status: number; body: string; refreshing?: boolean };
+
+const FRESH_MS = 20_000;
+const STALE_MS = 10 * 60_000;
+const MAX_ENTRIES = 80;
+
+const g = globalThis as unknown as { boardResponseCache?: Map<string, Entry>; boardResponseInflight?: Map<string, Promise<Response>> };
+const store = (g.boardResponseCache ??= new Map<string, Entry>());
+const inflight = (g.boardResponseInflight ??= new Map<string, Promise<Response>>());
+
+function reply(body: string, status: number, state: string): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+      "X-Board-Cache": state,
+    },
+  });
+}
+
+async function compute(key: string, loader: () => Promise<Response>): Promise<Response> {
+  const pending = inflight.get(key);
+  if (pending) return (await pending).clone();
+  const job = (async () => {
+    const res = await loader();
+    const body = await res.text();
+    if (res.status === 200) {
+      store.delete(key);
+      store.set(key, { at: Date.now(), status: res.status, body });
+      while (store.size > MAX_ENTRIES) {
+        const oldest = store.keys().next().value;
+        if (!oldest) break;
+        store.delete(oldest);
+      }
+    }
+    return new Response(body, { status: res.status, headers: res.headers });
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return (await job).clone();
+}
+
+export async function withBoardCache(key: string, loader: () => Promise<Response>): Promise<Response> {
+  const hit = store.get(key);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (hit && age < FRESH_MS) return reply(hit.body, hit.status, "fresh");
+  if (hit && age < STALE_MS) {
+    void compute(key, loader).catch(() => undefined);
+    return reply(hit.body, hit.status, "stale");
+  }
+  try {
+    const res = await compute(key, loader);
+    res.headers.set("X-Board-Cache", "miss");
+    return res;
+  } catch (error) {
+    if (hit) return reply(hit.body, hit.status, "stale-error");
+    throw error;
+  }
+}

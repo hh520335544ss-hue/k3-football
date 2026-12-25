@@ -1,4 +1,5 @@
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
+import { mapLimit } from "./limit";
 import { localizeEspnCommentary } from "./espn-commentary";
 import { colorForLeague, leagueById, rememberLeague, zhLeagueName } from "./leagues";
 import { firstEspnOdds, parseEspnMarket, referenceFromMarket } from "./market";
@@ -315,7 +316,19 @@ export async function loadScoreboard(singaporeDate: string, includeLiveCarry = f
   const dates = [...new Set([...utcScoreboardDates(), ...espnDatesForSingaporeDay(singaporeDate), ...espnDatesForSingaporeDay(shiftSingaporeDate(singaporeDate, 1))])];
   const primaryUrls = dates.map((d) => `${ESPN}/all/scoreboard?dates=${d}&limit=400`);
   const cupUrls = CUP_SLUGS.flatMap((slug) => dates.map((d) => `${ESPN}/${slug}/scoreboard?dates=${d}&limit=200`));
-  const results = await Promise.allSettled([...primaryUrls, ...cupUrls].map((url) => fetchJson(url)));
+  const urls = [...primaryUrls, ...cupUrls];
+  const results = await mapLimit(urls, 12, (url) => fetchJson(url, 9_000));
+  // Retry the primary date requests that failed once, so a transient timeout does not
+  // drop a whole day and surface "部分日期的比分源请求失败".
+  for (let index = 0; index < primaryUrls.length; index += 1) {
+    if (results[index].status === "rejected") {
+      try {
+        results[index] = { status: "fulfilled", value: await fetchJson(urls[index], 9_000) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }
   const events: Json[] = [];
   const seen = new Set<string>();
   let failures = 0;
