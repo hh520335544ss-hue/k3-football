@@ -1,0 +1,897 @@
+import { fetchBetsApi } from "./bets-client";
+import { cacheGet, cacheGetStale, cacheSet } from "./cache";
+import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { leagueById } from "./leagues";
+import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
+import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
+
+type Json = Record<string, unknown>;
+
+const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
+const ODDS_TTL_MS = 4_000;
+const BETS_ODDS_TTL_MS = 45_000;
+const BETS_PRE_ODDS_TTL_MS = 5 * 60_000;
+
+function asRecord(value: unknown): Json {
+  return value && typeof value === "object" ? (value as Json) : {};
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : value == null ? "" : String(value);
+}
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const cleaned = value.trim().replace(/^[\[\(]?\s*[ouOU]\s*[\]\)]?\s*/, "").replace(/^(over|under)\s+/i, "").replace(/^\+/, "").trim();
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed)) return null;
+    return parsed === 0 ? 0 : parsed;
+  }
+  return null;
+}
+
+function euFromAmerican(value: unknown): number | null {
+  const american = parseAmerican(value);
+  return american == null ? null : americanToEu(american);
+}
+
+function euFromDecimal(value: unknown): number | null {
+  const parsed = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isFinite(parsed) || parsed <= 1) return null;
+  return Math.round(parsed * 1000) / 1000;
+}
+
+function quote(line: number | null, leftEu: number | null, rightEu: number | null): SideQuote | null {
+  if (line == null && leftEu == null && rightEu == null) return null;
+  return { line, leftEu, rightEu };
+}
+
+function money(homeEu: number | null, drawEu: number | null, awayEu: number | null): MoneyQuote | null {
+  if (homeEu == null && drawEu == null && awayEu == null) return null;
+  return { homeEu, drawEu, awayEu };
+}
+
+function sideClose(node: unknown, which: "open" | "close"): Json {
+  return asRecord(asRecord(node)[which]);
+}
+
+export function referenceFromMarket(book: MarketBook | null | undefined): ReferenceLine | null {
+  if (!book) return null;
+  const ah = book.ahLive || book.ahOpen;
+  const ou = book.ouLive || book.ouOpen;
+  if (!ah?.line && ah?.line !== 0 && ou?.line == null) return null;
+  const homeLine = ah?.line ?? null;
+  return {
+    source: book.provider || book.sourceLabel,
+    handicap: homeLine,
+    handicapLabel: homeLine == null ? "" : homeLine < 0 ? formatAhLabel(Math.abs(homeLine), "home") : homeLine > 0 ? formatAhLabel(homeLine, "away") : "平手",
+    overUnder: ou?.line ?? null,
+    overUnderLabel: ou?.line == null ? "" : formatLineNumber(ou.line),
+    homeOddsEu: ah?.leftEu ?? null,
+    awayOddsEu: ah?.rightEu ?? null,
+    overOddsEu: ou?.leftEu ?? null,
+    underOddsEu: ou?.rightEu ?? null,
+  };
+}
+
+export function applyMarket(match: Match, book: MarketBook | null | undefined): Match {
+  if (!book) return match;
+  return { ...match, market: book, referenceLine: referenceFromMarket(book), hasLiveOdds: true };
+}
+
+export function espnOddsBooks(oddsRaw: unknown): Json[] {
+  const list = Array.isArray(oddsRaw) ? oddsRaw : oddsRaw != null ? [oddsRaw] : [];
+  return list.filter(Boolean).map(asRecord).filter((row) => Object.keys(row).length > 0);
+}
+
+export function firstEspnOdds(oddsRaw: unknown): Json | null {
+  if (Array.isArray(oddsRaw)) {
+    const hit = oddsRaw.find(Boolean);
+    return hit && typeof hit === "object" ? asRecord(hit) : null;
+  }
+  if (oddsRaw && typeof oddsRaw === "object") return asRecord(oddsRaw);
+  return null;
+}
+
+export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
+  const first = firstEspnOdds(oddsRaw) || espnOddsBooks(oddsRaw)[0];
+  if (!first) return null;
+  const spread = asRecord(first.pointSpread);
+  const total = asRecord(first.total);
+  const moneyline = asRecord(first.moneyline);
+  const homeSpreadOpen = sideClose(spread.home, "open");
+  const homeSpreadClose = sideClose(spread.home, "close");
+  const awaySpreadOpen = sideClose(spread.away, "open");
+  const awaySpreadClose = sideClose(spread.away, "close");
+  const overOpen = sideClose(total.over, "open");
+  const overClose = sideClose(total.over, "close");
+  const underOpen = sideClose(total.under, "open");
+  const underClose = sideClose(total.under, "close");
+  const homeMlOpen = sideClose(moneyline.home, "open");
+  const homeMlClose = sideClose(moneyline.home, "close");
+  const awayMlOpen = sideClose(moneyline.away, "open");
+  const awayMlClose = sideClose(moneyline.away, "close");
+  const drawMl = asRecord(first.drawOdds);
+  const drawNode = asRecord(moneyline.draw);
+  const homeOdds = asRecord(first.homeTeamOdds);
+  const awayOdds = asRecord(first.awayTeamOdds);
+
+  const ahOpen = quote(
+    num(homeSpreadOpen.line) ?? num(first.spread),
+    euFromAmerican(homeSpreadOpen.odds ?? homeOdds.spreadOdds),
+    euFromAmerican(awaySpreadOpen.odds ?? awayOdds.spreadOdds),
+  );
+  const ahLive = quote(
+    num(homeSpreadClose.line) ?? num(first.spread) ?? ahOpen?.line ?? null,
+    euFromAmerican(homeSpreadClose.odds ?? homeOdds.spreadOdds) ?? ahOpen?.leftEu ?? null,
+    euFromAmerican(awaySpreadClose.odds ?? awayOdds.spreadOdds) ?? ahOpen?.rightEu ?? null,
+  );
+  const ouOpen = quote(
+    num(overOpen.line) ?? num(underOpen.line),
+    euFromAmerican(overOpen.odds ?? first.overOdds),
+    euFromAmerican(underOpen.odds ?? first.underOdds),
+  );
+  const ouLive = quote(
+    num(overClose.line) ?? num(underClose.line) ?? num(first.overUnder) ?? ouOpen?.line ?? null,
+    euFromAmerican(overClose.odds ?? first.overOdds) ?? ouOpen?.leftEu ?? null,
+    euFromAmerican(underClose.odds ?? first.underOdds) ?? ouOpen?.rightEu ?? null,
+  );
+  const drawFallback = euFromAmerican(drawMl.moneyLine ?? drawNode.moneyLine);
+  const drawOpenEu = euFromAmerican(sideClose(drawNode, "open").odds) ?? drawFallback;
+  const drawLiveEu = euFromAmerican(sideClose(drawNode, "close").odds) ?? drawOpenEu;
+  const mlOpen = money(
+    euFromAmerican(homeMlOpen.odds ?? homeOdds.moneyLine),
+    drawOpenEu,
+    euFromAmerican(awayMlOpen.odds ?? awayOdds.moneyLine),
+  );
+  const mlLive = money(
+    euFromAmerican(homeMlClose.odds ?? homeOdds.moneyLine) ?? mlOpen?.homeEu ?? null,
+    drawLiveEu ?? mlOpen?.drawEu ?? null,
+    euFromAmerican(awayMlClose.odds ?? awayOdds.moneyLine) ?? mlOpen?.awayEu ?? null,
+  );
+
+  if (!ahOpen && !ahLive && !ouOpen && !ouLive && !mlOpen && !mlLive) return null;
+  const provider = str(asRecord(first.provider).name) || "ESPN";
+  return {
+    source: "espn",
+    sourceLabel: "公开盘口参考",
+    provider,
+    ahOpen: ahOpen?.line == null && ahOpen?.leftEu == null ? null : ahOpen,
+    ahLive: ahLive?.line == null && ahLive?.leftEu == null ? null : ahLive,
+    ouOpen: ouOpen?.line == null && ouOpen?.leftEu == null ? null : ouOpen,
+    ouLive: ouLive?.line == null && ouLive?.leftEu == null ? null : ouLive,
+    mlOpen,
+    mlLive,
+  };
+}
+
+function normName(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b(fc|cf|afc|sc|club|the)\b/g, " ")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim();
+}
+
+function namesClose(a: string, b: string): boolean {
+  if (teamNamesMatch(a, b)) return true;
+  if (!gendersAgree([a], [b])) return false;
+  const left = normName(a);
+  const right = normName(b);
+  if (!left || !right || left.length < 2 || right.length < 2) return false;
+  return left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)));
+}
+
+function espnGenderLabels(event: Json, home: string, away: string): string[] {
+  const uid = str(event.uid);
+  const league = leagueById(espnLeagueId(uid));
+  const labels = [home, away, league?.name || "", league?.nameZh || "", league?.slug || ""];
+  if (espnLeagueIsWomen(uid, labels.join(" "))) labels.push("Women");
+  return labels;
+}
+
+function kickoffClose(a: string, b: string): boolean {
+  return kickoffWithinHours(a, b, 6);
+}
+
+async function fetchJson(url: string, headers: Record<string, string> = {}): Promise<Json> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers }, signal: ctrl.signal, cache: "no-store" });
+    if (!res.ok) throw new Error(`upstream ${res.status}`);
+    return (await res.json()) as Json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function latestRow(rows: unknown): Json | null {
+  const list = asArray(rows).map(asRecord).filter((row) => Object.keys(row).length);
+  return list.length ? list[list.length - 1] : null;
+}
+
+function firstRow(rows: unknown): Json | null {
+  const list = asArray(rows).map(asRecord).filter((row) => Object.keys(row).length);
+  return list.length ? list[0] : null;
+}
+
+function parseHandicap(value: unknown): number | null {
+  const raw = str(value).trim().replace(/[−–]/g, "-").replace(/,/g, "/").replace(/^\+/, "");
+  if (!raw) return null;
+  const split = raw.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/);
+  if (split) {
+    const left = Number(split[1]);
+    const right = Number(split[2]);
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+    const mid = Math.round(((left + right) / 2) * 1000) / 1000;
+    return mid === 0 ? 0 : mid;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return null;
+  return parsed === 0 ? 0 : parsed;
+}
+
+function betsAh(row: Json | null): SideQuote | null {
+  if (!row) return null;
+  return quote(parseHandicap(row.handicap), euFromDecimal(row.home_od), euFromDecimal(row.away_od));
+}
+
+function betsOu(row: Json | null): SideQuote | null {
+  if (!row) return null;
+  return quote(parseHandicap(row.handicap), euFromDecimal(row.over_od), euFromDecimal(row.under_od));
+}
+
+function betsMl(row: Json | null): MoneyQuote | null {
+  if (!row) return null;
+  return money(euFromDecimal(row.home_od), euFromDecimal(row.draw_od), euFromDecimal(row.away_od));
+}
+
+const BOOK_LABEL: Record<string, { source: MarketBook["source"]; label: string }> = {
+  crown: { source: "crown", label: "皇冠" },
+  bet365: { source: "bet365", label: "Bet365" },
+  sbobet: { source: "sbobet", label: "沙巴 SBOBET" },
+  "188bet": { source: "188bet", label: "188金宝博" },
+  macauslot: { source: "macauslot", label: "澳彩 Macauslot" },
+};
+
+function canonicalBookSource(name: string): string {
+  const raw = name.trim();
+  const compact = raw.toLowerCase().replace(/[\s_-]+/g, "");
+  if (compact.includes("singbet") || compact.includes("crown") || raw.includes("皇冠")) return "crown";
+  if (compact.includes("bet365")) return "bet365";
+  if (compact.includes("sbobet") || compact.includes("sbo")) return "sbobet";
+  if (compact.includes("188")) return "188bet";
+  if (compact.includes("macau")) return "macauslot";
+  return raw.toLowerCase();
+}
+
+function bookFromBets(payload: Json, source: string, sport: SportId): MarketBook | null {
+  const odds = asRecord(payload.odds || payload);
+  const prefix = sport === "basketball" ? "18" : "1";
+  const ahRows = odds[`${prefix}_2`];
+  const ouRows = odds[`${prefix}_3`];
+  const mlRows = odds[`${prefix}_1`];
+  const ahLive = betsAh(latestRow(ahRows));
+  const ouLive = betsOu(latestRow(ouRows));
+  const mlLive = betsMl(latestRow(mlRows));
+  const ahOpen = betsAh(firstRow(ahRows));
+  const ouOpen = betsOu(firstRow(ouRows));
+  const mlOpen = betsMl(firstRow(mlRows));
+  if (!ahLive && !ouLive && !mlLive) return null;
+  const meta = BOOK_LABEL[canonicalBookSource(source)] || { source: "bet365" as const, label: source };
+  return {
+    source: meta.source,
+    sourceLabel: meta.label,
+    provider: meta.label,
+    ahOpen,
+    ahLive,
+    ouOpen,
+    ouLive,
+    mlOpen,
+    mlLive,
+  };
+}
+
+function bookFromSummary(payload: Json, sourceName: string, sport: SportId): MarketBook | null {
+  const results = asRecord(payload.results || payload);
+  const block = asRecord(results[sourceName] || results);
+  const odds = asRecord(block.odds);
+  const start = asRecord(block.odds_start || odds.start || block.start);
+  const end = asRecord(block.odds_end || odds.end || odds.kickoff || block.end);
+  const prefix = sport === "basketball" ? "18" : "1";
+  const ahOpen = betsAh(asRecord(start[`${prefix}_2`]));
+  const ahLive = betsAh(asRecord(end[`${prefix}_2`])) || ahOpen;
+  const ouOpen = betsOu(asRecord(start[`${prefix}_3`]));
+  const ouLive = betsOu(asRecord(end[`${prefix}_3`])) || ouOpen;
+  const mlOpen = betsMl(asRecord(start[`${prefix}_1`]));
+  const mlLive = betsMl(asRecord(end[`${prefix}_1`])) || mlOpen;
+  if (!ahLive && !ouLive && !mlLive) return null;
+  const meta = BOOK_LABEL[canonicalBookSource(sourceName)] || { source: "bet365" as const, label: sourceName };
+  return {
+    source: meta.source,
+    sourceLabel: meta.label,
+    provider: meta.label,
+    ahOpen,
+    ahLive,
+    ouOpen,
+    ouLive,
+    mlOpen,
+    mlLive,
+  };
+}
+
+function sourcesForBook(book: OddsBookId | undefined): string[] {
+  if (book === "bet365") return ["bet365", "sbobet"];
+  if (book === "sbobet") return ["sbobet", "bet365"];
+  if (book === "188bet") return ["188bet", "bet365", "sbobet"];
+  if (book === "macauslot") return ["macauslot", "bet365", "sbobet"];
+  return ["crown", "bet365", "sbobet"];
+}
+
+async function loadBetsBook(eventId: string, token: string, sport: SportId, bookChoice: OddsBookId = "crown-bet365", live = false): Promise<MarketBook | null> {
+  const cacheKey = `odds:bets:${sport}:${eventId}:${bookChoice}:${token.slice(-4)}`;
+  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
+  if (cached) return cached.book;
+  const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
+  const sources = sourcesForBook(bookChoice);
+  let summaryResults: Json = {};
+  try {
+    const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
+    summaryResults = asRecord(summary.results);
+  } catch {
+    summaryResults = {};
+  }
+  for (const source of sources) {
+    const summaryKey = Object.keys(summaryResults).find((key) => canonicalBookSource(key) === source) || source;
+    const sourceBlock = asRecord(summaryResults[summaryKey]);
+    if (Object.keys(sourceBlock).length) {
+      const fromSummary = bookFromSummary({ results: { [source]: sourceBlock } }, source, sport);
+      if (fromSummary) {
+        cacheSet(cacheKey, { book: fromSummary }, ttl);
+        return fromSummary;
+      }
+    }
+    const aliases = source === "crown" ? ["crown", "singbet"] : [source];
+    for (const alias of aliases) {
+      try {
+        const payload = await fetchBetsApi(
+          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=1,2,3`,
+          token,
+        );
+        if (num(payload.success) === 0) continue;
+        const book = bookFromBets(asRecord(payload.results), source, sport);
+        if (book) {
+          cacheSet(cacheKey, { book }, ttl);
+          return book;
+        }
+      } catch {
+        /* try fallback bookmaker */
+      }
+    }
+  }
+  const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey);
+  if (stale?.book) return stale.book;
+  cacheSet(cacheKey, { book: null }, ttl);
+  return null;
+}
+
+async function loadBetsEvents(sport: SportId, date: string, token: string): Promise<Json[]> {
+  const cacheKey = `odds:bets:events:${sport}:${date}:${token.slice(-4)}`;
+  const cached = cacheGet<Json[]>(cacheKey);
+  if (cached) return cached;
+  if (sport === "football") {
+    const { loadBetsFootballEvents } = await import("./bets-football");
+    const events = await loadBetsFootballEvents(date, token);
+    const rows = events.map((event) => ({
+      id: event.id,
+      time: event.kickoff ? Math.floor(Date.parse(event.kickoff) / 1000) : 0,
+      home: { name: event.home },
+      away: { name: event.away },
+    }));
+    cacheSet(cacheKey, rows, 60_000);
+    return rows;
+  }
+  const sportId = "18";
+  const day = date.replaceAll("-", "");
+  const paths = [
+    `/v3/events/inplay?sport_id=${sportId}`,
+    `/v3/events/upcoming?sport_id=${sportId}&day=${day}`,
+    `/v3/events/ended?sport_id=${sportId}&day=${day}`,
+  ];
+  const rows: Json[] = [];
+  for (const path of paths) {
+    try {
+      const json = await fetchBetsApi(path, token);
+      if (num(json.success) === 0) continue;
+      for (const raw of asArray(json.results)) rows.push(asRecord(raw));
+    } catch {
+      /* keep other pages */
+    }
+  }
+  cacheSet(cacheKey, rows, ODDS_TTL_MS);
+  return rows;
+}
+
+function findBetsEvent(match: Match, events: Json[]): Json | null {
+  if (match.betsEventId) {
+    const directId = events.find((row) => str(row.id) === match.betsEventId);
+    if (directId) return directId;
+    return { id: match.betsEventId };
+  }
+  if (match.id.startsWith("bf-")) return { id: match.id.slice(3) };
+  for (const row of events) {
+    const home = str(asRecord(row.home).name);
+    const away = str(asRecord(row.away).name);
+    const kickoffMs = (num(row.time) || 0) * 1000;
+    const kickoff = kickoffMs ? new Date(kickoffMs).toISOString() : "";
+    if (kickoff && match.kickoff && !kickoffClose(match.kickoff, kickoff)) continue;
+    if (!gendersAgree(matchGenderLabels(match), [home, away, str(asRecord(row.league).name), str(asRecord(row.league).nameZh)])) continue;
+    const direct = (namesClose(match.home.name, home) || namesClose(match.home.nameZh, home)) && (namesClose(match.away.name, away) || namesClose(match.away.nameZh, away));
+    const swapped = (namesClose(match.home.name, away) || namesClose(match.home.nameZh, away)) && (namesClose(match.away.name, home) || namesClose(match.away.nameZh, home));
+    if (direct || swapped) return row;
+  }
+  return null;
+}
+
+export async function resolveBetsEventId(match: Match, token: string, sport: SportId = "football"): Promise<string> {
+  if (match.betsEventId && /^\d{1,12}$/.test(match.betsEventId)) return match.betsEventId;
+  if (match.id.startsWith("bf-") && /^\d{1,12}$/.test(match.id.slice(3))) return match.id.slice(3);
+  const events = await loadBetsEvents(sport, match.singaporeDate || "", token);
+  return str(findBetsEvent(match, events)?.id);
+}
+
+const BOOK_PRIORITY = [/crown|皇冠/i, /188\s*bet|188bet/i, /bet\s*365|bet365/i];
+
+function bookmakerRank(name: string): number {
+  const index = BOOK_PRIORITY.findIndex((pattern) => pattern.test(name));
+  return index === -1 ? 99 : index;
+}
+
+function parseApiFootballBook(row: Json): MarketBook | null {
+  const books = asArray(row.bookmakers).map(asRecord).sort((a, b) => bookmakerRank(str(a.name)) - bookmakerRank(str(b.name)));
+  const chosen = books.find((book) => bookmakerRank(str(book.name)) < 99) || null;
+  if (!chosen) return null;
+  const bets = asArray(chosen.bets).map(asRecord);
+  const findBet = (pattern: RegExp) => bets.find((bet) => pattern.test(str(bet.name)));
+  const ahBet = findBet(/asian handicap/i);
+  const ouBet = findBet(/goals over\/under|over\/under/i);
+  const mlBet = findBet(/match winner|1x2/i);
+
+  const ahValues = asArray(ahBet?.values).map(asRecord);
+  const homeAh = ahValues.find((item) => /^home\b/i.test(str(item.value)));
+  const awayAh = ahValues.find((item) => /^away\b/i.test(str(item.value)));
+  const homeLineMatch = str(homeAh?.value).match(/([+-]?\d+(?:\.\d+)?)/);
+  const ahLive = quote(homeLineMatch ? Number(homeLineMatch[1]) : null, euFromDecimal(homeAh?.odd), euFromDecimal(awayAh?.odd));
+
+  const ouValues = asArray(ouBet?.values).map(asRecord);
+  const over = ouValues.find((item) => /^over\b/i.test(str(item.value)));
+  const under = ouValues.find((item) => /^under\b/i.test(str(item.value)));
+  const ouLineMatch = str(over?.value || under?.value).match(/(\d+(?:\.\d+)?)/);
+  const ouLive = quote(ouLineMatch ? Number(ouLineMatch[1]) : null, euFromDecimal(over?.odd), euFromDecimal(under?.odd));
+
+  const mlValues = asArray(mlBet?.values).map(asRecord);
+  const mlLive = money(
+    euFromDecimal(mlValues.find((item) => /^home$/i.test(str(item.value)))?.odd),
+    euFromDecimal(mlValues.find((item) => /^draw$/i.test(str(item.value)))?.odd),
+    euFromDecimal(mlValues.find((item) => /^away$/i.test(str(item.value)))?.odd),
+  );
+  if (!ahLive && !ouLive && !mlLive) return null;
+  const name = str(chosen.name);
+  const crown = /crown|皇冠/i.test(name);
+  return {
+    source: crown ? "crown" : "api-football",
+    sourceLabel: crown ? "皇冠实时源" : "公开盘口参考",
+    provider: name,
+    ahOpen: null,
+    ahLive,
+    ouOpen: null,
+    ouLive,
+    mlOpen: null,
+    mlLive,
+  };
+}
+
+async function loadApiFootballOdds(date: string, apiKey: string, live: boolean): Promise<Json[]> {
+  const cacheKey = `odds:af:${live ? "live" : date}:${apiKey.slice(-4)}`;
+  const cached = cacheGet<Json[]>(cacheKey);
+  if (cached) return cached;
+  const path = live ? "https://v3.football.api-sports.io/odds/live" : `https://v3.football.api-sports.io/odds?date=${encodeURIComponent(date)}`;
+  try {
+    const json = await fetchJson(path, { "x-apisports-key": apiKey });
+    const rows = asArray(json.response).map(asRecord);
+    cacheSet(cacheKey, rows, ODDS_TTL_MS);
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+function findApiFootballOdds(match: Match, rows: Json[]): Json | null {
+  const fixtureId = match.id.startsWith("af-") ? match.id.slice(3) : "";
+  if (fixtureId) {
+    const hit = rows.find((row) => str(asRecord(row.fixture).id) === fixtureId);
+    if (hit) return hit;
+  }
+  return rows.find((row) => {
+    const teams = asRecord(row.teams);
+    const home = str(asRecord(teams.home).name);
+    const away = str(asRecord(teams.away).name);
+    if (!gendersAgree(matchGenderLabels(match), [home, away, str(asRecord(row.league).name)])) return false;
+    return namesClose(match.home.name, home) && namesClose(match.away.name, away);
+  }) || null;
+}
+
+async function mapPool<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let index = 0;
+  async function run() {
+    while (index < items.length) {
+      const current = index;
+      index += 1;
+      out[current] = await worker(items[current]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
+  return out;
+}
+
+async function loadEspnOddsEvents(sport: SportId, date: string): Promise<Json[]> {
+  const cacheKey = `odds:espn:v4:${sport}:${date}`;
+  const cached = cacheGet<Json[]>(cacheKey);
+  if (cached) return cached;
+  const base = Date.parse(`${date}T12:00:00+08:00`);
+  // ESPN rejects dates=YYYYMMDD-YYYYMMDD, so each UTC+8 neighbour is a separate single-day request.
+  const offsets = sport === "football" ? [-1, 0] : [-1, 0, 1];
+  const days = Number.isFinite(base)
+    ? offsets.map((offset) => {
+        const stamp = new Date(base + offset * 86400000);
+        const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(stamp);
+        const pick = (type: string) => parts.find((part) => part.type === type)?.value || "";
+        return `${pick("year")}${pick("month")}${pick("day")}`;
+      })
+    : [date.replaceAll("-", "")];
+  const footballSlugs = ["eng.1", "eng.2", "eng.3", "eng.4", "sco.1", "bel.1", "por.1", "aus.1", "aus.w.1"];
+  const urls = sport === "basketball"
+    ? days.flatMap((day) => [
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${day}`,
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${day}&limit=200`,
+      ])
+    : days.flatMap((day) => [
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${day}&limit=400`,
+        ...footballSlugs.map((slug) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${day}&limit=200`),
+      ]);
+  const events: Json[] = [];
+  const seen = new Set<string>();
+  for (const url of urls) {
+    try {
+      const json = await fetchJson(url);
+      for (const raw of asArray(json.events)) {
+        const event = asRecord(raw);
+        const id = str(event.id);
+        if (id && seen.has(id)) continue;
+        if (id) seen.add(id);
+        events.push(event);
+      }
+    } catch {
+      /* public odds are optional */
+    }
+  }
+  cacheSet(cacheKey, events, ODDS_TTL_MS);
+  return events;
+}
+
+function espnSides(event: Json): { home: string; away: string; odds: unknown } {
+  const comp = asRecord(asArray(event.competitions)[0]);
+  const competitors = asArray(comp.competitors).map(asRecord);
+  const home = competitors.find((row) => str(row.homeAway) === "home") || competitors[0];
+  const away = competitors.find((row) => str(row.homeAway) === "away") || competitors[1];
+  const homeName = str(asRecord(home?.team).displayName || asRecord(home?.team).name);
+  const awayName = str(asRecord(away?.team).displayName || asRecord(away?.team).name);
+  return { home: homeName, away: awayName, odds: espnOddsBooks(comp.odds) };
+}
+
+export async function enrichMatchMarket(
+  match: Match,
+  options: { betsToken?: string; apiFootballKey?: string; oddsBook?: OddsBookId },
+): Promise<Match> {
+  let next = match;
+  if (!next.market && (next.sport === "football" || next.sport === "basketball" || !next.sport)) {
+    const sport: SportId = next.sport === "basketball" ? "basketball" : "football";
+    const events = await loadEspnOddsEvents(sport, next.singaporeDate || "");
+    for (const event of events) {
+      const sides = espnSides(event);
+      const eventKickoff = str(event.date);
+      if (next.kickoff && eventKickoff && !kickoffClose(next.kickoff, eventKickoff)) continue;
+      const sidesMatch = fixtureSidesMatch(
+        [next.home.name, next.home.nameZh, next.home.abbr],
+        [next.away.name, next.away.nameZh, next.away.abbr],
+        [sides.home],
+        [sides.away],
+        matchGenderLabels(next),
+        espnGenderLabels(event, sides.home, sides.away),
+      );
+      const direct = sidesMatch === "direct";
+      const swapped = sidesMatch === "swapped";
+      if (!direct && !swapped) continue;
+      const book = parseEspnMarket(sides.odds);
+      if (!book) continue;
+      if (swapped && !direct) {
+        next = applyMarket(next, {
+          ...book,
+          ahOpen: book.ahOpen ? { ...book.ahOpen, line: book.ahOpen.line == null ? null : -book.ahOpen.line, leftEu: book.ahOpen.rightEu, rightEu: book.ahOpen.leftEu } : null,
+          ahLive: book.ahLive ? { ...book.ahLive, line: book.ahLive.line == null ? null : -book.ahLive.line, leftEu: book.ahLive.rightEu, rightEu: book.ahLive.leftEu } : null,
+          mlOpen: book.mlOpen ? { homeEu: book.mlOpen.awayEu, drawEu: book.mlOpen.drawEu, awayEu: book.mlOpen.homeEu } : null,
+          mlLive: book.mlLive ? { homeEu: book.mlLive.awayEu, drawEu: book.mlLive.drawEu, awayEu: book.mlLive.homeEu } : null,
+        });
+      } else {
+        next = applyMarket(next, book);
+      }
+      break;
+    }
+  }
+  const [attached] = await attachMarkets([next], {
+    sport: next.sport === "basketball" ? "basketball" : "football",
+    date: next.singaporeDate,
+    betsToken: options.betsToken,
+    apiFootballKey: options.apiFootballKey,
+    oddsBook: options.oddsBook,
+  });
+  return attached || next;
+}
+
+function swapBook(book: MarketBook): MarketBook {
+  return {
+    ...book,
+    ahOpen: book.ahOpen ? { ...book.ahOpen, line: book.ahOpen.line == null ? null : -book.ahOpen.line, leftEu: book.ahOpen.rightEu, rightEu: book.ahOpen.leftEu } : null,
+    ahLive: book.ahLive ? { ...book.ahLive, line: book.ahLive.line == null ? null : -book.ahLive.line, leftEu: book.ahLive.rightEu, rightEu: book.ahLive.leftEu } : null,
+    mlOpen: book.mlOpen ? { homeEu: book.mlOpen.awayEu, drawEu: book.mlOpen.drawEu, awayEu: book.mlOpen.homeEu } : null,
+    mlLive: book.mlLive ? { homeEu: book.mlLive.awayEu, drawEu: book.mlLive.drawEu, awayEu: book.mlLive.homeEu } : null,
+  };
+}
+
+export async function attachEspnOdds(matches: Match[], date: string): Promise<Match[]> {
+  const dates = [...new Set([date, ...matches.map((match) => match.singaporeDate).filter(Boolean)])];
+  const events: Json[] = [];
+  const seen = new Set<string>();
+  for (const day of dates) {
+    for (const event of await loadEspnOddsEvents("football", day)) {
+      const id = str(event.id);
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      events.push(event);
+    }
+  }
+  return matches.map((match) => {
+    if (match.market) return match;
+    for (const event of events) {
+      const sides = espnSides(event);
+      const eventKickoff = str(event.date);
+      if (match.kickoff && eventKickoff && !kickoffClose(match.kickoff, eventKickoff)) continue;
+      const sidesMatch = fixtureSidesMatch(
+        [match.home.name, match.home.nameZh, match.home.abbr],
+        [match.away.name, match.away.nameZh, match.away.abbr],
+        [sides.home],
+        [sides.away],
+        matchGenderLabels(match),
+        espnGenderLabels(event, sides.home, sides.away),
+      );
+      const direct = sidesMatch === "direct";
+      const swapped = sidesMatch === "swapped";
+      if (!direct && !swapped) continue;
+      const book = parseEspnMarket(sides.odds);
+      if (!book) continue;
+      return applyMarket(match, swapped && !direct ? swapBook(book) : book);
+    }
+    return match;
+  });
+}
+
+export async function attachMarkets(
+  matches: Match[],
+  options: { sport: SportId; date: string; betsToken?: string; apiFootballKey?: string; oddsBook?: OddsBookId },
+): Promise<Match[]> {
+  let next = matches.map((match) => (match.market ? applyMarket(match, match.market) : match.referenceLine && !match.market ? match : match));
+
+  if (options.apiFootballKey && options.sport === "football") {
+    const [dayRows, liveRows] = await Promise.all([
+      loadApiFootballOdds(options.date, options.apiFootballKey, false),
+      loadApiFootballOdds(options.date, options.apiFootballKey, true),
+    ]);
+    const rows = [...liveRows, ...dayRows];
+    next = next.map((match) => {
+      const hit = findApiFootballOdds(match, rows);
+      const book = hit ? parseApiFootballBook(hit) : null;
+      return book ? applyMarket(match, book) : match;
+    });
+  }
+
+  return next;
+}
+
+export async function loadSelectedBook(eventId: string, token: string, sport: SportId, book: OddsBookId, live = false): Promise<MarketBook | null> {
+  return loadBetsBook(eventId, token, sport, book, live);
+}
+
+export async function loadBookmakerBooks(eventId: string, token: string, sport: SportId, live = false): Promise<MarketBook[]> {
+  const cacheKey = `odds:bets:all:${sport}:${eventId}:${token.slice(-4)}`;
+  const cached = cacheGet<MarketBook[]>(cacheKey);
+  if (cached) return cached;
+  const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
+  const books: MarketBook[] = [];
+  try {
+    const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
+    const results = asRecord(summary.results);
+    const seen = new Set<string>();
+    const known = new Set(["crown", "bet365", "sbobet", "188bet", "macauslot"]);
+    for (const source of Object.keys(results)) {
+      const canonical = canonicalBookSource(source);
+      if (!known.has(canonical) || seen.has(canonical)) continue;
+      const book = bookFromSummary({ results: { [canonical]: results[source] } }, canonical, sport);
+      if (book) {
+        seen.add(canonical);
+        books.push(book);
+      }
+    }
+    books.sort((a, b) => Number(b.source === "crown") - Number(a.source === "crown") || Number(b.source === "bet365") - Number(a.source === "bet365"));
+  } catch {
+    /* fall through to the selected-book loader */
+  }
+  if (!books.length) {
+    for (const source of ["crown", "bet365", "sbobet", "188bet", "macauslot"]) {
+      try {
+        const payload = await fetchBetsApi(
+          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(source)}&odds_market=1,2,3`,
+          token,
+        );
+        if (num(payload.success) === 0) continue;
+        const book = bookFromBets(asRecord(payload.results), source, sport);
+        if (book) books.push(book);
+      } catch {
+        /* keep the books that did return */
+      }
+    }
+  }
+  const stale = cacheGetStale<MarketBook[]>(cacheKey);
+  if (!books.length && stale?.length) return stale;
+  cacheSet(cacheKey, books, ttl);
+  return books;
+}
+
+function historyMinute(addTime: number, kickoff: string, index: number): string {
+  if (index === 0) return "初盘";
+  const kick = Date.parse(kickoff);
+  if (!Number.isFinite(kick) || !addTime) return "变盘";
+  const elapsed = Math.floor((addTime * 1000 - kick) / 60_000);
+  if (elapsed < 0) {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(addTime * 1000));
+    const pick = (type: string) => parts.find((part) => part.type === type)?.value || "";
+    return `${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+  }
+  if (elapsed === 0) return "开赛";
+  return `${elapsed}'`;
+}
+
+function pointFromRows(ah: Json | null, ou: Json | null, ml: Json | null, at: number, minute: string): OddsHistoryPoint {
+  return {
+    at,
+    minute,
+    ahLine: ah ? parseHandicap(ah.handicap) : null,
+    ahHome: ah ? euFromDecimal(ah.home_od) : null,
+    ahAway: ah ? euFromDecimal(ah.away_od) : null,
+    ouLine: ou ? parseHandicap(ou.handicap) : null,
+    ouOver: ou ? euFromDecimal(ou.over_od) : null,
+    ouUnder: ou ? euFromDecimal(ou.under_od) : null,
+    mlHome: ml ? euFromDecimal(ml.home_od) : null,
+    mlDraw: ml ? euFromDecimal(ml.draw_od) : null,
+    mlAway: ml ? euFromDecimal(ml.away_od) : null,
+  };
+}
+
+function fallbackHistory(book: MarketBook | null): OddsHistoryPoint[] {
+  if (!book) return [];
+  const open: OddsHistoryPoint = {
+    at: 0,
+    minute: "初盘",
+    ahLine: book.ahOpen?.line ?? null,
+    ahHome: book.ahOpen?.leftEu ?? null,
+    ahAway: book.ahOpen?.rightEu ?? null,
+    ouLine: book.ouOpen?.line ?? null,
+    ouOver: book.ouOpen?.leftEu ?? null,
+    ouUnder: book.ouOpen?.rightEu ?? null,
+    mlHome: book.mlOpen?.homeEu ?? null,
+    mlDraw: book.mlOpen?.drawEu ?? null,
+    mlAway: book.mlOpen?.awayEu ?? null,
+  };
+  const live: OddsHistoryPoint = {
+    at: 1,
+    minute: "即时",
+    ahLine: book.ahLive?.line ?? open.ahLine,
+    ahHome: book.ahLive?.leftEu ?? open.ahHome,
+    ahAway: book.ahLive?.rightEu ?? open.ahAway,
+    ouLine: book.ouLive?.line ?? open.ouLine,
+    ouOver: book.ouLive?.leftEu ?? open.ouOver,
+    ouUnder: book.ouLive?.rightEu ?? open.ouUnder,
+    mlHome: book.mlLive?.homeEu ?? open.mlHome,
+    mlDraw: book.mlLive?.drawEu ?? open.mlDraw,
+    mlAway: book.mlLive?.awayEu ?? open.mlAway,
+  };
+  return [open, live];
+}
+
+function sampleHistory(points: OddsHistoryPoint[]): OddsHistoryPoint[] {
+  if (points.length <= 24) return points;
+  const picked = [points[0]];
+  const step = (points.length - 1) / 22;
+  for (let i = 1; i < 23; i += 1) picked.push(points[Math.round(i * step)]);
+  picked.push(points[points.length - 1]);
+  return picked.filter((point, index, list) => index === 0 || point.at !== list[index - 1].at);
+}
+
+export async function loadBookOddsHistory(
+  eventId: string,
+  token: string,
+  source: string,
+  kickoff: string,
+  sport: SportId = "football",
+  fallbackBook: MarketBook | null = null,
+): Promise<OddsHistoryPoint[]> {
+  const canonical = canonicalBookSource(source);
+  const cacheKey = `odds:bets:history:${sport}:${eventId}:${canonical}:${token.slice(-4)}`;
+  const cached = cacheGet<OddsHistoryPoint[]>(cacheKey);
+  if (cached) return cached;
+  const aliases = canonical === "crown" ? ["crown", "singbet"] : [canonical];
+  const prefix = sport === "basketball" ? "18" : "1";
+  for (const alias of aliases) {
+    try {
+      const payload = await fetchBetsApi(
+        `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=1,2,3`,
+        token,
+      );
+      if (num(payload.success) === 0) continue;
+      const odds = asRecord(asRecord(payload.results).odds || payload.results);
+      const ahRows = asArray(odds[`${prefix}_2`]).map(asRecord);
+      const ouRows = asArray(odds[`${prefix}_3`]).map(asRecord);
+      const mlRows = asArray(odds[`${prefix}_1`]).map(asRecord);
+      const stamps = [...ahRows, ...ouRows, ...mlRows]
+        .map((row) => num(row.add_time) || 0)
+        .filter((value) => value > 0);
+      const unique = [...new Set(stamps)].sort((a, b) => a - b);
+      if (!unique.length) continue;
+      const latestAt = (rows: Json[], at: number) => {
+        let hit: Json | null = null;
+        let best = -1;
+        for (const row of rows) {
+          const stamp = num(row.add_time) || 0;
+          if (stamp && stamp <= at && stamp >= best) {
+            hit = row;
+            best = stamp;
+          }
+        }
+        return hit || rows[0] || null;
+      };
+      const points = unique.map((at, index) => pointFromRows(
+        latestAt(ahRows, at),
+        latestAt(ouRows, at),
+        latestAt(mlRows, at),
+        at,
+        historyMinute(at, kickoff, index),
+      ));
+      const sampled = sampleHistory(points);
+      cacheSet(cacheKey, sampled, BETS_ODDS_TTL_MS);
+      return sampled;
+    } catch {
+      /* try the next alias, then the open/live fallback */
+    }
+  }
+  const fallback = fallbackHistory(fallbackBook);
+  cacheSet(cacheKey, fallback, 15_000);
+  return fallback;
+}

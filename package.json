@@ -1,0 +1,27 @@
+{
+  "name": "lvyin-dingpan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "K3足球 — 移动端即时足球比分与皇冠盯盘 PWA",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3000",
+    "build": "next build && node scripts/migrate.mjs",
+    "start": "next start --hostname 127.0.0.1 --port 3000",
+    "typecheck": "tsc --noEmit",
+    "verify:live": "node scripts/verify-live.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2"
+  }
+}

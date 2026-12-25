@@ -1,0 +1,194 @@
+import { mergeMatchEvents } from "./finish";
+import type { Match, MatchDetail, MatchState } from "./types";
+
+const globalStore = globalThis as typeof globalThis & { __lvyinMatchSnapshots?: Map<string, { match: Match; at: number }> };
+const snapshots = globalStore.__lvyinMatchSnapshots || new Map<string, { match: Match; at: number }>();
+globalStore.__lvyinMatchSnapshots = snapshots;
+const SNAP_TTL_MS = 30 * 60_000;
+const STATE_RANK: Record<MatchState, number> = { other: 0, pre: 1, in: 2, post: 3 };
+
+function placeholderName(value: string | undefined): boolean {
+  const text = String(value || "").trim();
+  return !text || text === "待定" || text === "TBD";
+}
+
+export function rememberMatchSnapshots(matches: Match[]): void {
+  const now = Date.now();
+  for (const match of matches) {
+    if (!match?.id) continue;
+    snapshots.set(match.id, { match, at: now });
+    if (match.betsEventId) snapshots.set(`bf-${match.betsEventId}`, { match, at: now });
+  }
+  if (snapshots.size > 5000) {
+    for (const [id, row] of snapshots) {
+      if (now - row.at > SNAP_TTL_MS) snapshots.delete(id);
+    }
+  }
+}
+
+export function peekMatchSnapshot(id: string): Match | null {
+  const hit = snapshots.get(id);
+  if (!hit) return null;
+  if (Date.now() - hit.at > SNAP_TTL_MS) {
+    snapshots.delete(id);
+    return null;
+  }
+  return hit.match;
+}
+
+export function findMatchSnapshot(match: Pick<Match, "id" | "betsEventId" | "home" | "away" | "kickoff">): Match | null {
+  const direct = peekMatchSnapshot(match.id) || (match.betsEventId ? peekMatchSnapshot(`bf-${match.betsEventId}`) : null);
+  if (direct) return direct;
+  const kick = Date.parse(match.kickoff);
+  const home = (match.home.name || match.home.nameZh || "").toLowerCase();
+  const away = (match.away.name || match.away.nameZh || "").toLowerCase();
+  if (placeholderName(home) || placeholderName(away)) return null;
+  for (const row of snapshots.values()) {
+    if (Date.now() - row.at > SNAP_TTL_MS) continue;
+    const item = row.match;
+    const itemKick = Date.parse(item.kickoff);
+    if (Number.isFinite(kick) && Number.isFinite(itemKick) && Math.abs(kick - itemKick) > 3 * 60 * 60 * 1000) continue;
+    const names = [item.home.name, item.home.nameZh, item.away.name, item.away.nameZh].map((value) => value.toLowerCase());
+    if (names.some((name) => name && (name === home || home.includes(name) || name.includes(home)))
+      && names.some((name) => name && (name === away || away.includes(name) || name.includes(away)))) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function richerState(detail: MatchState, snap: MatchState): MatchState {
+  return STATE_RANK[snap] > STATE_RANK[detail] ? snap : detail;
+}
+
+export function detailNeedsBackfill(detail: MatchDetail, snap: Match | null): boolean {
+  if (placeholderName(detail.home.name) || placeholderName(detail.home.nameZh) || placeholderName(detail.away.name) || placeholderName(detail.away.nameZh)) return true;
+  if (!snap) return false;
+  if (STATE_RANK[snap.state] > STATE_RANK[detail.state]) return true;
+  if (snap.state !== "pre" && (detail.home.score == null || detail.away.score == null) && (snap.home.score != null || snap.away.score != null)) return true;
+  if (snap.state === "in" && !detail.minute && snap.minute) return true;
+  return false;
+}
+
+function pickName(detailName: string, snapName: string): string {
+  return placeholderName(detailName) ? (snapName || detailName) : (detailName || snapName);
+}
+
+function isCupFinishMatch(match: Match): boolean {
+  return match.finishKind === "aet" || match.finishKind === "ap" || /加时完|点球完/.test(match.statusText || "");
+}
+
+function cupScore(primary: Match, secondary: Match, side: "home" | "away"): number | null {
+  if (isCupFinishMatch(primary) && primary[side].score != null) return primary[side].score;
+  if (isCupFinishMatch(secondary) && secondary[side].score != null) return secondary[side].score;
+  return primary[side].score ?? secondary[side].score;
+}
+
+export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): MatchDetail {
+  if (!snap) return detail;
+  const state = richerState(detail.state, snap.state);
+  const useSnapClock = state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
+  return {
+    ...detail,
+    betsEventId: detail.betsEventId || snap.betsEventId,
+    leagueName: detail.leagueName || snap.leagueName,
+    leagueNameZh: detail.leagueNameZh || snap.leagueNameZh,
+    leagueSlug: detail.leagueSlug || snap.leagueSlug,
+    leagueId: detail.leagueId || snap.leagueId,
+    kickoff: detail.kickoff || snap.kickoff,
+    kickoffTime: detail.kickoffTime || snap.kickoffTime,
+    singaporeDate: detail.singaporeDate || snap.singaporeDate,
+    state,
+    statusText: useSnapClock ? (snap.statusText || detail.statusText) : (detail.statusText || snap.statusText),
+    minute: useSnapClock ? (snap.minute || detail.minute) : (detail.minute || snap.minute),
+    clockSeconds: detail.clockSeconds ?? snap.clockSeconds,
+    period: detail.period || snap.period,
+    htHome: detail.htHome ?? snap.htHome,
+    htAway: detail.htAway ?? snap.htAway,
+    finishKind: detail.finishKind || snap.finishKind,
+    regularHome: detail.regularHome ?? snap.regularHome,
+    regularAway: detail.regularAway ?? snap.regularAway,
+    extraHome: detail.extraHome ?? snap.extraHome,
+    extraAway: detail.extraAway ?? snap.extraAway,
+    penaltyHome: detail.penaltyHome ?? snap.penaltyHome,
+    penaltyAway: detail.penaltyAway ?? snap.penaltyAway,
+    home: {
+      ...detail.home,
+      id: placeholderName(detail.home.id) ? (snap.home.id || detail.home.id) : (detail.home.id || snap.home.id),
+      name: pickName(detail.home.name, snap.home.name),
+      nameZh: pickName(detail.home.nameZh, snap.home.nameZh),
+      logo: detail.home.logo || snap.home.logo,
+      score: isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "home") : (detail.home.score ?? snap.home.score),
+    },
+    away: {
+      ...detail.away,
+      id: placeholderName(detail.away.id) ? (snap.away.id || detail.away.id) : (detail.away.id || snap.away.id),
+      name: pickName(detail.away.name, snap.away.name),
+      nameZh: pickName(detail.away.nameZh, snap.away.nameZh),
+      logo: detail.away.logo || snap.away.logo,
+      score: isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : (detail.away.score ?? snap.away.score),
+    },
+    events: mergeMatchEvents(detail.events, snap.events, detail.home.id || snap.home.id, detail.away.id || snap.away.id),
+    stats: detail.stats || snap.stats,
+    market: detail.market || snap.market || null,
+    referenceLine: detail.referenceLine || snap.referenceLine,
+  };
+}
+
+export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): MatchDetail {
+  const state = richerState(primary.state, live.state);
+  const takeLive = STATE_RANK[live.state] > STATE_RANK[primary.state] || (primary.state === "pre" && live.state !== "pre");
+  return {
+    ...primary,
+    betsEventId: primary.betsEventId || live.betsEventId || (live.id.startsWith("bf-") ? live.id.slice(3) : undefined),
+    state,
+    statusText: takeLive ? (live.statusText || primary.statusText) : (primary.statusText || live.statusText),
+    minute: takeLive ? (live.minute || primary.minute) : (primary.minute || live.minute),
+    clockSeconds: takeLive ? (live.clockSeconds ?? primary.clockSeconds) : (primary.clockSeconds ?? live.clockSeconds),
+    period: takeLive ? (live.period || primary.period) : (primary.period || live.period),
+    htHome: primary.htHome ?? live.htHome,
+    htAway: primary.htAway ?? live.htAway,
+    finishKind: primary.finishKind || live.finishKind,
+    regularHome: primary.regularHome ?? live.regularHome,
+    regularAway: primary.regularAway ?? live.regularAway,
+    extraHome: primary.extraHome ?? live.extraHome,
+    extraAway: primary.extraAway ?? live.extraAway,
+    penaltyHome: primary.penaltyHome ?? live.penaltyHome,
+    penaltyAway: primary.penaltyAway ?? live.penaltyAway,
+    home: {
+      ...primary.home,
+      name: pickName(primary.home.name, live.home.name),
+      nameZh: pickName(primary.home.nameZh, live.home.nameZh),
+      logo: primary.home.logo || live.home.logo,
+      score: isCupFinishMatch(primary) || isCupFinishMatch(live)
+        ? cupScore(primary, live, "home")
+        : (takeLive ? (live.home.score ?? primary.home.score) : (primary.home.score ?? live.home.score)),
+      corners: primary.home.corners ?? live.home.corners,
+    },
+    away: {
+      ...primary.away,
+      name: pickName(primary.away.name, live.away.name),
+      nameZh: pickName(primary.away.nameZh, live.away.nameZh),
+      logo: primary.away.logo || live.away.logo,
+      score: isCupFinishMatch(primary) || isCupFinishMatch(live)
+        ? cupScore(primary, live, "away")
+        : (takeLive ? (live.away.score ?? primary.away.score) : (primary.away.score ?? live.away.score)),
+      corners: primary.away.corners ?? live.away.corners,
+    },
+    events: mergeMatchEvents(primary.events, live.events, primary.home.id || live.home.id, primary.away.id || live.away.id),
+    stats: primary.stats || live.stats,
+    lineups: primary.lineups || live.lineups,
+    commentary: (primary.commentary && primary.commentary.length >= (live.commentary || []).length) ? primary.commentary : (live.commentary || primary.commentary),
+    market: primary.market || live.market || null,
+    referenceLine: primary.referenceLine || live.referenceLine,
+  };
+}
+
+export function snapshotAsDetail(snap: Match): MatchDetail {
+  return {
+    ...snap,
+    commentary: [],
+    lineups: undefined,
+    analysis: null,
+  };
+}

@@ -1,0 +1,186 @@
+import { applyAnalysisRanks, loadMatchAnalysis } from "@/lib/analysis";
+import { buildCommentary } from "@/lib/commentary";
+import { loadBetsFootballDetail } from "@/lib/bets-football";
+import { loadApiFootballDetail, serverApiFootballKey } from "@/lib/api-football";
+import { backfillMatchDetail, detailFromSnapshot } from "@/lib/detail-fallback";
+import { localizeEventLines } from "@/lib/event-zh";
+import { loadMatchDetail } from "@/lib/espn";
+import { loadLiveScoreDetail } from "@/lib/livescore";
+import { enrichMatchMarket } from "@/lib/market";
+import { rememberMatchSnapshots } from "@/lib/match-snapshot";
+import type { Match, MatchDetail } from "@/lib/types";
+import { loadSportBoard, loadSportDetail } from "@/lib/multisport";
+import { clientKey, rateLimit } from "@/lib/rate-limit";
+import { formatSingaporeDate } from "@/lib/time";
+import { localizeMatchNames } from "@/lib/zh-names";
+import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const LIVE_HEADERS = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
+
+function liveJson(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: LIVE_HEADERS });
+}
+
+async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDetail> {
+  const detail = match as MatchDetail;
+  const base: MatchDetail = {
+    ...match,
+    commentary: localizeEventLines(detail.commentary || []),
+    lineups: detail.lineups,
+    analysis: detail.analysis,
+  };
+  if (match.sport && match.sport !== "football") return base;
+  try {
+    const analysis = await loadMatchAnalysis(match);
+    const ranked = applyAnalysisRanks(match, analysis);
+    const commentary = (detail.commentary && detail.commentary.length > 8)
+      ? localizeEventLines(detail.commentary)
+      : buildCommentary({ ...match, events: match.events });
+    return {
+      ...base,
+      ...ranked,
+      analysis,
+      commentary,
+    };
+  } catch {
+    return {
+      ...base,
+      analysis: null,
+      commentary: (detail.commentary && detail.commentary.length) ? localizeEventLines(detail.commentary) : buildCommentary(match),
+    };
+  }
+}
+
+function betsTokenOf(request: Request, hostedBets: string): string {
+  const personalBets = request.headers.get("x-betsapi-token")?.trim() || "";
+  return personalBets && personalBets.length <= 120 ? personalBets : hostedBets;
+}
+
+async function finishFootballDetail(
+  loaded: MatchDetail,
+  request: Request,
+  hostedBets: string,
+  footballKey: string,
+): Promise<MatchDetail> {
+  const token = betsTokenOf(request, hostedBets);
+  const filled = await backfillMatchDetail(loaded, token);
+  const enriched = await enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey });
+  const match = localizeMatchNames(await withFootballAnalysis({
+    ...filled,
+    ...enriched,
+    events: filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
+    stats: filled.stats || enriched.stats,
+    lineups: filled.lineups,
+    commentary: filled.commentary,
+  } as MatchDetail));
+  rememberMatchIds([match]);
+  rememberMatchSnapshots([match]);
+  return match;
+}
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!rateLimit(`detail:${clientKey(request)}`, 180)) {
+    return liveJson({ ok: false, error: "请求过于频繁，请稍后再试" }, 429);
+  }
+  const { id } = await context.params;
+  const personalKey = request.headers.get("x-api-football-key")?.trim() || "";
+  const hostedKey = await hostedPaidKey(request, serverApiFootballKey());
+  const hostedBets = await hostedPaidKey(request, process.env.BETSAPI_TOKEN);
+  const footballKey = personalKey && personalKey.length <= 80 ? personalKey : hostedKey;
+
+  if (/^af-\d{1,12}$/.test(id)) {
+    const key = personalKey && personalKey.length <= 80 ? personalKey : hostedKey;
+    if (!key) return liveJson({ ok: false, error: "全网实时源未配置" }, 400);
+    try {
+      const match = localizeMatchNames(await withFootballAnalysis(await loadApiFootballDetail(id, key, personalKey ? "user" : "server")));
+      rememberMatchIds([match]);
+      rememberMatchSnapshots([match]);
+      return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
+    } catch {
+      const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
+      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
+    }
+  }
+
+  if (/^bf-\d{1,12}$/.test(id)) {
+    const token = betsTokenOf(request, hostedBets);
+    if (!token) return liveJson({ ok: false, error: "BetsAPI 未配置" }, 400);
+    try {
+      const loaded = await loadBetsFootballDetail(id, token);
+      const match = await finishFootballDetail(loaded, request, hostedBets, footballKey);
+      return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
+    } catch {
+      const fallback = await detailFromSnapshot(id, token);
+      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
+    }
+  }
+
+  if (/^ls-\d{1,12}$/.test(id) || /^lsb-\d{1,12}$/.test(id) || /^lst-\d{1,12}$/.test(id)) {
+    try {
+      let loaded = await loadLiveScoreDetail(id);
+      if (id.startsWith("lsb-") && loaded.state === "in") {
+        try {
+          const board = await loadSportBoard("basketball", loaded.singaporeDate || formatSingaporeDate(), {});
+          const hit = board.matches.find((item) => item.id === id);
+          if (hit && hit.state === "in" && hit.statusText && hit.statusText !== "未开") {
+            loaded = {
+              ...loaded,
+              statusText: hit.statusText,
+              minute: hit.minute || hit.statusText,
+              period: hit.period,
+              clockSeconds: hit.clockSeconds,
+            };
+          }
+        } catch {
+          /* keep the LiveScore quarter label if ESPN is briefly unavailable */
+        }
+      }
+      const match = id.startsWith("ls-")
+        ? await finishFootballDetail(loaded, request, hostedBets, footballKey)
+        : localizeMatchNames(await enrichMatchMarket(loaded, {
+          betsToken: betsTokenOf(request, hostedBets),
+          apiFootballKey: footballKey,
+        }));
+      rememberMatchIds([match]);
+      rememberMatchSnapshots([match as Match]);
+      return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
+    } catch {
+      const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
+      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
+    }
+  }
+
+  if (/^(bb-(nba|ncaab)-\d+|bs-mlb-\d+|vb-(ncaavb-m|ncaavb-w)-\d+|bt-(92|94)-\d+)$/.test(id)) {
+    try {
+      const loaded = await loadSportDetail(id, {
+        betsapi: betsTokenOf(request, hostedBets),
+      });
+      const match = await enrichMatchMarket(loaded, {
+        betsToken: betsTokenOf(request, hostedBets),
+      });
+      rememberMatchIds([match]);
+      return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
+    } catch {
+      return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
+    }
+  }
+
+  if (!/^\d{5,12}$/.test(id)) {
+    return liveJson({ ok: false, error: "比赛编号无效" }, 400);
+  }
+  try {
+    const loaded = await loadMatchDetail(id);
+    const match = await finishFootballDetail(loaded, request, hostedBets, footballKey);
+    return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
+  } catch {
+    const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
+    if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+    return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
+  }
+}

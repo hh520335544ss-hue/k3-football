@@ -1,0 +1,179 @@
+const DROP = new Set([
+  "fc", "cf", "afc", "sc", "ac", "club", "the", "sporting", "royal",
+  "kv", "kvc", "ksv", "sk", "sv", "fk", "if", "bk", "as", "ss", "us", "rc", "cd", "ud", "sd",
+]);
+
+const ALIAS: Record<string, string> = {
+  sint: "st",
+  saint: "st",
+  truidense: "truiden",
+  louviere: "louviere",
+  gilloise: "gilloise",
+};
+
+const NAME_ALIAS: Record<string, string> = {
+  qpr: "queens park rangers",
+  "queens park rangers": "queens park rangers",
+  brighton: "brighton hove albion",
+  "brighton hove albion": "brighton hove albion",
+  "brighton and hove albion": "brighton hove albion",
+  "cercle brugge": "cercle brugge",
+  "cercle brugge ksv": "cercle brugge",
+  "raal la louviere": "raal la louviere",
+  "raal louviere": "raal la louviere",
+  "waasland beveren": "beveren",
+  "sk beveren": "beveren",
+  beveren: "beveren",
+  "oh leuven": "oud heverlee leuven",
+  "oud heverlee leuven": "oud heverlee leuven",
+  "oud heverlee": "oud heverlee leuven",
+  "kvc westerlo": "westerlo",
+  westerlo: "westerlo",
+  "royal charleroi sc": "charleroi",
+  "royal charleroi": "charleroi",
+  "sporting charleroi": "charleroi",
+  charleroi: "charleroi",
+  "union st gilloise": "union st gilloise",
+  "union saint gilloise": "union st gilloise",
+  "union sg": "union st gilloise",
+  "wolverhampton wanderers": "wolves",
+  wolverhampton: "wolves",
+  wolves: "wolves",
+  "milton keynes dons": "mk dons",
+  "mk dons": "mk dons",
+};
+
+const WOMEN_LEAGUE_IDS = new Set(["18992"]);
+
+export function isWomenLabel(value: string): boolean {
+  const text = (value || "").trim();
+  if (!text) return false;
+  if (/women|woman|ladies|femenino|femenil|female|女子|女足/i.test(text)) return true;
+  if (/女/.test(text)) return true;
+  if (/\(\s*w\s*\)/i.test(text)) return true;
+  if (/(^|[\s/_-])w$/i.test(text)) return true;
+  if (/\baus\.w\b/i.test(text)) return true;
+  return false;
+}
+
+export function fixtureIsWomen(labels: Array<string | null | undefined>): boolean {
+  return labels.some((label) => Boolean(label) && isWomenLabel(String(label)));
+}
+
+export function gendersAgree(left: Array<string | null | undefined>, right: Array<string | null | undefined>): boolean {
+  return fixtureIsWomen(left) === fixtureIsWomen(right);
+}
+
+export function espnLeagueId(uid: string): string {
+  const match = (uid || "").match(/l:(\d+)/);
+  return match?.[1] || "";
+}
+
+export function espnLeagueIsWomen(uid: string, leagueName = ""): boolean {
+  const id = espnLeagueId(uid);
+  if (id && WOMEN_LEAGUE_IDS.has(id)) return true;
+  return isWomenLabel(leagueName);
+}
+
+export function stripGenderMarks(value: string): string {
+  return (value || "")
+    .replace(/\(\s*w\s*\)/gi, " ")
+    .replace(/\b(women|woman|ladies|femenino|femenil|female)\b/gi, " ")
+    .replace(/女足|女子|女/g, " ")
+    .replace(/(^|[\s/_-])w$/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeTeamName(value: string): string {
+  const normalized = stripGenderMarks(value)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " ")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim();
+  return NAME_ALIAS[normalized] || normalized;
+}
+
+export function teamTokens(value: string): string[] {
+  return normalizeTeamName(value)
+    .split(/\s+/)
+    .map((token) => ALIAS[token] || token)
+    .filter((token) => token && !DROP.has(token) && token !== "w");
+}
+
+function tokensMatch(left: string[], right: string[]): boolean {
+  if (!left.length || !right.length) return false;
+  const a = left.join(" ");
+  const b = right.join(" ");
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length <= right.length ? right : left;
+  const distinctive = shorter.filter((token) => token.length >= 4);
+  if (!distinctive.length) return false;
+  return distinctive.every((token) => longer.includes(token));
+}
+
+export function teamNamesMatch(a: string, b: string, ignoreGender = false): boolean {
+  if (!ignoreGender && isWomenLabel(a) !== isWomenLabel(b)) return false;
+  const left = normalizeTeamName(a);
+  const right = normalizeTeamName(b);
+  if (!left || !right || left.length < 2 || right.length < 2) return false;
+  if (left === right) return true;
+  if (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))) return true;
+  return tokensMatch(teamTokens(a), teamTokens(b));
+}
+
+export function sideNamesMatch(names: string[], other: string[], ignoreGender = false): boolean {
+  for (const left of names) {
+    for (const right of other) {
+      if (teamNamesMatch(left, right, ignoreGender)) return true;
+    }
+  }
+  return false;
+}
+
+export function kickoffWithinHours(a: string, b: string, hours = 6): boolean {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
+  return Math.abs(ta - tb) <= hours * 60 * 60 * 1000;
+}
+
+export function fixtureSidesMatch(
+  home: string[],
+  away: string[],
+  otherHome: string[],
+  otherAway: string[],
+  leftMeta: string[] = [],
+  rightMeta: string[] = [],
+): "direct" | "swapped" | null {
+  if (!gendersAgree([...home, ...away, ...leftMeta], [...otherHome, ...otherAway, ...rightMeta])) return null;
+  const direct = sideNamesMatch(home, otherHome, true) && sideNamesMatch(away, otherAway, true);
+  const swapped = sideNamesMatch(home, otherAway, true) && sideNamesMatch(away, otherHome, true);
+  if (direct) return "direct";
+  if (swapped) return "swapped";
+  return null;
+}
+
+export function matchGenderLabels(match: {
+  leagueName?: string;
+  leagueNameZh?: string;
+  home: { name?: string; nameZh?: string; shortName?: string; abbr?: string };
+  away: { name?: string; nameZh?: string; shortName?: string; abbr?: string };
+}): string[] {
+  return [
+    match.leagueName || "",
+    match.leagueNameZh || "",
+    match.home.name || "",
+    match.home.nameZh || "",
+    match.home.shortName || "",
+    match.home.abbr || "",
+    match.away.name || "",
+    match.away.nameZh || "",
+    match.away.shortName || "",
+    match.away.abbr || "",
+  ];
+}

@@ -1,0 +1,1786 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChatRoom, GiftComboBanner, PitchDanmaku, latestGift, loadDanmakuPref, saveDanmakuPref } from "@/components/ChatRoom";
+import { ModelBoard } from "@/components/ModelBoard";
+import { OddsBoard } from "@/components/OddsBoard";
+import { GiftStage } from "@/components/GiftStage";
+import { StadiumPitch } from "@/components/StadiumPitch";
+import { TeamCrest } from "@/components/SportArt";
+import { depthTiltHandlers } from "@/components/DepthTilt";
+import { boardScoreText, finishBadge, finishSubline } from "@/lib/catalog";
+import { buildTimeline, commentaryLine, runningScores } from "@/lib/commentary";
+import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
+import { formatLineNumber, formatOdds } from "@/lib/odds";
+import { playerNameZh } from "@/lib/player-zh";
+import { telegramHaptic } from "@/lib/telegram";
+import {
+  buildMomentum,
+  currentMinute,
+  derivedPressure,
+  eventIcon,
+  minuteValue,
+  momentumEndMinute,
+  livePhaseStep,
+  phaseFromEvent,
+  type PitchPhase,
+} from "@/lib/match-visual";
+import {
+  convertOddsTable,
+  parseCrownLine,
+  parseOddsInput,
+  resultLabel,
+  settleHandicap,
+  settleOverUnder,
+} from "@/lib/odds";
+import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
+import { loadCleanWatchPref, loadSpeedModePref, saveCleanWatchPref, saveSpeedModePref } from "@/lib/storage";
+
+const WATCH_BAR_KEY = "lvyin-detail-watch-collapsed";
+
+function loadWatchBarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(WATCH_BAR_KEY) === "1";
+}
+
+function saveWatchBarCollapsed(on: boolean): void {
+  window.localStorage.setItem(WATCH_BAR_KEY, on ? "1" : "0");
+}
+
+type DetailTab = "live" | "analysis" | "odds" | "chat" | "model" | "alerts";
+type LivePill = "events" | "now" | "text" | "lineup" | "stats";
+
+
+export function MatchDetailView({
+  match,
+  starred,
+  crown,
+  alerts,
+  oddsFormat,
+  oddsBook,
+  betsToken,
+  onBookChange,
+  onClose,
+  onStar,
+  onSaveCrown,
+  onSaveAlerts,
+  onLog,
+  watchedLive = [],
+  flashIds = {},
+  onOpenMatch,
+}: {
+  match: Match | MatchDetail;
+  starred: boolean;
+  crown?: CrownTrack;
+  alerts: AlertRule[];
+  oddsFormat: OddsFormat;
+  oddsBook?: import("@/lib/types").OddsBookId;
+  betsToken?: string;
+  onBookChange?: (book: import("@/lib/types").OddsBookId) => void;
+  onClose: () => void;
+  onStar: () => void;
+  onSaveCrown: (track: CrownTrack) => void;
+  onSaveAlerts: (alerts: AlertRule[]) => void;
+  onLog: (entry: WatchEntry) => void;
+  watchedLive?: Match[];
+  flashIds?: Record<string, string>;
+  onOpenMatch?: (match: Match) => void;
+}) {
+  const [tab, setTab] = useState<DetailTab>("live");
+  const [pill, setPill] = useState<LivePill>("events");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [danmaku, setDanmaku] = useState(true);
+  const [cleanWatch, setCleanWatch] = useState(false);
+  const [speedMode, setSpeedMode] = useState(false);
+  const [watchCollapsed, setWatchCollapsed] = useState(false);
+  const [picked, setPicked] = useState<LineupPlayer | null>(null);
+  const [pickedSide, setPickedSide] = useState<"home" | "away" | null>(null);
+  const [giftBanner, setGiftBanner] = useState<ChatMessage | null>(null);
+  const seenGift = useRef<string>("");
+  const giftTimer = useRef<number>(0);
+  const detail = match as MatchDetail;
+  const pressure = derivedPressure(match);
+  const momentum = useMemo(() => buildMomentum(match), [match]);
+  const phase = usePitchPhase(match);
+  const showDanmaku = danmaku && !cleanWatch;
+  const otherWatched = watchedLive.filter((item) => item.id !== match.id);
+  const showWatchBar = watchedLive.length >= 1 && otherWatched.length >= 1;
+
+  useEffect(() => {
+    setDanmaku(loadDanmakuPref());
+    setCleanWatch(loadCleanWatchPref());
+    setSpeedMode(loadSpeedModePref());
+    setWatchCollapsed(loadWatchBarCollapsed());
+    const onToggle = (event: Event) => setDanmaku(Boolean((event as CustomEvent).detail));
+    window.addEventListener("lvyin-danmaku", onToggle);
+    return () => window.removeEventListener("lvyin-danmaku", onToggle);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pull = () => {
+      fetch(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" })
+        .then((res) => res.json())
+        .then((json) => {
+          if (!cancelled && Array.isArray(json.messages)) setChatMessages(json.messages as ChatMessage[]);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const timer = window.setInterval(pull, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [match.id]);
+
+  useEffect(() => {
+    const gift = latestGift(chatMessages);
+    if (!gift || gift.id === seenGift.current) return;
+    seenGift.current = gift.id;
+    setGiftBanner(gift);
+    window.clearTimeout(giftTimer.current);
+    giftTimer.current = window.setTimeout(() => setGiftBanner(null), 4600);
+  }, [chatMessages]);
+
+  useEffect(() => () => window.clearTimeout(giftTimer.current), []);
+
+  const openPlayer = (player: LineupPlayer, side: "home" | "away") => {
+    const pid = player.id || player.aid || "";
+    if (!pid || pid === "0") return;
+    if (!player.name || /^(主队|客队)/.test(player.name)) return;
+    telegramHaptic("light");
+    setPicked(player);
+    setPickedSide(side);
+  };
+  const closePlayer = () => {
+    telegramHaptic("selection");
+    setPicked(null);
+    setPickedSide(null);
+  };
+  useEffect(() => {
+    if (!picked) return;
+    const onClose = () => {
+      setPicked(null);
+      setPickedSide(null);
+    };
+    window.addEventListener("k3-close-player-sheet", onClose);
+    return () => window.removeEventListener("k3-close-player-sheet", onClose);
+  }, [picked]);
+
+  const openEventPlayer = (event: MatchEvent) => {
+    if (!eventHasNamedPlayer(event)) return;
+    const home = event.teamId !== match.away.id;
+    const side: "home" | "away" = home ? "home" : "away";
+    const roster = [...(detail.lineups?.home || []), ...(detail.lineups?.away || [])];
+    const hit = roster.find((player) => playerHit(player, event));
+    openPlayer(hit || {
+      name: event.player || event.playerOn || "",
+      jersey: event.jersey || "",
+      starter: true,
+      position: "",
+      id: event.playerId,
+    }, side);
+  };
+
+  return (
+    <div className="detail match-detail page-enter">
+      <div className="detail-stage">
+      <PitchHeader
+        match={match}
+        starred={starred}
+        phase={phase}
+        danmaku={showDanmaku}
+        cleanWatch={cleanWatch}
+        speedMode={speedMode}
+        messages={chatMessages}
+        giftBanner={cleanWatch || speedMode ? null : giftBanner}
+        onClose={onClose}
+        onStar={onStar}
+        onAlert={() => setTab("alerts")}
+        onDanmaku={() => {
+          const next = !danmaku;
+          setDanmaku(next);
+          saveDanmakuPref(next);
+        }}
+        onCleanWatch={() => {
+          const next = !cleanWatch;
+          setCleanWatch(next);
+          saveCleanWatchPref(next);
+        }}
+        onSpeedMode={() => {
+          const next = !speedMode;
+          telegramHaptic("light");
+          setSpeedMode(next);
+          saveSpeedModePref(next);
+        }}
+      />
+
+      {speedMode ? (
+        <SpeedScan match={match} oddsFormat={oddsFormat} onOpenEvent={openEventPlayer} />
+      ) : null}
+
+      {showWatchBar ? (
+        <LiveWatchBar
+          matches={watchedLive}
+          currentId={match.id}
+          flashIds={flashIds}
+          collapsed={watchCollapsed}
+          oddsFormat={oddsFormat}
+          onToggle={() => {
+            const next = !watchCollapsed;
+            setWatchCollapsed(next);
+            saveWatchBarCollapsed(next);
+          }}
+          onOpen={(item) => onOpenMatch?.(item)}
+        />
+      ) : null}
+
+      <div className="detail-tabs" role="tablist">
+        {([
+          ["live", "直播"],
+          ["analysis", "分析"],
+          ["odds", "指数"],
+          ["chat", "聊球"],
+          ["model", "数据模型"],
+        ] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === "live" && (
+        <>
+          <div className="live-pills" data-active={pill}>
+            {([
+              ["events", "事件"],
+              ["now", "即时"],
+              ["text", "文字"],
+              ["lineup", "首发"],
+              ["stats", "统计"],
+            ] as const).map(([id, label]) => (
+              <button key={id} className={pill === id ? "on" : ""} onClick={() => setPill(id)}>{label}</button>
+            ))}
+          </div>
+          {pill === "events" && (speedMode
+            ? null
+            : <LiveBoard match={match} momentum={momentum} pressure={pressure} onOpenEvent={openEventPlayer} />)}
+          {pill === "now" && <NowPanel match={match} phase={phase.phase} />}
+          {pill === "text" && <TextPanel match={match} commentary={detail.commentary || []} pending={!("commentary" in match) && match.state !== "pre"} onOpenEvent={openEventPlayer} />}
+          {pill === "lineup" && <LineupPanel match={detail} onOpenPlayer={openPlayer} />}
+          {pill === "stats" && <StatsBoard match={match} pressure={pressure} />}
+        </>
+      )}
+
+      {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
+      {tab === "odds" && (
+        <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
+      )}
+      {tab === "chat" && <ChatRoom match={match} onMessages={setChatMessages} />}
+      {tab === "model" && <ModelBoard match={match} analysis={detail.analysis} />}
+      {tab === "alerts" && <AlertPanel match={match} alerts={alerts} onSaveAlerts={onSaveAlerts} />}
+      </div>
+      {picked && pickedSide && typeof document !== "undefined" ? createPortal(
+        <PlayerSheet match={detail} player={picked} side={pickedSide} onClose={closePlayer} />,
+        document.body,
+      ) : null}
+    </div>
+  );
+}
+
+function eventSignature(match: Match) {
+  const latest = latestEvent(match);
+  if (!latest) return "";
+  return `${latest.minute}|${latest.type}|${latest.teamId}|${latest.player}|${latest.text}`;
+}
+
+function shotTotal(match: Match) {
+  return (match.stats?.shots[0] ?? 0) + (match.stats?.shots[1] ?? 0);
+}
+
+function usePitchPhase(match: Match) {
+  const [phase, setPhase] = useState(() => seedPhase(match));
+  const holdUntil = useRef(0);
+  const seenEvent = useRef(eventSignature(match));
+  const seenShots = useRef(shotTotal(match));
+  const step = useRef(0);
+  const matchRef = useRef(match);
+  matchRef.current = match;
+  const signature = eventSignature(match);
+  const shots = shotTotal(match);
+
+  useEffect(() => {
+    seenEvent.current = eventSignature(matchRef.current);
+    seenShots.current = shotTotal(matchRef.current);
+    holdUntil.current = 0;
+    step.current = 0;
+    setPhase(seedPhase(matchRef.current));
+  }, [match.id]);
+
+  useEffect(() => {
+    const current = matchRef.current;
+    if (current.state === "pre") {
+      setPhase({ phase: "中场控球", side: "mid" });
+      return;
+    }
+    if (signature && signature !== seenEvent.current) {
+      seenEvent.current = signature;
+      seenShots.current = shots;
+      setPhase(phaseFromEvent(current, latestEvent(current)));
+      holdUntil.current = Date.now() + 4000;
+      return;
+    }
+    if (shots > seenShots.current) {
+      const homeShots = current.stats?.shots[0] ?? 0;
+      const awayShots = current.stats?.shots[1] ?? 0;
+      seenShots.current = shots;
+      setPhase({ phase: "射门", side: homeShots >= awayShots ? "home" : "away" });
+      holdUntil.current = Date.now() + 4000;
+    }
+  }, [signature, shots, match.state]);
+
+  useEffect(() => {
+    if (match.state !== "in") return;
+    const timer = window.setInterval(() => {
+      if (Date.now() < holdUntil.current) return;
+      step.current += 1;
+      setPhase(livePhaseStep(matchRef.current, step.current));
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [match.id, match.state]);
+
+  return phase;
+}
+
+function latestEvent(match: Match) {
+  return [...match.events].sort((a, b) => minuteValue(b.minute) - minuteValue(a.minute))[0];
+}
+
+function seedPhase(match: Match) {
+  if (match.state === "pre") return { phase: "中场控球" as PitchPhase, side: "mid" as const };
+  return phaseFromEvent(match, latestEvent(match));
+}
+
+function shortTeam(name: string): string {
+  return name.replace(/学院$/, "").replace(/足球俱乐部$/, "") || name;
+}
+
+function phaseCopy(match: Match, phase: { phase: PitchPhase; side: "home" | "away" | "mid" }) {
+  if (match.state === "pre") return { teamName: "", actionLabel: "未开赛" };
+  if (phase.phase === "进球") {
+    const teamName = phase.side === "away" ? match.away.nameZh : match.home.nameZh;
+    return { teamName: shortTeam(teamName), actionLabel: "进球" };
+  }
+  if (phase.side === "mid") return { teamName: "", actionLabel: phase.phase };
+  const teamName = shortTeam(phase.side === "home" ? match.home.nameZh : match.away.nameZh);
+  if (phase.phase === "主队进攻" || phase.phase === "客队进攻" || phase.phase === "进攻") return { teamName, actionLabel: "进攻" };
+  return { teamName, actionLabel: phase.phase };
+}
+
+function CornerFlagMark() {
+  return (
+    <svg className="mark corner-flag" viewBox="0 0 12 14" aria-hidden="true">
+      <path d="M2.2 13.2 V1.4" fill="none" stroke="#f8fafc" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M2.6 1.5 L10.4 3.3 L2.6 5.4 Z" fill="#f59e0b" />
+      <path d="M2.6 3.5 L8.6 4.5 L2.6 6.6 Z" fill="#22c55e" />
+    </svg>
+  );
+}
+
+function useTickingMinute(match: Match): string {
+  const [now, setNow] = useState(Date.now());
+  const anchor = useRef({ minute: match.minute || match.statusText, at: Date.now() });
+  const raw = match.minute || match.statusText || "";
+  if (anchor.current.minute !== raw) anchor.current = { minute: raw, at: Date.now() };
+  useEffect(() => {
+    if (match.state !== "in") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [match.state, match.id]);
+  const label = raw.replace(/'/g, "").trim();
+  if (label === "HT" || label === "中场") return label;
+  if ((!label || !/^\d/.test(label)) && match.state === "in") {
+    const kick = Date.parse(match.kickoff);
+    if (Number.isFinite(kick)) {
+      const elapsed = Math.max(1, Math.floor((now - kick) / 60_000));
+      if (elapsed <= 45) return `${elapsed}'`;
+      if (elapsed < 60) return "中场";
+      return `${Math.min(90, elapsed - 15)}'`;
+    }
+  }
+  if (!label || label === "HT" || label === "中场" || !/^\d/.test(label)) return label;
+  const base = Number(label.match(/^(\d+)/)?.[1] || 0);
+  const extra = Number(label.match(/\+(\d+)/)?.[1] || 0);
+  const advanced = Math.min(2, Math.floor((now - anchor.current.at) / 60_000));
+  return extra ? `${base}+${extra + advanced}'` : `${base + advanced}'`;
+}
+
+function PitchHeader({
+  match,
+  starred,
+  phase,
+  danmaku,
+  cleanWatch,
+  speedMode,
+  messages,
+  giftBanner,
+  onClose,
+  onStar,
+  onAlert,
+  onDanmaku,
+  onCleanWatch,
+  onSpeedMode,
+}: {
+  match: Match;
+  starred: boolean;
+  phase: { phase: PitchPhase; side: "home" | "away" | "mid" };
+  danmaku: boolean;
+  cleanWatch: boolean;
+  speedMode: boolean;
+  messages: ChatMessage[];
+  giftBanner: ChatMessage | null;
+  onClose: () => void;
+  onStar: () => void;
+  onAlert: () => void;
+  onDanmaku: () => void;
+  onCleanWatch: () => void;
+  onSpeedMode: () => void;
+}) {
+  const live = match.state === "in";
+  const ticking = useTickingMinute(match);
+  const status = match.statusText === "中场" || match.minute === "HT"
+    ? "中场"
+    : live
+      ? ticking || match.minute || match.statusText
+      : match.state === "post"
+        ? finishBadge(match)
+        : "未开";
+  const ht = match.htHome != null && match.htAway != null ? `(${match.htHome}:${match.htAway})` : "";
+  const cupLine = finishSubline(match);
+  const homeCorners = match.corners?.home ?? match.home.corners ?? match.stats?.corners[0];
+  const awayCorners = match.corners?.away ?? match.away.corners ?? match.stats?.corners[1];
+  const copy = phaseCopy(match, phase);
+
+  return (
+    <header className="detail-hero">
+      <div className="score-float">
+        <div className="score-float-top">
+          <span>{match.leagueNameZh}</span>
+          <span>{match.kickoffTime}</span>
+        </div>
+        <div className="pitch-scoreline">
+          <div className="pitch-team">
+            <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={44} />
+            <b>{match.home.nameZh}</b>
+          </div>
+          <div className="pitch-center">
+            <span>{status} {ht}</span>
+            <strong>{boardScoreText(match, true)}</strong>
+            {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
+          </div>
+          <div className="pitch-team">
+            <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={44} />
+            <b>{match.away.nameZh}</b>
+          </div>
+        </div>
+      </div>
+      {speedMode ? (
+        <div className="speed-toolbar">
+          <button className="pitch-icon" onClick={onClose} aria-label="返回">‹</button>
+          <div className="pitch-tools">
+            <button className={`pitch-icon clean-btn ${speedMode ? "on" : ""}`} onClick={onSpeedMode} aria-label="极速模式" aria-pressed={speedMode}>速</button>
+            <button className={`pitch-icon clean-btn ${cleanWatch ? "on" : ""}`} onClick={onCleanWatch} aria-label="纯净盯盘" aria-pressed={cleanWatch}>净</button>
+            <button className={`pitch-icon ${starred ? "on" : ""}`} onClick={onStar} aria-label={starred ? "已关注" : "关注"}>{starred ? "★" : "☆"}</button>
+            <button className="pitch-icon pulse" onClick={onAlert} aria-label="提醒"><i /></button>
+          </div>
+        </div>
+      ) : (
+      <div className={`pitch-stage depth-tilt side-${phase.side}${phase.phase === "进球" ? " goal-burst" : ""}`} data-state={match.state} {...depthTiltHandlers()}>
+        <StadiumPitch
+          side={phase.side}
+          phase={phase.phase}
+          teamName={copy.teamName}
+          actionLabel={copy.actionLabel}
+          cornerNear={minuteValue(match.minute || match.statusText) % 2 === 0}
+        />
+        {cleanWatch ? null : <GiftStage token={giftBanner?.id || ""} giftId={giftBanner?.giftId || ""} qty={giftBanner?.giftQty || 1} />}
+        <PitchDanmaku messages={messages} enabled={danmaku && messages.length > 0} />
+        {danmaku ? <GiftComboBanner message={giftBanner} /> : null}
+        <div className="pitch-toolbar">
+          <button className="pitch-icon" onClick={onClose} aria-label="返回">‹</button>
+          <div className="pitch-tools">
+            <button className={`pitch-icon clean-btn ${speedMode ? "on" : ""}`} onClick={onSpeedMode} aria-label="极速模式" aria-pressed={speedMode}>速</button>
+            <button className={`pitch-icon clean-btn ${cleanWatch ? "on" : ""}`} onClick={onCleanWatch} aria-label="纯净盯盘" aria-pressed={cleanWatch}>净</button>
+            <button className={`pitch-icon danmaku-btn ${danmaku ? "on" : ""}`} onClick={onDanmaku} aria-label="弹幕">弹</button>
+            <button className={`pitch-icon ${starred ? "on" : ""}`} onClick={onStar} aria-label={starred ? "已关注" : "关注"}>{starred ? "★" : "☆"}</button>
+            <button className="pitch-icon pulse" onClick={onAlert} aria-label="提醒"><i /></button>
+          </div>
+        </div>
+        <div className="pitch-strip">
+          <span><i className="mark yellow" />{match.yellowCards?.home ?? match.home.yellow}<i className="mark red" />{match.redCards?.home ?? match.home.red}<CornerFlagMark />{homeCorners ?? "—"}</span>
+          <span><CornerFlagMark />{awayCorners ?? "—"}<i className="mark red" />{match.redCards?.away ?? match.away.red}<i className="mark yellow" />{match.yellowCards?.away ?? match.away.yellow}</span>
+        </div>
+      </div>
+      )}
+    </header>
+  );
+}
+
+function watchOddsText(match: Match, format: OddsFormat): string {
+  const book = match.market;
+  const ah = book?.ahLive || book?.ahOpen;
+  const ou = book?.ouLive || book?.ouOpen;
+  const ahLine = ah?.line == null ? "" : ah.line > 0 ? `+${formatLineNumber(ah.line)}` : ah.line < 0 ? `-${formatLineNumber(ah.line)}` : "0";
+  const ouLine = ou?.line == null ? "" : formatLineNumber(ou.line);
+  const ahOdds = ah ? `${formatOdds(ah.leftEu, format)}/${formatOdds(ah.rightEu, format)}` : "";
+  const ouOdds = ou ? `${formatOdds(ou.leftEu, format)}/${formatOdds(ou.rightEu, format)}` : "";
+  return [ahLine ? `让 ${ahLine} ${ahOdds}` : "", ouLine ? `大 ${ouLine} ${ouOdds}` : ""].filter(Boolean).join(" · ");
+}
+
+function LiveWatchBar({
+  matches,
+  currentId,
+  flashIds,
+  collapsed,
+  oddsFormat,
+  onToggle,
+  onOpen,
+}: {
+  matches: Match[];
+  currentId: string;
+  flashIds: Record<string, string>;
+  collapsed: boolean;
+  oddsFormat: OddsFormat;
+  onToggle: () => void;
+  onOpen: (match: Match) => void;
+}) {
+  const prevOdds = useRef<Record<string, string>>({});
+  const [oddsFlash, setOddsFlash] = useState<Record<string, "up" | "down">>({});
+  useEffect(() => {
+    const nextFlash: Record<string, "up" | "down"> = {};
+    for (const item of matches) {
+      const signature = [
+        item.market?.ahLive?.line ?? item.market?.ahOpen?.line ?? "",
+        item.market?.ahLive?.leftEu ?? item.market?.ahOpen?.leftEu ?? "",
+        item.market?.ouLive?.line ?? item.market?.ouOpen?.line ?? "",
+        item.market?.ouLive?.leftEu ?? item.market?.ouOpen?.leftEu ?? "",
+      ].join("|");
+      const before = prevOdds.current[item.id];
+      if (before && before !== signature) {
+        const prevLeft = Number(before.split("|")[1]);
+        const nextLeft = Number(signature.split("|")[1]);
+        nextFlash[item.id] = Number.isFinite(prevLeft) && Number.isFinite(nextLeft) && nextLeft < prevLeft ? "down" : "up";
+      }
+      prevOdds.current[item.id] = signature;
+    }
+    if (Object.keys(nextFlash).length) {
+      setOddsFlash(nextFlash);
+      const timer = window.setTimeout(() => setOddsFlash({}), 1600);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [matches]);
+  return (
+    <section className={`live-watch-bar${collapsed ? " collapsed" : ""}`} aria-label="多场直播盯盘">
+      <div className="live-watch-head">
+        <b>盯盘 {matches.length}</b>
+        <button type="button" onClick={onToggle} aria-expanded={!collapsed}>{collapsed ? "展开" : "收起"}</button>
+      </div>
+      {collapsed ? null : (
+        <div className="live-watch-list">
+          {matches.map((item) => {
+            const flash = flashIds[item.id] === "goal";
+            const rawMinute = item.minute || item.statusText || "进行中";
+            const minute = /^\d/.test(rawMinute) ? `${rawMinute.replace(/'/g, "")}'` : rawMinute;
+            const odds = watchOddsText(item, oddsFormat);
+            const move = oddsFlash[item.id];
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className={`live-watch-chip${item.id === currentId ? " on" : ""}${flash ? " goal" : ""}${move ? ` odds-${move}` : ""}`}
+                onClick={() => onOpen(item)}
+              >
+                <span className="live-watch-teams">{item.home.nameZh} {boardScoreText(item)} {item.away.nameZh}</span>
+                <em>{minute}{flash ? " 进球" : ""}</em>
+                {odds ? <i className={`live-watch-odds${move ? ` ${move}` : ""}`}>{odds}</i> : <i className="live-watch-odds muted">暂无滚球盘</i>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SubstitutionTimeline({ match }: { match: MatchDetail }) {
+  const subs = match.events.filter((event) => event.type === "sub" && (event.playerOn || event.playerOff || event.player));
+  if (!subs.length) return null;
+  return (
+    <section className="sub-timeline" aria-label="换人时间线">
+      <h3>换人</h3>
+      {subs.map((event, index) => {
+        const away = eventIsAway(event, match.home.id, match.away.id);
+        const team = away ? match.away.nameZh : match.home.nameZh;
+        const named = eventHasNamedPlayer(event);
+        const onName = named ? playerNameZh(event.playerOn || event.player || "") : "换人";
+        const offName = named ? playerNameZh(event.playerOff || "") : "";
+        return (
+          <div className="sub-row" key={`${event.minute}-${event.playerOn || event.player}-${index}`}>
+            <span>{event.minute || "—"}</span>
+            <b>{team}</b>
+            <p>
+              <em className="sub-on">↑ {onName || "上场"}</em>
+              {offName ? <em className="sub-off">↓ {offName}</em> : null}
+            </p>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function LiveBoard({
+  match,
+  momentum,
+  pressure,
+  onOpenEvent,
+}: {
+  match: Match;
+  momentum: ReturnType<typeof buildMomentum>;
+  pressure: ReturnType<typeof derivedPressure>;
+  onOpenEvent?: (event: MatchEvent) => void;
+}) {
+  return (
+    <div className="live-board">
+      <MomentumChart match={match} momentum={momentum} />
+      <StatsBoard match={match} pressure={pressure} />
+      <IntervalBars match={match} momentum={momentum} />
+      <EventFeed match={match} onOpenEvent={onOpenEvent} />
+    </div>
+  );
+}
+
+function MomentumChart({ match, momentum }: { match: Match; momentum: ReturnType<typeof buildMomentum> }) {
+  const ranked = momentum.flatMap((bucket) => [bucket.home, bucket.away]).sort((a, b) => a - b);
+  const peak = ranked.length ? ranked[Math.min(ranked.length - 1, Math.floor(ranked.length * 0.86))] : 8;
+  const max = Math.max(8, Number.isFinite(peak) ? peak * 1.18 : 8);
+  const played = momentumEndMinute(match);
+  const end = Math.max(90, currentMinute(match), played);
+  const ticks = [0, 15, 30, 45, 60, 75, 90].filter((tick) => tick <= end);
+  const homeEvents = match.events.filter((event) => event.teamId !== match.away.id);
+  const awayEvents = match.events.filter((event) => event.teamId === match.away.id);
+  return (
+    <section className="momentum">
+      <div className="momentum-head">
+        <span><i className="home-bar" />{match.home.nameZh}</span>
+        <span>{match.away.nameZh}<i className="away-bar" /></span>
+      </div>
+      <div className="momentum-axis">
+        {ticks.map((tick) => (
+          <span key={tick} style={{ left: `${(tick / end) * 100}%` }}>{tick === 45 ? "HT" : `${tick}'`}</span>
+        ))}
+      </div>
+      <div className="momentum-icons home">
+        {homeEvents.map((event, index) => (
+          <span key={`h-${event.minute}-${index}`} style={{ left: `${(Math.min(minuteValue(event.minute), end) / end) * 100}%` }}>{eventIcon(event.type)}</span>
+        ))}
+      </div>
+      <div className="momentum-plot" aria-label="攻防势头" data-played={played} data-bars={momentum.length}>
+        {momentum.map((bucket) => (
+          <div className="momentum-col" key={bucket.minute} style={{ left: `${((bucket.minute + 0.5) / end) * 100}%` }}>
+            <i style={{ height: `${Math.min(46, Math.max(14, (bucket.home / max) * 46))}%` }} />
+            <b style={{ height: `${Math.min(46, Math.max(14, (bucket.away / max) * 46))}%` }} />
+          </div>
+        ))}
+      </div>
+      <div className="momentum-icons away">
+        {awayEvents.map((event, index) => (
+          <span key={`a-${event.minute}-${index}`} style={{ left: `${(Math.min(minuteValue(event.minute), end) / end) * 100}%` }}>{eventIcon(event.type)}</span>
+        ))}
+      </div>
+      <p className="derive-note">攻防势头由本场控球、射门和事件推算，柱高表示该时段压迫强度。</p>
+    </section>
+  );
+}
+
+function hasRealStats(match: Match): boolean {
+  const stats = match.stats;
+  if (!stats) return false;
+  return [stats.possession, stats.shots, stats.shotsOnTarget, stats.corners, stats.fouls]
+    .some((pair) => pair[0] != null || pair[1] != null);
+}
+
+function StatsBoard({ match, pressure }: { match: Match; pressure: ReturnType<typeof derivedPressure> }) {
+  if (!hasRealStats(match)) return <p className="empty-detail">{match.state === "pre" ? "比赛尚未开始，暂无实时技术统计" : "暂无实时技术统计"}</p>;
+  const halves = match.stats?.halves;
+  const hasHalves = Boolean(halves?.first || halves?.second);
+  const [period, setPeriod] = useState<"full" | "first" | "second">("full");
+  const active = period === "first" ? halves?.first : period === "second" ? halves?.second : match.stats;
+  const halfView = period !== "full";
+  const possession = active?.possession ?? [null, null];
+  const homePoss = possession[0] == null ? null : Math.round(possession[0]);
+  const awayPoss = possession[1] == null ? null : Math.round(possession[1]);
+  const rows = halfView
+    ? [
+        ["控球率", homePoss, awayPoss, "%"],
+        ["角球", active?.corners[0] ?? null, active?.corners[1] ?? null, ""],
+        ["射门", active?.shots[0] ?? null, active?.shots[1] ?? null, ""],
+        ["射正", active?.shotsOnTarget[0] ?? null, active?.shotsOnTarget[1] ?? null, ""],
+        ["犯规", active?.fouls[0] ?? null, active?.fouls[1] ?? null, ""],
+      ] as const
+    : [
+        ["控球率", homePoss, awayPoss, "%"],
+        ["进攻", pressure.attacks[0], pressure.attacks[1], ""],
+        ["危险进攻", pressure.danger[0], pressure.danger[1], ""],
+        ["角球", match.stats?.corners[0] ?? match.home.corners, match.stats?.corners[1] ?? match.away.corners, ""],
+        ["射门", match.stats?.shots[0] ?? null, match.stats?.shots[1] ?? null, ""],
+        ["射正", match.stats?.shotsOnTarget[0] ?? null, match.stats?.shotsOnTarget[1] ?? null, ""],
+        ["进球", match.home.score, match.away.score, ""],
+      ] as const;
+  return (
+    <section className="stats-board">
+      {hasHalves ? (
+        <div className="stat-period">
+          {([
+            ["full", "全场"],
+            ["first", "上半场"],
+            ["second", "下半场"],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" className={period === id ? "on" : ""} onClick={() => setPeriod(id)}>{label}</button>
+          ))}
+        </div>
+      ) : null}
+      <table>
+        <thead>
+          <tr>
+            <th />
+            {rows.map(([label]) => <th key={label}>{label}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><i className="side-flag home" />主</td>
+            {rows.map(([label, home, , suffix]) => <td key={label}>{home ?? "—"}{home != null ? suffix : ""}</td>)}
+          </tr>
+          <tr>
+            <td><i className="side-flag away" />客</td>
+            {rows.map(([label, , away, suffix]) => <td key={label}>{away ?? "—"}{away != null ? suffix : ""}</td>)}
+          </tr>
+        </tbody>
+      </table>
+      {halfView ? null : (
+        <div className="pie-row">
+          <PieChart label="危险进攻" home={pressure.danger[0]} away={pressure.danger[1]} />
+          <PieChart label="进攻" home={pressure.attacks[0]} away={pressure.attacks[1]} />
+          <PieChart label="控球率" home={homePoss} away={awayPoss} suffix="%" />
+        </div>
+      )}
+      <p className="derive-note">{halfView ? "上下半场数据来自公开分段统计。" : "进攻与危险进攻由射门、射正、角球和进球推算。"}</p>
+    </section>
+  );
+}
+
+function PieChart({ label, home, away, suffix = "" }: { label: string; home: number | null; away: number | null; suffix?: string }) {
+  if (home == null || away == null) {
+    return (
+      <div className="pie-card">
+        <b>{label}</b>
+        <span>—</span>
+      </div>
+    );
+  }
+  const total = home + away || 1;
+  const homePct = home / total;
+  const radius = 26;
+  const circ = 2 * Math.PI * radius;
+  return (
+    <div className="pie-card">
+      <div className="pie-label">{label}</div>
+      <div className="pie-body">
+        <b className="home-num">{home}{suffix}</b>
+        <svg viewBox="0 0 72 72" aria-hidden="true">
+          <circle cx="36" cy="36" r={radius} fill="none" stroke="#2563EB" strokeWidth="14" />
+          <circle
+            cx="36"
+            cy="36"
+            r={radius}
+            fill="none"
+            stroke="#EF4444"
+            strokeWidth="14"
+            strokeDasharray={`${homePct * circ} ${circ}`}
+            transform="rotate(-90 36 36)"
+          />
+        </svg>
+        <b className="away-num">{away}{suffix}</b>
+      </div>
+    </div>
+  );
+}
+
+function EventFeed({ match, onOpenEvent }: { match: Match; onOpenEvent?: (event: MatchEvent) => void }) {
+  const rows = [...runningScores(match)].reverse();
+  if (!rows.length) return <p className="empty-detail">{match.state === "pre" ? "比赛尚未开始，暂无进球、罚牌或换人事件。" : "本场暂无进球、罚牌或换人事件。"}</p>;
+  return (
+    <div className="event-feed">
+      {rows.map(({ event, home: homeScore, away: awayScore }, index) => {
+        const named = eventHasNamedPlayer(event);
+        const body = (
+          <>
+            <span>{eventIcon(event.type)}</span>
+            <p>{commentaryLine(match, event, homeScore, awayScore)}</p>
+          </>
+        );
+        return named && onOpenEvent ? (
+          <button type="button" className={`event-line ${event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal" ? "goal" : ""}`} key={`${event.minute}-${index}`} onClick={() => onOpenEvent(event)}>
+            {body}
+          </button>
+        ) : (
+          <div className={`event-line unnamed ${event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal" ? "goal" : ""}`} key={`${event.minute}-${index}`}>
+            {body}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function NowPanel({ match, phase }: { match: Match; phase: string }) {
+  return (
+    <div className="detail-panel">
+      <h3>即时态势</h3>
+      <p>{match.home.nameZh} {boardScoreText(match)} {match.away.nameZh}</p>
+      <p className="muted">{match.state === "in" ? `当前 ${match.minute || match.statusText} · ${phase}` : match.statusText || "未开赛"}</p>
+      <p className="muted">半场 {match.htHome ?? "—"}:{match.htAway ?? "—"} · 角球 {match.home.corners ?? "—"}-{match.away.corners ?? "—"}</p>
+      {match.referenceLine && (
+        <p>参考盘：让球 {match.referenceLine.handicapLabel || "—"} · 大小 {match.referenceLine.overUnderLabel || match.referenceLine.overUnder || "—"}</p>
+      )}
+    </div>
+  );
+}
+
+function TextPanel({ match, commentary, pending, onOpenEvent }: { match: Match; commentary: string[]; pending: boolean; onOpenEvent?: (event: MatchEvent) => void }) {
+  const items = buildTimeline(match, commentary);
+  if (!items.length) return <p className="empty-detail">{pending ? "正在读取文字直播…" : match.state === "pre" ? "比赛尚未开始，暂无文字直播。" : "本场暂无文字直播。"}</p>;
+  return (
+    <div className="text-timeline">
+      {items.map((item) => {
+        const event = match.events.find((row) => item.key.startsWith(`${row.minute}-`) && (row.player ? item.key.includes(row.player) : true) && (item.kind === "milestone" || item.kind === row.type || item.kind === "note"));
+        const named = event ? eventHasNamedPlayer(event) : false;
+        return item.kind === "milestone" ? (
+          <div className="tl-milestone" key={item.key}>
+            <span className="tl-min">{item.minute}</span>
+            <p>⏱ {item.title}</p>
+          </div>
+        ) : named && event && onOpenEvent ? (
+          <button type="button" className={`tl-row tl-${item.kind}`} key={item.key} onClick={() => onOpenEvent(event)}>
+            <div className="tl-rail"><span>{item.minute}</span></div>
+            <div className="tl-card">
+              <i className="tl-icon" aria-hidden="true">
+                {item.kind === "goal" || item.kind === "penalty" || item.kind === "own-goal" ? "⚽" : item.kind === "red" ? "🟥" : item.kind === "yellow" ? "🟨" : item.kind === "sub" ? "⇄" : "•"}
+              </i>
+              <div>
+                {item.teamTag ? <b className="tl-team">{item.teamName}（{item.teamTag}）</b> : null}
+                <strong>{item.title}</strong>
+                {item.detail ? <p>{item.detail}</p> : null}
+              </div>
+              {item.score ? <em className="tl-score">{item.score}</em> : null}
+            </div>
+          </button>
+        ) : (
+          <article className={`tl-row tl-${item.kind}${named ? "" : " unnamed"}`} key={item.key}>
+            <div className="tl-rail"><span>{item.minute}</span></div>
+            <div className="tl-card">
+              <i className="tl-icon" aria-hidden="true">
+                {item.kind === "goal" || item.kind === "penalty" || item.kind === "own-goal" ? "⚽" : item.kind === "red" ? "🟥" : item.kind === "yellow" ? "🟨" : item.kind === "sub" ? "⇄" : "•"}
+              </i>
+              <div>
+                {item.teamTag ? <b className="tl-team">{item.teamName}（{item.teamTag}）</b> : null}
+                <strong>{item.title}</strong>
+                {item.detail ? <p>{item.detail}</p> : null}
+              </div>
+              {item.score ? <em className="tl-score">{item.score}</em> : null}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function lineupPoints(players: Array<{ fp?: string; starter: boolean }>, side: "home" | "away"): Array<{ x: number; y: number } | null> {
+  const rows = new Map<number, number[]>();
+  players.forEach((player, index) => {
+    const parsed = player.fp?.match(/(\d+)\s*:\s*(\d+)/);
+    if (!player.starter || !parsed) return;
+    const row = Number(parsed[1]);
+    const list = rows.get(row) || [];
+    list.push(index);
+    rows.set(row, list);
+  });
+  const points: Array<{ x: number; y: number } | null> = players.map(() => null);
+  const rowIds = [...rows.keys()].sort((a, b) => a - b);
+  const maxRow = Math.max(1, ...rowIds);
+  for (const [row, indexes] of rows) {
+    indexes.sort((a, b) => {
+      const col = (index: number) => Number(players[index].fp?.match(/:\s*(\d+)/)?.[1] || 0);
+      return col(a) - col(b);
+    });
+    indexes.forEach((index, order) => {
+      const x = ((order + 1) / (indexes.length + 1)) * 100;
+      const depth = Math.max(1, row);
+      const span = Math.max(1, maxRow - 1);
+      const y = side === "home" ? 8 + ((depth - 1) / span) * 38 : 92 - ((depth - 1) / span) * 38;
+      points[index] = { x, y };
+    });
+  }
+  return points;
+}
+
+function namesClose(a: string, b: string): boolean {
+  const fold = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  const left = fold(a);
+  const right = fold(b);
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+function playerHit(player: LineupPlayer, event: MatchEvent): boolean {
+  const ids = [player.id, player.aid].filter(Boolean);
+  if (ids.some((id) => id === event.playerId || id === event.playerOnId || id === event.playerOffId)) return true;
+  if (player.jersey && event.jersey && player.jersey === event.jersey && !event.playerOn && !event.playerOff) return true;
+  return namesClose(player.name, event.player) || namesClose(player.name, event.playerOn || "") || namesClose(player.name, event.playerOff || "");
+}
+
+function teamEvents(events: MatchEvent[], teamId: string): MatchEvent[] {
+  return events.filter((event) => !event.teamId || event.teamId === teamId);
+}
+
+function playerMarks(player: LineupPlayer, events: MatchEvent[]): string[] {
+  const marks: string[] = [];
+  for (const event of events) {
+    if (!playerHit(player, event)) continue;
+    if (event.scoring) marks.push("⚽");
+    else if (event.type === "yellow") marks.push("🟨");
+    else if (event.type === "red") marks.push("🟥");
+    else if (event.type === "sub") marks.push("🔄");
+  }
+  for (const event of events) {
+    if (event.assist && namesClose(player.name, event.assist)) marks.push("🅰️");
+  }
+  return [...new Set(marks)].slice(0, 5);
+}
+
+function playerEventLines(player: LineupPlayer, events: MatchEvent[]): string[] {
+  const lines: string[] = [];
+  for (const event of events) {
+    if (event.assist && namesClose(player.name, event.assist) && !playerHit(player, event)) {
+      lines.push(`${event.minute} 🅰️助攻`);
+      continue;
+    }
+    if (!playerHit(player, event)) continue;
+    if (event.type === "sub") {
+      if (namesClose(player.name, event.playerOn || "") || (player.id && event.playerOnId === player.id) || (player.aid && event.playerOnId === player.aid)) {
+        lines.push(`${event.minute} 上场`);
+      } else if (namesClose(player.name, event.playerOff || "") || (player.id && event.playerOffId === player.id) || (player.aid && event.playerOffId === player.aid)) {
+        lines.push(`${event.minute} 下场`);
+      } else {
+        lines.push(`${event.minute} 换人`);
+      }
+      continue;
+    }
+    const icon = event.scoring ? "⚽" : event.type === "yellow" ? "🟨" : event.type === "red" ? "🟥" : "";
+    const label = event.assist ? `进球（助攻：${playerNameZh(event.assist)}）` : event.text;
+    lines.push(`${event.minute} ${icon}${label}`.trim());
+  }
+  if (player.subMinute && !lines.some((line) => line.includes(player.subMinute || ""))) {
+    lines.push(`${player.subMinute} ${player.starter ? "下场" : "上场"}`);
+  }
+  return lines;
+}
+
+function pitchPlayerName(name: string): string {
+  const zh = playerNameZh(name);
+  const parts = zh.split("·").filter(Boolean);
+  if (zh.replace(/·/g, "").length <= 4) return zh;
+  return parts[parts.length - 1] || zh;
+}
+
+function PlayerAvatar({ player, side, marks }: { player: LineupPlayer; side: "home" | "away"; marks: string[] }) {
+  const gk = /守门|GK|门将/i.test(player.position);
+  return (
+    <span className={`xi-node ${side}${gk ? " gk" : ""}`}>
+      <span className="xi-avatar">
+        <PlayerFace player={player} badge="jersey" />
+        {marks.length ? <em className="xi-marks">{marks.join("")}</em> : null}
+      </span>
+      <span className="xi-name truncate" title={playerNameZh(player.name)}>{pitchPlayerName(player.name)}</span>
+    </span>
+  );
+}
+
+function PlayerFace({ player, badge = "letter" }: { player: LineupPlayer; badge?: "jersey" | "letter" }) {
+  const [broken, setBroken] = useState(false);
+  const letter = (playerNameZh(player.name) || "·").slice(0, 1);
+  if (player.photo && !broken) {
+    return <img src={player.photo} alt="" onError={() => setBroken(true)} />;
+  }
+  return <b className="xi-jersey">{badge === "jersey" ? (player.jersey || letter) : letter}</b>;
+}
+
+function IntervalBars({ match, momentum }: { match: Match; momentum: ReturnType<typeof buildMomentum> }) {
+  const groups = Array.from({ length: 9 }, (_, index) => {
+    const start = index * 10;
+    const slice = momentum.filter((bucket) => bucket.minute > start && bucket.minute <= start + 10);
+    const home = slice.reduce((sum, bucket) => sum + bucket.home, 0);
+    const away = slice.reduce((sum, bucket) => sum + bucket.away, 0);
+    return { label: `${start + 10}'`, home, away };
+  });
+  const peak = Math.max(1, ...groups.flatMap((group) => [group.home, group.away]));
+  if (!momentum.length) return null;
+  return (
+    <section className="interval-bars" aria-label="十分钟攻防">
+      {groups.map((group) => (
+        <div className="interval-col" key={group.label}>
+          <i className="home" style={{ height: `${Math.max(4, (group.home / peak) * 42)}px` }} />
+          <i className="away" style={{ height: `${Math.max(4, (group.away / peak) * 42)}px` }} />
+          <span>{group.label}</span>
+        </div>
+      ))}
+      <p className="derive-note">{match.home.nameZh} / {match.away.nameZh} 每 10 分钟压迫</p>
+    </section>
+  );
+}
+
+function LineupPanel({ match, onOpenPlayer }: { match: MatchDetail; onOpenPlayer: (player: LineupPlayer, side: "home" | "away") => void }) {
+  const lineups = match.lineups;
+  const openPlayer = (player: LineupPlayer, side: "home" | "away") => {
+    if (!player.name) return;
+    onOpenPlayer(player, side);
+  };
+  if (!lineups || (!lineups.home.some((player) => player.starter) && !lineups.away.some((player) => player.starter))) {
+    return (
+      <div className="lineup-board">
+        <SubstitutionTimeline match={match} />
+        <p className="empty-detail">{match.state === "pre" ? "官方首发尚未公布，一般赛前约 45–60 分钟更新" : "本场暂无首发阵容"}</p>
+      </div>
+    );
+  }
+  const placed = [...lineups.home, ...lineups.away].some((player) => player.starter && player.fp);
+  const bench = (players: LineupPlayer[]) => players.filter((player) => !player.starter && player.position !== "COACH");
+  return (
+    <div className="lineup-board">
+      {placed ? (
+        <div className="lineup-pitch" aria-label="首发阵型">
+          <i className="box-penalty home" />
+          <i className="box-six home" />
+          <i className="box-penalty away" />
+          <i className="box-six away" />
+          <div className="xi-form home"><TeamCrest logo={match.home.logo} name={match.home.nameZh} size={22} />{match.home.nameZh} {lineups.homeFormation}</div>
+          <div className="xi-form away"><TeamCrest logo={match.away.logo} name={match.away.nameZh} size={22} />{match.away.nameZh} {lineups.awayFormation}</div>
+          {(["home", "away"] as const).map((side) => {
+            const starters = lineups[side].filter((player) => player.starter);
+            const points = lineupPoints(starters, side);
+            return starters.map((player, index) => {
+              const point = points[index];
+              if (!point) return null;
+              return (
+                <button
+                  type="button"
+                  key={`${side}-${player.jersey}-${player.name}`}
+                  className="xi-slot"
+                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                  onClick={() => openPlayer(player, side)}
+                >
+                  <PlayerAvatar player={player} side={side} marks={playerMarks(player, teamEvents(match.events, side === "home" ? match.home.id : match.away.id))} />
+                </button>
+              );
+            });
+          })}
+        </div>
+      ) : null}
+      <SubstitutionTimeline match={match} />
+      <section className="bench-board">
+        <h3>首发名单</h3>
+        <div className="bench-grid">
+          {([
+            [match.home.nameZh, lineups.home.filter((player) => player.starter), match.home.id, "home"],
+            [match.away.nameZh, lineups.away.filter((player) => player.starter), match.away.id, "away"],
+          ] as const).map(([name, players, teamId, side]) => (
+            <div key={`xi-${name}`}>
+              <p className="bench-team">{name}</p>
+              {players.map((player) => {
+                const marks = playerMarks(player, teamEvents(match.events, teamId));
+                return (
+                  <button type="button" className="bench-row" key={`xi-${player.jersey}-${player.name}`} onClick={() => openPlayer(player, side)}>
+                    <span className="bench-avatar"><PlayerFace player={player} badge="letter" /></span>
+                    <b>{player.jersey || "—"}</b>
+                    <span className="truncate" title={playerNameZh(player.name)}>{playerNameZh(player.name)}{marks.length ? ` ${marks.join("")}` : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="bench-board">
+        <h3>替补名单</h3>
+        <div className="bench-grid">
+          {([
+            [match.home.nameZh, bench(lineups.home), match.home.id, "home"],
+            [match.away.nameZh, bench(lineups.away), match.away.id, "away"],
+          ] as const).map(([name, players, teamId, side]) => (
+            <div key={name}>
+              <p className="bench-team">{name}</p>
+              {players.map((player) => {
+                const marks = playerMarks(player, teamEvents(match.events, teamId));
+                return (
+                  <button type="button" className="bench-row" key={`${player.jersey}-${player.name}`} onClick={() => openPlayer(player, side)}>
+                    <span className="bench-avatar"><PlayerFace player={player} badge="letter" /></span>
+                    <b>{player.jersey || "—"}</b>
+                    <span className="truncate" title={playerNameZh(player.name)}>{playerNameZh(player.name)}{marks.length ? ` ${marks.join("")}` : ""}</span>
+                    {player.subMinute ? <em>{player.subMinute}</em> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PlayerSheet({
+  match,
+  player,
+  side,
+  onClose,
+}: {
+  match: MatchDetail;
+  player: LineupPlayer;
+  side: "home" | "away";
+  onClose: () => void;
+}) {
+  const lines = playerEventLines(player, teamEvents(match.events, side === "home" ? match.home.id : match.away.id));
+  return (
+    <div className="player-sheet-mask" onClick={onClose}>
+      <div className="player-sheet" role="dialog" aria-label="球员详情" onClick={(event) => event.stopPropagation()}>
+        <div className="player-sheet-head">
+          <b>球员详情</b>
+          <button type="button" onClick={onClose}>关闭</button>
+        </div>
+        <div className="player-sheet-hero">
+          {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : <span className="player-sheet-photo fallback">{player.jersey || "·"}</span>}
+          <div>
+            <strong>{playerNameZh(player.name)}</strong>
+            {playerNameZh(player.name) !== player.name ? <em>{player.name}</em> : null}
+            <p>{[player.jersey ? `${player.jersey} 号` : "", player.position, player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
+          </div>
+        </div>
+        <div className="player-sheet-team">
+          <TeamCrest logo={side === "home" ? match.home.logo : match.away.logo} name={side === "home" ? match.home.nameZh : match.away.nameZh} size={22} />
+          <span>{side === "home" ? match.home.nameZh : match.away.nameZh}</span>
+        </div>
+        <div className="player-sheet-events">
+          <b>本场事件</b>
+          {lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>本场暂无该球员事件记录</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SpeedScan({
+  match,
+  oddsFormat,
+  onOpenEvent,
+}: {
+  match: Match;
+  oddsFormat: OddsFormat;
+  onOpenEvent: (event: MatchEvent) => void;
+}) {
+  const book = match.market;
+  const ah = book?.ahLive || book?.ahOpen;
+  const ou = book?.ouLive || book?.ouOpen;
+  return (
+    <section className="speed-scan" aria-label="极速模式">
+      <div className="speed-odds">
+        <span>让 {ah?.line == null ? "—" : ah.line > 0 ? `+${formatLineNumber(ah.line)}` : ah.line < 0 ? `-${formatLineNumber(ah.line)}` : "0"} {ah ? `${formatOdds(ah.leftEu, oddsFormat)} / ${formatOdds(ah.rightEu, oddsFormat)}` : ""}</span>
+        <span>大 {ou?.line == null ? "—" : formatLineNumber(ou.line)} {ou ? `${formatOdds(ou.leftEu, oddsFormat)} / ${formatOdds(ou.rightEu, oddsFormat)}` : ""}</span>
+      </div>
+      <EventFeed match={match} onOpenEvent={onOpenEvent} />
+    </section>
+  );
+}
+
+function cell(value: number | null | undefined): string {
+  return value == null ? "—" : String(value);
+}
+
+function lastSix(form: TeamForm | null | undefined): HistoryMatch[] {
+  return (form?.matches || []).slice(0, 6);
+}
+
+function lastSixStats(form: TeamForm | null | undefined): { played: number; scored: number; conceded: number; over25: number; results: Array<"胜" | "平" | "负"> } | null {
+  const rows = lastSix(form);
+  if (!rows.length || !form) return null;
+  let scored = 0;
+  let conceded = 0;
+  for (const row of rows) {
+    const home = sameClubName(row.homeZh, form.nameZh);
+    scored += home ? row.homeScore : row.awayScore;
+    conceded += home ? row.awayScore : row.homeScore;
+  }
+  return {
+    played: rows.length,
+    scored: scored / rows.length,
+    conceded: conceded / rows.length,
+    over25: rows.filter((row) => row.homeScore + row.awayScore > 2.5).length,
+    results: rows.flatMap((row) => (row.result === "胜" || row.result === "平" || row.result === "负" ? [row.result] : [])),
+  };
+}
+
+function sameVenueH2h(row: HistoryMatch, match: Match): boolean {
+  return sameClubName(row.homeZh, match.home.nameZh) && sameClubName(row.awayZh, match.away.nameZh);
+}
+
+function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {
+  const halves = match.stats?.halves;
+  const hasHalves = Boolean(halves?.first || halves?.second);
+  const [period, setPeriod] = useState<"full" | "first" | "second">("full");
+  const [h2hScope, setH2hScope] = useState<"all" | "venue">("all");
+  if (analysis === undefined) return <p className="empty-detail">正在读取赛前分析…</p>;
+  const statsMatch = period === "full" || !hasHalves
+    ? match
+    : { ...match, stats: (period === "first" ? halves?.first : halves?.second) || match.stats };
+  const stats = liveStatRows(statsMatch);
+  const homeSix = lastSixStats(analysis?.formHome);
+  const awaySix = lastSixStats(analysis?.formAway);
+  const h2hRows = (analysis?.h2h || []).filter((row) => h2hScope === "all" || sameVenueH2h(row, match));
+  const h2hSummary = summarizeVisibleH2h(h2hRows, match);
+  return (
+    <div className="analysis-board">
+      <div className="analysis-crests">
+        <span><TeamCrest logo={match.home.logo} name={match.home.nameZh} size={40} /><b>{match.home.nameZh}</b></span>
+        <span><TeamCrest logo={match.away.logo} name={match.away.nameZh} size={40} /><b>{match.away.nameZh}</b></span>
+      </div>
+      <section className="last6-board" aria-label="近6场战绩">
+        <h3>近6场战绩</h3>
+        {homeSix || awaySix ? (
+          <div className="last6-grid">
+            <LastSixSide name={match.home.nameZh} stats={homeSix} />
+            <LastSixSide name={match.away.nameZh} stats={awaySix} />
+          </div>
+        ) : (
+          <p className="empty-detail">暂无近6场真实战绩</p>
+        )}
+      </section>
+      <section>
+        <h3>联赛积分排名对比</h3>
+        {analysis?.standings ? (
+          <table className="analysis-table">
+            <thead>
+              <tr>
+                <th>球队</th>
+                <th>排名</th>
+                <th>赛</th>
+                <th>胜/平/负</th>
+                <th>进/失</th>
+                <th>积分</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[analysis.standings.home, analysis.standings.away].map((row) => (
+                <tr key={row.nameZh}>
+                  <td>{row.nameZh}</td>
+                  <td>{cell(row.rank)}</td>
+                  <td>{cell(row.played)}</td>
+                  <td>{row.win == null && row.draw == null && row.loss == null ? "—" : `${cell(row.win)}/${cell(row.draw)}/${cell(row.loss)}`}</td>
+                  <td>{row.goalsFor == null && row.goalsAgainst == null ? "—" : `${cell(row.goalsFor)}/${cell(row.goalsAgainst)}`}</td>
+                  <td>{cell(row.points)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="empty-detail">暂无联赛积分</p>
+        )}
+      </section>
+
+      <section>
+        <h3>近期战绩</h3>
+        {analysis?.formHome || analysis?.formAway ? (
+          <FormBoard homeName={match.home.nameZh} awayName={match.away.nameZh} home={analysis?.formHome || null} away={analysis?.formAway || null} />
+        ) : (
+          <p className="empty-detail">暂无近期战绩</p>
+        )}
+      </section>
+
+      <section>
+        <h3>皇冠盯盘趋势</h3>
+        <CrownTrend home={analysis?.formHome || null} away={analysis?.formAway || null} h2h={analysis?.h2h || []} />
+      </section>
+
+      <section>
+        <h3>历史交锋</h3>
+        <div className="h2h-scope" role="group" aria-label="交锋范围">
+          <button type="button" className={h2hScope === "all" ? "on" : ""} onClick={() => setH2hScope("all")}>全部</button>
+          <button type="button" className={h2hScope === "venue" ? "on" : ""} onClick={() => setH2hScope("venue")}>同主客</button>
+        </div>
+        {h2hRows.length && h2hSummary ? (
+          <H2hCard match={match} rows={h2hRows} summary={h2hSummary} />
+        ) : (
+          <p className="empty-detail">{h2hScope === "venue" ? "暂无同主客交锋记录" : "暂无历史交锋记录"}</p>
+        )}
+      </section>
+
+      <section>
+        <h3>本场实况数据对比</h3>
+        {hasHalves ? (
+          <div className="stat-period">
+            {([
+              ["full", "全场"],
+              ["first", "上半场"],
+              ["second", "下半场"],
+            ] as const).map(([id, label]) => (
+              <button key={id} type="button" className={period === id ? "on" : ""} onClick={() => setPeriod(id)}>{label}</button>
+            ))}
+          </div>
+        ) : null}
+        {stats.length ? (
+          <table className="analysis-table">
+            <thead>
+              <tr>
+                <th>{match.home.nameZh}</th>
+                <th>项目</th>
+                <th>{match.away.nameZh}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.map((row) => (
+                <tr key={row.label}>
+                  <td>{row.home}</td>
+                  <td>{row.label}</td>
+                  <td>{row.away}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="empty-detail">{match.state === "pre" ? "比赛尚未开始，暂无本场实况数据" : "暂无实时技术统计"}</p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function LastSixSide({
+  name,
+  stats,
+}: {
+  name: string;
+  stats: { played: number; scored: number; conceded: number; over25: number; results: Array<"胜" | "平" | "负"> } | null;
+}) {
+  if (!stats) return <div className="last6-side"><strong>{name}</strong><p className="empty-detail">暂无近6场战绩</p></div>;
+  const rate = Math.round((stats.over25 / stats.played) * 100);
+  return (
+    <div className="last6-side">
+      <strong>{name}</strong>
+      <span className="form-capsules">
+        {stats.results.map((result, index) => <i key={`${name}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
+      </span>
+      <p>近{stats.played}场 进 {stats.scored.toFixed(1)} · 失 {stats.conceded.toFixed(1)}</p>
+      <div className="over25-bar" aria-label={`${name} 大2.5球率 ${rate}%`}>
+        <i style={{ width: `${rate}%` }} />
+      </div>
+      <em>大2.5 {stats.over25}/{stats.played} · {rate}%</em>
+    </div>
+  );
+}
+
+function summarizeVisibleH2h(rows: HistoryMatch[], match: Match): MatchAnalysis["h2hSummary"] {
+  if (!rows.length) return null;
+  let homeWins = 0;
+  let draws = 0;
+  let awayWins = 0;
+  let goals = 0;
+  let over25 = 0;
+  let btts = 0;
+  let htPlayed = 0;
+  let htGoals = 0;
+  for (const row of rows) {
+    goals += row.homeScore + row.awayScore;
+    if (row.homeScore + row.awayScore > 2.5) over25 += 1;
+    if (row.homeScore > 0 && row.awayScore > 0) btts += 1;
+    if (row.htHome != null && row.htAway != null) {
+      htPlayed += 1;
+      if (row.htHome + row.htAway > 0) htGoals += 1;
+    }
+    const badge = h2hBadge(row, match);
+    if (badge === "平") draws += 1;
+    else if (badge === "胜") homeWins += 1;
+    else awayWins += 1;
+  }
+  return {
+    homeWins,
+    draws,
+    awayWins,
+    avgGoals: Math.round((goals / rows.length) * 10) / 10,
+    over25Rate: Math.round((over25 / rows.length) * 100),
+    bttsRate: Math.round((btts / rows.length) * 100),
+    played: rows.length,
+    over25,
+    btts,
+    htPlayed,
+    htGoals,
+  };
+}
+
+function HistoryLine({ row, mark }: { row: HistoryMatch; mark?: string }) {
+  return (
+    <p className="history-line">
+      <span>{row.date.slice(5) || row.date}</span>
+      <span>{mark || row.competition}</span>
+      <b>{row.homeZh} {row.homeScore}-{row.awayScore} {row.awayZh}</b>
+    </p>
+  );
+}
+
+function rateText(hits: number, total: number): string {
+  if (!total) return "暂无样本";
+  return `${hits}/${total} 场 · ${Math.round((hits / total) * 100)}%`;
+}
+
+function matchRates(rows: HistoryMatch[]): { played: number; over25: number; btts: number; htPlayed: number; htGoals: number } {
+  let over25 = 0;
+  let btts = 0;
+  let htPlayed = 0;
+  let htGoals = 0;
+  for (const row of rows) {
+    if (row.homeScore + row.awayScore > 2.5) over25 += 1;
+    if (row.homeScore > 0 && row.awayScore > 0) btts += 1;
+    if (row.htHome != null && row.htAway != null) {
+      htPlayed += 1;
+      if (row.htHome + row.htAway > 0) htGoals += 1;
+    }
+  }
+  return { played: rows.length, over25, btts, htPlayed, htGoals };
+}
+
+function uniqueRows(rows: HistoryMatch[]): HistoryMatch[] {
+  const seen = new Set<string>();
+  const out: HistoryMatch[] = [];
+  for (const row of rows) {
+    const key = `${row.date}:${row.homeZh}:${row.awayZh}:${row.homeScore}-${row.awayScore}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+function sameClubName(left: string, right: string): boolean {
+  const a = left.replace(/\s+/g, "");
+  const b = right.replace(/\s+/g, "");
+  if (!a || !b) return false;
+  return a === b || (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a)));
+}
+
+function h2hBadge(row: HistoryMatch, match: Match): "胜" | "平" | "负" {
+  if (row.homeScore === row.awayScore) return "平";
+  const homeWon = row.homeScore > row.awayScore;
+  const currentHomeIsHistoricalHome = sameClubName(row.homeZh, match.home.nameZh) || sameClubName(row.homeZh, match.home.name);
+  const currentHomeWon = currentHomeIsHistoricalHome ? homeWon : !homeWon;
+  return currentHomeWon ? "胜" : "负";
+}
+
+function H2hCard({
+  match,
+  rows,
+  summary,
+}: {
+  match: Match;
+  rows: HistoryMatch[];
+  summary: NonNullable<MatchAnalysis["h2hSummary"]>;
+}) {
+  const total = Math.max(1, summary.homeWins + summary.draws + summary.awayWins);
+  const played = summary.played || rows.length;
+  return (
+    <div className="h2h-card">
+      <p className="h2h-sum">主胜 {summary.homeWins} · 平 {summary.draws} · 客胜 {summary.awayWins}</p>
+      <div className="h2h-bar" aria-label={`${match.home.nameZh} 主胜平客胜比例`}>
+        <i className="home" style={{ width: `${(summary.homeWins / total) * 100}%` }} />
+        <i className="draw" style={{ width: `${(summary.draws / total) * 100}%` }} />
+        <i className="away" style={{ width: `${(summary.awayWins / total) * 100}%` }} />
+      </div>
+      <div className="h2h-metrics">
+        <span><b>{summary.avgGoals}</b>场均进球</span>
+        <span><b>{rateText(summary.over25 ?? Math.round((summary.over25Rate / 100) * played), played)}</b>大2.5球率</span>
+        <span><b>{rateText(summary.btts ?? Math.round((summary.bttsRate / 100) * played), played)}</b>双方进球率</span>
+      </div>
+      {summary.htPlayed ? <p className="analysis-summary">半场有球率 {rateText(summary.htGoals, summary.htPlayed)}</p> : null}
+      <div className="h2h-timeline">
+        {rows.map((row) => {
+          const badge = h2hBadge(row, match);
+          return (
+            <p className="h2h-row" key={`${row.date}-${row.homeZh}-${row.awayZh}-${row.homeScore}-${row.awayScore}`}>
+              <span>{row.date.slice(5) || row.date || "日期待定"}</span>
+              <span>{row.competition || "赛事"}</span>
+              <b>{row.homeZh} {row.homeScore}-{row.awayScore} {row.awayZh}</b>
+              <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>
+            </p>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function formGoals(form: TeamForm): { scored: number; conceded: number } {
+  return form.matches.reduce((acc, row) => {
+    if (row.result === "平") return { scored: acc.scored + row.homeScore, conceded: acc.conceded + row.awayScore };
+    if (row.result === "胜") return { scored: acc.scored + Math.max(row.homeScore, row.awayScore), conceded: acc.conceded + Math.min(row.homeScore, row.awayScore) };
+    if (row.result === "负") return { scored: acc.scored + Math.min(row.homeScore, row.awayScore), conceded: acc.conceded + Math.max(row.homeScore, row.awayScore) };
+    const home = row.homeZh === form.nameZh;
+    return {
+      scored: acc.scored + (home ? row.homeScore : row.awayScore),
+      conceded: acc.conceded + (home ? row.awayScore : row.homeScore),
+    };
+  }, { scored: 0, conceded: 0 });
+}
+
+function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
+  if (!form?.matches.length) return <div className="form-side"><strong>{title}</strong><p className="empty-detail">暂无近期战绩</p></div>;
+  const played = form.matches.length;
+  const goals = formGoals(form);
+  return (
+    <div className="form-side">
+      <strong>{title}</strong>
+      <span className="form-capsules">
+        {form.results.slice(0, 10).map((result, index) => <i key={`${title}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
+      </span>
+      <p className="analysis-summary">近{played}场 · 胜率 {Math.round((form.wins / played) * 100)}%</p>
+      <p className="analysis-summary">场均进 { (goals.scored / played).toFixed(1) } · 失 { (goals.conceded / played).toFixed(1) }</p>
+    </div>
+  );
+}
+
+function CompareBar({ label, home, away, homeText, awayText }: { label: string; home: number; away: number; homeText: string; awayText: string }) {
+  const max = Math.max(home, away, 0.1);
+  return (
+    <div className="compare-bar">
+      <span>{homeText}</span>
+      <div>
+        <em>{label}</em>
+        <i><b className="home" style={{ width: `${(home / max) * 100}%` }} /></i>
+        <i><b className="away" style={{ width: `${(away / max) * 100}%` }} /></i>
+      </div>
+      <span>{awayText}</span>
+    </div>
+  );
+}
+
+function FormBoard({ homeName, awayName, home, away }: { homeName: string; awayName: string; home: TeamForm | null; away: TeamForm | null }) {
+  const homeGoals = home ? formGoals(home) : null;
+  const awayGoals = away ? formGoals(away) : null;
+  const homePlayed = home?.matches.length || 0;
+  const awayPlayed = away?.matches.length || 0;
+  return (
+    <div className="form-board">
+      <div className="form-compare">
+        <FormSide title={homeName} form={home} />
+        <FormSide title={awayName} form={away} />
+      </div>
+      {homePlayed || awayPlayed ? (
+        <div className="compare-stack">
+          <CompareBar
+            label="胜率"
+            home={homePlayed ? (home?.wins || 0) / homePlayed : 0}
+            away={awayPlayed ? (away?.wins || 0) / awayPlayed : 0}
+            homeText={homePlayed ? `${Math.round(((home?.wins || 0) / homePlayed) * 100)}%` : "—"}
+            awayText={awayPlayed ? `${Math.round(((away?.wins || 0) / awayPlayed) * 100)}%` : "—"}
+          />
+          <CompareBar
+            label="场均进球"
+            home={homePlayed && homeGoals ? homeGoals.scored / homePlayed : 0}
+            away={awayPlayed && awayGoals ? awayGoals.scored / awayPlayed : 0}
+            homeText={homePlayed && homeGoals ? (homeGoals.scored / homePlayed).toFixed(1) : "—"}
+            awayText={awayPlayed && awayGoals ? (awayGoals.scored / awayPlayed).toFixed(1) : "—"}
+          />
+          <CompareBar
+            label="场均失球"
+            home={homePlayed && homeGoals ? homeGoals.conceded / homePlayed : 0}
+            away={awayPlayed && awayGoals ? awayGoals.conceded / awayPlayed : 0}
+            homeText={homePlayed && homeGoals ? (homeGoals.conceded / homePlayed).toFixed(1) : "—"}
+            awayText={awayPlayed && awayGoals ? (awayGoals.conceded / awayPlayed).toFixed(1) : "—"}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CrownTrend({ home, away, h2h }: { home: TeamForm | null; away: TeamForm | null; h2h: HistoryMatch[] }) {
+  const rows = uniqueRows([...(home?.matches || []), ...(away?.matches || []), ...h2h]);
+  if (!rows.length) return <p className="empty-detail">暂无足够的真实近期或交锋样本</p>;
+  const rates = matchRates(rows);
+  return (
+    <div className="crown-trend">
+      <p className="analysis-summary">按真实近期与交锋场次统计，样本 {rates.played} 场</p>
+      <div className="h2h-metrics">
+        <span><b>{rateText(rates.over25, rates.played)}</b>大2.5球率</span>
+        <span><b>{rateText(rates.btts, rates.played)}</b>双方进球率</span>
+        <span><b>{rates.htPlayed ? rateText(rates.htGoals, rates.htPlayed) : "暂无半场比分"}</b>半场有球率</span>
+      </div>
+    </div>
+  );
+}
+
+function liveStatRows(match: Match): Array<{ label: string; home: string; away: string }> {
+  const rows: Array<{ label: string; home: string; away: string }> = [];
+  const pushPair = (label: string, pair: [number | null, number | null] | undefined, suffix = "") => {
+    if (!pair || (pair[0] == null && pair[1] == null)) return;
+    rows.push({
+      label,
+      home: pair[0] == null ? "—" : `${pair[0]}${suffix}`,
+      away: pair[1] == null ? "—" : `${pair[1]}${suffix}`,
+    });
+  };
+  pushPair("射门", match.stats?.shots);
+  pushPair("射正", match.stats?.shotsOnTarget);
+  pushPair("控球", match.stats?.possession, "%");
+  const corners: [number | null, number | null] = [
+    match.stats?.corners[0] ?? match.corners?.home ?? match.home.corners,
+    match.stats?.corners[1] ?? match.corners?.away ?? match.away.corners,
+  ];
+  pushPair("角球", corners);
+  pushPair("犯规", match.stats?.fouls);
+  const yellowHome = match.yellowCards?.home ?? match.home.yellow;
+  const yellowAway = match.yellowCards?.away ?? match.away.yellow;
+  const redHome = match.redCards?.home ?? match.home.red;
+  const redAway = match.redCards?.away ?? match.away.red;
+  if (match.state !== "pre" && (match.yellowCards || yellowHome || yellowAway)) rows.push({ label: "黄牌", home: String(yellowHome), away: String(yellowAway) });
+  if (match.state !== "pre" && (match.redCards || redHome || redAway)) rows.push({ label: "红牌", home: String(redHome), away: String(redAway) });
+  return rows;
+}
+
+function OddsPanel({
+  match,
+  crown,
+  oddsFormat,
+  onSaveCrown,
+  onLog,
+}: {
+  match: Match;
+  crown?: CrownTrack;
+  oddsFormat: OddsFormat;
+  onSaveCrown: (track: CrownTrack) => void;
+  onLog: (entry: WatchEntry) => void;
+}) {
+  const [ahLine, setAhLine] = useState(crown?.ahLine || "平/半");
+  const [ahHome, setAhHome] = useState(crown?.ahHomeOdds || "0.90");
+  const [ahAway, setAhAway] = useState(crown?.ahAwayOdds || "0.94");
+  const [ouLine, setOuLine] = useState(crown?.ouLine || "大2.5/3");
+  const [ouOver, setOuOver] = useState(crown?.ouOverOdds || "0.88");
+  const [ouUnder, setOuUnder] = useState(crown?.ouUnderOdds || "0.96");
+  const [initialAh, setInitialAh] = useState(crown?.initialAhLine || "");
+  const [initialOu, setInitialOu] = useState(crown?.initialOuLine || "");
+  const [market, setMarket] = useState("小3/3.5");
+  const homeScore = match.home.score ?? 0;
+  const awayScore = match.away.score ?? 0;
+  const homeHandicap = (() => {
+    const parsed = parseCrownLine(ahLine);
+    if (!parsed || parsed.market !== "ah") return null;
+    if (ahLine.startsWith("受") || ahLine.startsWith("+")) return Math.abs(parsed.value);
+    if (parsed.value === 0) return 0;
+    return -Math.abs(parsed.value);
+  })();
+  const ouParsed = parseCrownLine(ouLine.startsWith("大") || ouLine.startsWith("小") ? ouLine : `大${ouLine}`);
+  const ahSettle = homeHandicap == null || match.state === "pre" ? null : settleHandicap(homeHandicap, homeScore, awayScore, "home");
+  const ouSettle = ouParsed && match.state !== "pre" ? settleOverUnder(ouParsed.value, homeScore, awayScore, ouLine.startsWith("小") ? "under" : "over") : null;
+  const eu = parseOddsInput(ahHome, oddsFormat);
+  const table = eu ? convertOddsTable(eu) : null;
+
+  return (
+    <div className="detail-panel">
+      <h3>皇冠盘口与换算</h3>
+      <p className="muted">记录初盘与即时盘。四分之一盘会拆成半赢、半输或走水。水位按当前盘口格式换算。</p>
+      <div className="grid2">
+        <div className="field"><label>初盘让球</label><input value={initialAh} onChange={(e) => setInitialAh(e.target.value)} placeholder="半球" /></div>
+        <div className="field"><label>即时让球</label><input value={ahLine} onChange={(e) => setAhLine(e.target.value)} placeholder="平/半" /></div>
+        <div className="field"><label>主队水位</label><input value={ahHome} onChange={(e) => setAhHome(e.target.value)} /></div>
+        <div className="field"><label>客队水位</label><input value={ahAway} onChange={(e) => setAhAway(e.target.value)} /></div>
+        <div className="field"><label>初盘大小</label><input value={initialOu} onChange={(e) => setInitialOu(e.target.value)} placeholder="大2.5" /></div>
+        <div className="field"><label>即时大小</label><input value={ouLine} onChange={(e) => setOuLine(e.target.value)} placeholder="小3/3.5" /></div>
+        <div className="field"><label>大球水位</label><input value={ouOver} onChange={(e) => setOuOver(e.target.value)} /></div>
+        <div className="field"><label>小球水位</label><input value={ouUnder} onChange={(e) => setOuUnder(e.target.value)} /></div>
+      </div>
+      {table && <p>主队水位换算：港 {table.hk} · 马 {table.my} · 欧 {table.eu} · 隐含概率 {table.implied}</p>}
+      {ahSettle && <p>若按当前比分结算主队让球：<b>{resultLabel(ahSettle.result)}</b>（{ahSettle.parts.join(" / ")}）</p>}
+      {ouSettle && <p>若按当前比分结算大小：<b>{resultLabel(ouSettle.result)}</b>（{ouSettle.parts.join(" / ")}）</p>}
+      <button className="primary" onClick={() => onSaveCrown({
+        matchId: match.id,
+        ahLine,
+        ahHomeOdds: ahHome,
+        ahAwayOdds: ahAway,
+        ouLine,
+        ouOverOdds: ouOver,
+        ouUnderOdds: ouUnder,
+        initialAhLine: initialAh,
+        initialOuLine: initialOu,
+        updatedAt: new Date().toISOString(),
+      })}>保存本场皇冠盘口</button>
+      <div className="field"><label>记入盯盘</label><input value={market} onChange={(e) => setMarket(e.target.value)} /></div>
+      <button className="primary" onClick={() => onLog({
+        id: `${Date.now()}`,
+        matchId: match.id,
+        matchLabel: `${match.home.nameZh} vs ${match.away.nameZh}`,
+        market,
+        odds: ahHome,
+        stake: "1",
+        result: "pending",
+        note: "",
+        createdAt: new Date().toISOString(),
+      })}>加入盯盘记录</button>
+    </div>
+  );
+}
+
+function AlertPanel({
+  match,
+  alerts,
+  onSaveAlerts,
+}: {
+  match: Match;
+  alerts: AlertRule[];
+  onSaveAlerts: (alerts: AlertRule[]) => void;
+}) {
+  const [goalAlert, setGoalAlert] = useState(alerts.some((alert) => alert.goal));
+  const [htAlert, setHtAlert] = useState(alerts.some((alert) => alert.halfTime));
+  const [minFrom, setMinFrom] = useState("15");
+  const [minTo, setMinTo] = useState("20");
+  return (
+    <div className="detail-panel">
+      <h3>滚球盯盘提醒</h3>
+      <label className="field"><span><input type="checkbox" checked={goalAlert} onChange={(e) => setGoalAlert(e.target.checked)} /> 进球提醒</span></label>
+      <label className="field"><span><input type="checkbox" checked={htAlert} onChange={(e) => setHtAlert(e.target.checked)} /> 半场提醒</span></label>
+      <div className="grid2">
+        <div className="field"><label>分钟从</label><input value={minFrom} onChange={(e) => setMinFrom(e.target.value)} /></div>
+        <div className="field"><label>分钟到</label><input value={minTo} onChange={(e) => setMinTo(e.target.value)} /></div>
+      </div>
+      <p className="muted">例如 15–20 分钟仍 0–0。保存后，比分刷新时自动检查。</p>
+      <button className="primary" onClick={() => onSaveAlerts([{
+        id: `${match.id}-rule`,
+        matchId: match.id,
+        goal: goalAlert,
+        halfTime: htAlert,
+        minuteFrom: Number(minFrom),
+        minuteTo: Number(minTo),
+        scoreHome: 0,
+        scoreAway: 0,
+        enabled: true,
+      }])}>保存提醒</button>
+    </div>
+  );
+}

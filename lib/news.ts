@@ -1,0 +1,493 @@
+import { cacheGet, cacheGetStale, cacheSet } from "./cache";
+import { DISPLAY_TZ } from "./time";
+
+export const NEWS_CATEGORIES = [
+  "all",
+  "football",
+  "basketball",
+  "baseball",
+  "volleyball",
+  "tennis",
+  "table_tennis",
+  "badminton",
+  "stars",
+] as const;
+
+export const NEWS_TOPICS = ["all", "results", "highlights", "injuries", "performance"] as const;
+
+export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
+export type NewsTopic = (typeof NEWS_TOPICS)[number];
+export type NewsBadge = "injuries" | "highlights" | "results" | "stars" | "performance";
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  source: string;
+  url: string;
+  publishedAt: string;
+  timeLabel: string;
+  category: Exclude<NewsCategory, "all">;
+  categoryLabel: string;
+  topic: NewsBadge;
+  topicLabel: string;
+}
+
+const NEWS_TTL_MS = 5 * 60_000;
+const FALLBACK_TTL_MS = 60_000;
+const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
+const GOOGLE_CONCURRENCY = 4;
+let googleActive = 0;
+const googleWaiters: Array<() => void> = [];
+
+const QUERIES: Record<Exclude<NewsCategory, "all">, string> = {
+  football: "足球 OR 英超 OR 欧冠 OR 西甲 OR 意甲",
+  basketball: "篮球 OR NBA OR CBA",
+  baseball: "棒球 OR MLB OR 大谷翔平",
+  volleyball: "排球 OR 女排 OR 男排",
+  tennis: "网球 OR ATP OR WTA OR 郑钦文",
+  table_tennis: "乒乓球 OR WTT OR 孙颖莎 OR 王楚钦",
+  badminton: "羽毛球 OR BWF OR 羽联",
+  stars: "(梅西 OR C罗 OR 姆巴佩 OR 哈兰德 OR 詹姆斯 OR 库里 OR 球星) (伤病 OR 伤停 OR 停赛 OR 进球 OR 帽子戏法 OR 绝杀 OR 世界波 OR 助攻 OR 表现 OR 转会 OR 加盟 OR 里程碑)",
+};
+
+const TOPIC_QUERIES: Record<Exclude<NewsTopic, "all">, string> = {
+  results: "战报 OR 赢球 OR 逆转 OR 绝杀 OR 击败",
+  highlights: "世界波 OR 经典进球 OR 精彩集锦 OR 戴帽 OR 破门",
+  injuries: "受伤 OR 伤缺 OR 伤停 OR 休战 OR 复出 OR 停赛",
+  performance: "表现 OR 助攻 OR 得分 OR 高光 OR MVP OR 两双 OR 三双 OR 里程碑",
+};
+
+const LABELS: Record<Exclude<NewsCategory, "all">, string> = {
+  football: "足球",
+  basketball: "篮球",
+  baseball: "棒球",
+  volleyball: "排球",
+  tennis: "网球",
+  table_tennis: "乒乓球",
+  badminton: "羽毛球",
+  stars: "球星",
+};
+
+const TOPIC_LABELS: Record<NewsBadge, string> = {
+  injuries: "伤病",
+  highlights: "进球集锦",
+  results: "战报",
+  stars: "球星",
+  performance: "球星表现",
+};
+
+const STAR_TOPIC_LABELS: Record<NewsBadge, string> = {
+  injuries: "伤病停赛",
+  highlights: "经典进球",
+  results: "球星表现",
+  stars: "球星表现",
+  performance: "球星表现",
+};
+
+const ESPN_NEWS: Partial<Record<Exclude<NewsCategory, "all">, string[]>> = {
+  football: ["https://site.api.espn.com/apis/site/v2/sports/soccer/all/news"],
+  basketball: ["https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news"],
+  baseball: ["https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/news"],
+  tennis: ["https://site.api.espn.com/apis/site/v2/sports/tennis/atp/news"],
+  stars: [
+    "https://site.api.espn.com/apis/site/v2/sports/soccer/all/news",
+    "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news",
+  ],
+};
+
+const SPORT_ORDER: Array<Exclude<NewsCategory, "all">> = [
+  "football",
+  "basketball",
+  "stars",
+  "tennis",
+  "baseball",
+  "volleyball",
+  "table_tennis",
+  "badminton",
+];
+
+const STAR_NAMES = /梅西|C罗|C朗|克里斯蒂亚诺|姆巴佩|哈兰德|詹姆斯|库里|内马尔|贝林厄姆|贝林汉姆|凯恩|德布劳内|萨拉赫|维尼修斯|杜兰特|东契奇|约基奇|字母哥|孙兴慜|莫德里奇|莱万|本泽马|亚马尔|佩德里|福登|萨卡|姆巴佩|武磊|孙颖莎|王楚钦|郑钦文|大谷翔平|大谷|詹姆斯|库里/;
+const STAR_FOCUS = /伤病|受伤|伤停|伤缺|停赛|禁赛|缺阵|手术|休战|复出|进球|破门|世界波|帽子戏法|戴帽|绝杀|助攻|表现|集锦|高光|MVP|转会|加盟|签约|续约|官宣|里程碑|千球|两双|三双|得分|制胜|首秀|大四喜|梅开二度/;
+const GOSSIP = /微博|八卦|绯闻|恋情|女友|男友|分手|出轨|离婚|娱乐圈|综艺|写真|穿搭|红毯|造型|时尚|狗仔|爆料恋|超话|私生活|约会/;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .trim();
+}
+
+function tagText(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i"));
+  return match ? decodeXml(match[1]) : "";
+}
+
+function tagAttr(block: string, tag: string, attr: string): string {
+  const match = block.match(new RegExp(`<${tag}\\b([^>]*)>`, "i"));
+  if (!match) return "";
+  const found = match[1].match(new RegExp(`${attr}="([^"]*)"`, "i"));
+  return found ? decodeXml(found[1]) : "";
+}
+
+function safeUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" || url.protocol === "http:") return url.toString();
+  } catch {
+    /* ignore invalid urls */
+  }
+  return "";
+}
+
+function cleanTitle(title: string, source: string): string {
+  const trimmed = title.trim();
+  if (source && trimmed.endsWith(` - ${source}`)) return trimmed.slice(0, -(source.length + 3)).trim();
+  return trimmed.replace(/\s+-\s+[^-]{1,24}$/, "").trim() || trimmed;
+}
+
+function normalizeTitle(title: string): string {
+  return title.toLowerCase().replace(/[\s\p{P}]+/gu, "");
+}
+
+function stripHtml(value: string): string {
+  return decodeXml(value.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+function realSummary(raw: string, title: string, source: string): string {
+  let text = stripHtml(raw);
+  if (source && text.endsWith(source)) text = text.slice(0, -source.length).trim();
+  text = text.replace(/\s+-\s+[^-]{1,24}$/, "").trim();
+  if (!text || text === title || normalizeTitle(text) === normalizeTitle(title)) return "";
+  if (text.startsWith(title) && text.length < title.length + 8) return "";
+  if (!/[\u4e00-\u9fff]/.test(text) && text.length < 24) return "";
+  return text.slice(0, 86);
+}
+
+function hasChinese(text: string): boolean {
+  return /[\u4e00-\u9fff]/.test(text);
+}
+
+function isSpamNews(title: string, source: string): boolean {
+  const blob = `${title} ${source}`;
+  return /直播|免费高清|无插件|在线观看|安卓网|下载安装|录像回放|全场录像|高清直播|无需下载|超话|杂志|大片|封面|写真|穿搭|穿在身上|综艺|时尚|造型|红毯|\bins\b/i.test(blob)
+    || GOSSIP.test(blob);
+}
+
+function isStarNews(title: string, source: string): boolean {
+  if (!hasChinese(title) || isSpamNews(title, source)) return false;
+  const compact = title.replace(/[#\s]/g, "");
+  if (compact.length < 8) return false;
+  if (/^#?[\u4e00-\u9fffA-Za-z0-9]{1,6}#?$/.test(title.trim())) return false;
+  return STAR_FOCUS.test(title) || (STAR_NAMES.test(title) && /足球|篮球|NBA|比赛|赛季|球队|球员|球星|进球|伤|转会|表现|助攻|得分/.test(title));
+}
+
+export function classifyNewsTopic(title: string): NewsBadge {
+  if (/伤|缺阵|伤停|停赛|禁赛|手术|休战|复出/.test(title)) return "injuries";
+  if (/世界波|进球|绝杀|集锦|破门|帽子戏法|戴帽|扣篮|三分/.test(title)) return "highlights";
+  if (/战报|击败|战胜|逆转|取胜|晋级|夺冠/.test(title)) return "results";
+  return "stars";
+}
+
+export function classifyStarTopic(title: string): NewsBadge {
+  if (/伤|缺阵|伤停|停赛|禁赛|手术|休战|复出|伤病/.test(title)) return "injuries";
+  if (/世界波|进球|绝杀|集锦|破门|帽子戏法|戴帽|大四喜|梅开二度|经典进球/.test(title)) return "highlights";
+  return "performance";
+}
+
+function topicLabelOf(category: Exclude<NewsCategory, "all">, topic: NewsBadge): string {
+  return category === "stars" ? STAR_TOPIC_LABELS[topic] : TOPIC_LABELS[topic];
+}
+
+function topicMatchesFilter(title: string, topic: NewsTopic, category?: Exclude<NewsCategory, "all">): boolean {
+  if (topic === "all") return true;
+  const badge = category === "stars" ? classifyStarTopic(title) : classifyNewsTopic(title);
+  if (topic === "performance") return badge === "performance" || badge === "stars" || badge === "results";
+  if (topic === "injuries") return badge === "injuries";
+  if (topic === "highlights") return badge === "highlights";
+  return /战报|赢球|逆转|绝杀|击败|战胜|取胜|晋级|夺冠/.test(title);
+}
+
+export function newsTimeLabel(iso: string, now = Date.now()): string {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return "";
+  const mins = Math.max(0, Math.floor((now - stamp) / 60_000));
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins}分钟前`;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: DISPLAY_TZ,
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(stamp));
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  return `${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+}
+
+async function fetchText(url: string, accept: string): Promise<string> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, Accept: accept },
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+    if (res.status === 429) throw new Error("rate limited");
+    if (!res.ok) throw new Error(`upstream ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function enqueueGoogle<T>(job: () => Promise<T>): Promise<T> {
+  if (googleActive >= GOOGLE_CONCURRENCY) {
+    await new Promise<void>((resolve) => googleWaiters.push(resolve));
+  }
+  googleActive += 1;
+  try {
+    return await job();
+  } finally {
+    googleActive -= 1;
+    googleWaiters.shift()?.();
+  }
+}
+
+const NEWS_SOURCE_ZH: Record<string, string> = {
+  "sina sports": "新浪体育",
+  "sina sports app": "新浪体育",
+  "thepaper.cn": "澎湃新闻",
+  "the paper": "澎湃新闻",
+  "olympic channel": "奥运频道",
+  "shangbao indonesia": "印尼商报",
+  "news.qq.com": "腾讯新闻",
+  "cctv节目官网": "央视节目官网",
+  "google news": "谷歌新闻",
+  "google 新闻": "谷歌新闻",
+  espn: "公开新闻",
+};
+
+function newsSourceZh(source: string): string {
+  const raw = source.trim();
+  if (!raw) return "新闻源";
+  return NEWS_SOURCE_ZH[raw.toLowerCase()] || NEWS_SOURCE_ZH[raw] || raw;
+}
+
+function makeItem(
+  category: Exclude<NewsCategory, "all">,
+  title: string,
+  source: string,
+  url: string,
+  publishedAt: string,
+  summary = "",
+): NewsItem {
+  const topic = category === "stars" ? classifyStarTopic(title) : classifyNewsTopic(title);
+  return {
+    id: `${category}:${normalizeTitle(title)}`,
+    title,
+    summary,
+    source: newsSourceZh(source),
+    url,
+    publishedAt,
+    timeLabel: newsTimeLabel(publishedAt),
+    category,
+    categoryLabel: LABELS[category],
+    topic,
+    topicLabel: topicLabelOf(category, topic),
+  };
+}
+
+function parseRss(xml: string, category: Exclude<NewsCategory, "all">): NewsItem[] {
+  const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const items: NewsItem[] = [];
+  for (const block of blocks) {
+    const source = tagText(block, "source") || tagAttr(block, "source", "url") || "新闻源";
+    const title = cleanTitle(tagText(block, "title"), source);
+    const url = safeUrl(tagText(block, "link"));
+    const published = tagText(block, "pubDate");
+    const publishedAt = published && !Number.isNaN(Date.parse(published)) ? new Date(published).toISOString() : "";
+    const summary = realSummary(tagText(block, "description"), title, source);
+    if (!title || !url || !publishedAt || isSpamNews(title, source)) continue;
+    if (category === "stars" && !isStarNews(title, source)) continue;
+    items.push(makeItem(category, title, source, url, publishedAt, summary));
+  }
+  return items;
+}
+
+function sportQuery(category: NewsCategory): string {
+  if (category === "all") {
+    return "足球 OR 篮球 OR 棒球 OR 排球 OR 网球 OR 乒乓球 OR 羽毛球 OR 球星";
+  }
+  return QUERIES[category];
+}
+
+function buildQuery(category: NewsCategory, topic: NewsTopic): string {
+  const sport = sportQuery(category);
+  if (topic === "all") return sport;
+  return `(${sport}) (${TOPIC_QUERIES[topic]})`;
+}
+
+async function loadGoogleNews(category: Exclude<NewsCategory, "all"> | "all", topic: NewsTopic, parseAs: Exclude<NewsCategory, "all">): Promise<NewsItem[]> {
+  const query = encodeURIComponent(buildQuery(category, topic));
+  const url = `https://news.google.com/rss/search?q=${query}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`;
+  return enqueueGoogle(async () => {
+    let lastError: unknown;
+    for (const wait of [0, 800, 1800, 3200]) {
+      if (wait) await sleep(wait);
+      try {
+        return parseRss(await fetchText(url, "application/rss+xml, application/xml, text/xml"), parseAs);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("google news unavailable");
+  });
+}
+
+async function loadEspnNews(category: Exclude<NewsCategory, "all">, topic: NewsTopic): Promise<NewsItem[]> {
+  if (category === "stars") return [];
+  const urls = ESPN_NEWS[category] || ESPN_NEWS.football || [];
+  const items: NewsItem[] = [];
+  for (const url of urls) {
+    try {
+      const json = JSON.parse(await fetchText(url, "application/json")) as { articles?: Array<Record<string, unknown>> };
+      for (const article of json.articles || []) {
+        const title = String(article.headline || "").trim();
+        const published = String(article.published || article.lastModified || "");
+        const publishedAt = published && !Number.isNaN(Date.parse(published)) ? new Date(published).toISOString() : "";
+        const links = article.links && typeof article.links === "object" ? (article.links as Record<string, unknown>) : {};
+        const web = links.web && typeof links.web === "object" ? (links.web as Record<string, unknown>) : {};
+        const href = safeUrl(String(web.href || ""));
+        const source = String(article.source || article.byline || "公开新闻");
+        const summary = realSummary(String(article.description || ""), title, source);
+        if (!title || !href || !publishedAt || isSpamNews(title, source) || !topicMatchesFilter(title, topic, category)) continue;
+        items.push(makeItem(category, title, source, href, publishedAt, summary));
+      }
+    } catch {
+      /* ESPN is only a fallback */
+    }
+  }
+  return items;
+}
+
+function dedupeSort(items: NewsItem[]): NewsItem[] {
+  const seen = new Set<string>();
+  const unique: NewsItem[] = [];
+  for (const item of items) {
+    const key = normalizeTitle(item.title);
+    if (!key || seen.has(key) || isSpamNews(item.title, item.source)) continue;
+    if (item.category === "stars" && !isStarNews(item.title, item.source)) continue;
+    seen.add(key);
+    const topic = item.category === "stars" ? classifyStarTopic(item.title) : classifyNewsTopic(item.title);
+    unique.push({
+      ...item,
+      summary: item.summary || "",
+      timeLabel: newsTimeLabel(item.publishedAt),
+      topic,
+      topicLabel: topicLabelOf(item.category, topic),
+    });
+  }
+  return unique.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 48);
+}
+
+async function loadSportTopic(
+  category: Exclude<NewsCategory, "all">,
+  topic: NewsTopic,
+  fresh: boolean,
+): Promise<{ items: NewsItem[]; source: string; warning?: string }> {
+  const cacheKey = `news:v3:${category}:${topic}`;
+  if (!fresh) {
+    const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
+    if (cached) return cached;
+  }
+  let items: NewsItem[] = [];
+  let source = "谷歌新闻";
+  let warning: string | undefined;
+  try {
+    items = await loadGoogleNews(category, topic, category);
+  } catch {
+    warning = "中文新闻源暂时不可用";
+  }
+  if (topic !== "all") items = items.filter((item) => topicMatchesFilter(item.title, topic, category));
+  if (category === "stars") items = items.filter((item) => isStarNews(item.title, item.source) && hasChinese(item.title));
+  if (items.length) {
+    const payload = { items: dedupeSort(items), source, warning };
+    cacheSet(cacheKey, payload, NEWS_TTL_MS);
+    return payload;
+  }
+  const stale = cacheGetStale<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
+  if (stale?.items.length && /Google|谷歌/.test(stale.source)) {
+    return { ...stale, warning: warning || "中文新闻源暂时不可用，正在显示上次成功数据" };
+  }
+  const fallback = await loadEspnNews(category, topic);
+  if (fallback.length) {
+    const payload = {
+      items: dedupeSort(fallback),
+      source: "公开新闻",
+      warning: warning || "中文新闻源暂时不可用，已显示公开新闻",
+    };
+    cacheSet(cacheKey, payload, FALLBACK_TTL_MS);
+    return payload;
+  }
+  return { items: [], source, warning: warning || "暂时读不到实时新闻" };
+}
+
+export async function loadNews(category: NewsCategory, topic: NewsTopic = "all", fresh = false): Promise<{
+  items: NewsItem[];
+  source: string;
+  warning?: string;
+  fetchedAt: string;
+}> {
+  const fetchedAt = new Date().toISOString();
+  if (category !== "all") {
+    const payload = await loadSportTopic(category, topic, fresh);
+    return { ...payload, fetchedAt };
+  }
+
+  const cacheKey = `news:v3:all:${topic}`;
+  if (!fresh) {
+    const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
+    if (cached) return { ...cached, fetchedAt };
+  }
+
+  const merged: NewsItem[] = [];
+  const warnings: string[] = [];
+  let anyGoogle = false;
+  let anyEspn = false;
+  const payloads = await Promise.all(SPORT_ORDER.map((sport) => loadSportTopic(sport, topic, fresh)));
+  for (const payload of payloads) {
+    merged.push(...payload.items);
+    if (/Google|谷歌/.test(payload.source)) anyGoogle = true;
+    if (payload.source.includes("ESPN")) anyEspn = true;
+    if (payload.warning) warnings.push(payload.warning);
+  }
+  const result = {
+    items: dedupeSort(merged),
+    source: anyGoogle ? "谷歌新闻" : anyEspn ? "公开新闻" : "新闻源",
+    warning: merged.length ? undefined : warnings[0] || "暂时读不到实时新闻",
+  };
+  if (result.items.length) cacheSet(cacheKey, result, NEWS_TTL_MS);
+  return { ...result, fetchedAt };
+}
+
+export function isNewsCategory(value: string): value is NewsCategory {
+  return (NEWS_CATEGORIES as readonly string[]).includes(value);
+}
+
+export function isNewsTopic(value: string): value is NewsTopic {
+  return (NEWS_TOPICS as readonly string[]).includes(value);
+}

@@ -1,0 +1,589 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  ahBoardLabel,
+  formatLineNumber,
+  formatOdds,
+  impliedConfidence,
+  lineJumpBadge,
+  parseCrownLine,
+  parseOddsInput,
+  quarterSplitNote,
+  resultLabel,
+  settleHandicap,
+  settleOverUnder,
+} from "@/lib/odds";
+import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
+import { telegramHaptic } from "@/lib/telegram";
+
+const BOOK_CHOICES: Array<[OddsBookId, string]> = [
+  ["crown-bet365", "皇冠/Bet365"],
+  ["bet365", "Bet365"],
+  ["sbobet", "沙巴"],
+  ["188bet", "188"],
+  ["macauslot", "澳彩"],
+];
+
+type OddsPill = "ah" | "ou" | "ml" | "corner";
+
+function signedLine(line: number | null | undefined): string {
+  if (line == null || !Number.isFinite(line)) return "—";
+  const body = formatLineNumber(line);
+  if (line > 0) return `+${body}`;
+  if (line < 0) return `-${body}`;
+  return "0";
+}
+
+function waterClass(open: number | null | undefined, live: number | null | undefined): string {
+  if (open == null || live == null || open === live) return "";
+  return live > open ? "water-up" : "water-down";
+}
+
+function waterText(open: number | null | undefined, live: number | null | undefined, format: OddsFormat): string {
+  const text = formatOdds(live ?? null, format);
+  if (open == null || live == null || open === live || text === "—") return text;
+  return live > open ? `${text}↑` : `${text}↓`;
+}
+
+function lineMoved(open: number | null | undefined, live: number | null | undefined): boolean {
+  return open != null && live != null && open !== live;
+}
+
+function trendMark(open: number | null | undefined, live: number | null | undefined): string {
+  if (open == null || live == null || Math.abs(open - live) < 0.05) return "";
+  return live > open ? "↑" : "↓";
+}
+
+function isCrownBook(book: MarketBook | null | undefined): boolean {
+  if (!book) return false;
+  return book.source === "crown" || /皇冠/.test(`${book.provider} ${book.sourceLabel}`);
+}
+
+function hasCalcQuotes(book: MarketBook | null | undefined): boolean {
+  if (!book) return false;
+  return [book.ahOpen, book.ahLive, book.ouOpen, book.ouLive].some((quote) => (
+    quote != null && (quote.line != null || quote.leftEu != null || quote.rightEu != null)
+  ));
+}
+
+function fieldsFromSaved(crown: CrownTrack): CalcFields {
+  return {
+    initialAh: crown.initialAhLine || "",
+    ahLine: crown.ahLine || "",
+    ahHome: crown.ahHomeOdds || "",
+    ahAway: crown.ahAwayOdds || "",
+    initialOu: crown.initialOuLine || "",
+    ouLine: crown.ouLine || "",
+    ouOver: crown.ouOverOdds || "",
+    ouUnder: crown.ouUnderOdds || "",
+  };
+}
+
+function hasSavedCrown(crown?: CrownTrack): boolean {
+  if (!crown) return false;
+  return [crown.ahLine, crown.ahHomeOdds, crown.ahAwayOdds, crown.ouLine, crown.ouOverOdds, crown.ouUnderOdds, crown.initialAhLine, crown.initialOuLine]
+    .some((value) => String(value || "").trim());
+}
+
+function lineField(line: number | null | undefined, signed: boolean): string {
+  if (line == null || !Number.isFinite(line)) return "";
+  return signed ? signedLine(line) : formatLineNumber(line);
+}
+
+function oddsField(eu: number | null | undefined, format: OddsFormat): string {
+  if (eu == null || !Number.isFinite(eu)) return "";
+  const text = formatOdds(eu, format);
+  return text === "—" ? "" : text;
+}
+
+function formatNote(format: OddsFormat): string {
+  if (format === "MY") return "当前按马来盘显示（负水为受热方/低水方，正水为赔付率）。水位↑为升、↓为降。";
+  if (format === "EU") return "当前按欧洲盘显示。水位↑为升、↓为降。";
+  return "当前按香港盘显示。香港盘 = 欧洲盘 − 1。水位↑为升、↓为降。";
+}
+
+type CalcFields = {
+  initialAh: string;
+  ahLine: string;
+  ahHome: string;
+  ahAway: string;
+  initialOu: string;
+  ouLine: string;
+  ouOver: string;
+  ouUnder: string;
+};
+
+function fieldsFromBook(book: MarketBook, format: OddsFormat): CalcFields {
+  return {
+    initialAh: lineField(book.ahOpen?.line, true),
+    ahLine: lineField(book.ahLive?.line ?? book.ahOpen?.line, true),
+    ahHome: oddsField(book.ahLive?.leftEu ?? book.ahOpen?.leftEu, format),
+    ahAway: oddsField(book.ahLive?.rightEu ?? book.ahOpen?.rightEu, format),
+    initialOu: lineField(book.ouOpen?.line, false),
+    ouLine: lineField(book.ouLive?.line ?? book.ouOpen?.line, false),
+    ouOver: oddsField(book.ouLive?.leftEu ?? book.ouOpen?.leftEu, format),
+    ouUnder: oddsField(book.ouLive?.rightEu ?? book.ouOpen?.rightEu, format),
+  };
+}
+
+function quoteLine(open: number | null | undefined, live: number | null | undefined, ah = false): string {
+  const fmt = (line: number | null | undefined) => {
+    if (line == null) return "—";
+    if (!ah) return formatLineNumber(line);
+    return line > 0 ? `+${formatLineNumber(line)}` : line < 0 ? `-${formatLineNumber(line)}` : "0";
+  };
+  if (open == null && live == null) return "";
+  return `初 ${fmt(open)} → 即 ${fmt(live)}`;
+}
+
+function ConfidenceBar({ book }: { book: MarketBook | null }) {
+  const live = impliedConfidence(book?.mlLive?.homeEu, book?.mlLive?.drawEu, book?.mlLive?.awayEu);
+  const open = impliedConfidence(book?.mlOpen?.homeEu, book?.mlOpen?.drawEu, book?.mlOpen?.awayEu);
+  const ahMove = quoteLine(book?.ahOpen?.line, book?.ahLive?.line ?? book?.ahOpen?.line, true);
+  const ouMove = quoteLine(book?.ouOpen?.line, book?.ouLive?.line ?? book?.ouOpen?.line);
+  if (!live && !ahMove && !ouMove) return null;
+  const drawWidth = live?.drawPct ?? 0;
+  const jumps = [
+    lineJumpBadge(book?.ahOpen?.line, book?.ahLive?.line, "ah") ? `让球 ${lineJumpBadge(book?.ahOpen?.line, book?.ahLive?.line, "ah")}` : "",
+    lineJumpBadge(book?.ouOpen?.line, book?.ouLive?.line, "ou") ? `大小 ${lineJumpBadge(book?.ouOpen?.line, book?.ouLive?.line, "ou")}` : "",
+  ].filter(Boolean);
+  return (
+    <section className="odds-confidence odds-confidence-pin" aria-label="初盘到即时对照">
+      <div className="odds-confidence-head">
+        <b>初 → 即</b>
+        <span>{live ? `返还率 ${live.payoutPct.toFixed(1)}%` : "返还率 —"}</span>
+      </div>
+      {ahMove || ouMove ? (
+        <div className="odds-open-live-strip">
+          {ahMove ? <span>让球 {ahMove}</span> : null}
+          {ouMove ? <span>大小 {ouMove}</span> : null}
+        </div>
+      ) : null}
+      {jumps.length ? (
+        <div className="line-jump-row">
+          {jumps.map((jump) => <em key={jump} className={jump.includes("升盘") ? "line-jump up" : "line-jump down"}>{jump}</em>)}
+        </div>
+      ) : null}
+      {live ? <>
+      <div className="odds-confidence-bar" role="img" aria-label={`主胜 ${live.homePct.toFixed(1)}%，平局 ${live.drawPct == null ? "—" : `${live.drawPct.toFixed(1)}%`}，客胜 ${live.awayPct.toFixed(1)}%`}>
+        <i className="home" style={{ width: `${live.homePct}%` }} />
+        {live.drawPct != null ? <i className="draw" style={{ width: `${drawWidth}%` }} /> : null}
+        <i className="away" style={{ width: `${live.awayPct}%` }} />
+      </div>
+      <div className="odds-confidence-legend">
+        <span className="home">主胜 {live.homePct.toFixed(1)}%{open ? <em className={trendMark(open.homePct, live.homePct) === "↑" ? "up" : trendMark(open.homePct, live.homePct) === "↓" ? "down" : ""}>{open.homePct.toFixed(1)}→{live.homePct.toFixed(1)}{trendMark(open.homePct, live.homePct)}</em> : null}</span>
+        {live.drawPct != null ? <span className="draw">平局 {live.drawPct.toFixed(1)}%{open?.drawPct != null ? <em className={trendMark(open.drawPct, live.drawPct) === "↑" ? "up" : trendMark(open.drawPct, live.drawPct) === "↓" ? "down" : ""}>{open.drawPct.toFixed(1)}→{live.drawPct.toFixed(1)}{trendMark(open.drawPct, live.drawPct)}</em> : null}</span> : null}
+        <span className="away">客胜 {live.awayPct.toFixed(1)}%{open ? <em className={trendMark(open.awayPct, live.awayPct) === "↑" ? "up" : trendMark(open.awayPct, live.awayPct) === "↓" ? "down" : ""}>{open.awayPct.toFixed(1)}→{live.awayPct.toFixed(1)}{trendMark(open.awayPct, live.awayPct)}</em> : null}</span>
+      </div>
+      </> : null}
+    </section>
+  );
+}
+
+export function listMarketText(match: Match, crown?: CrownTrack): string {
+  if (crown && (crown.ahLine || crown.ouLine)) {
+    const ah = crown.ahLine ? parseCrownLine(crown.ahLine) : null;
+    const ouRaw = crown.ouLine.trim();
+    const ou = ouRaw ? parseCrownLine(/^[大小]/.test(ouRaw) ? ouRaw : `大${ouRaw}`) : null;
+    const ahText = ah ? (crown.ahLine.startsWith("受") || crown.ahLine.startsWith("+") ? `+${formatLineNumber(ah.value)}` : ah.value === 0 ? "0" : `-${formatLineNumber(ah.value)}`) : "";
+    const ouText = ou ? formatLineNumber(ou.value) : "";
+    return [ahText, ouText].filter(Boolean).join("  ");
+  }
+  const ah = match.market?.ahLive?.line ?? match.referenceLine?.handicap;
+  const ou = match.market?.ouLive?.line ?? match.referenceLine?.overUnder;
+  if (ah == null && ou == null) return "";
+  return [ah == null ? "" : signedLine(ah), ou == null ? "" : formatLineNumber(ou)].filter(Boolean).join("  ");
+}
+
+function QuoteCells({
+  quote,
+  open,
+  format,
+  kind,
+}: {
+  quote: SideQuote | null | undefined;
+  open: SideQuote | null | undefined;
+  format: OddsFormat;
+  kind: "ah" | "ou";
+}) {
+  if (!quote || (quote.line == null && quote.leftEu == null && quote.rightEu == null)) {
+    return <><span>—</span><span>—</span><span>—</span></>;
+  }
+  const line = kind === "ah" ? ahBoardLabel(quote.line) : quote.line == null ? "—" : formatLineNumber(quote.line);
+  return (
+    <>
+      <span className={waterClass(open?.leftEu, quote.leftEu)}>{waterText(open?.leftEu, quote.leftEu, format)}</span>
+      <span className={lineMoved(open?.line, quote.line) ? "line-moved" : ""}>{line}</span>
+      <span className={waterClass(open?.rightEu, quote.rightEu)}>{waterText(open?.rightEu, quote.rightEu, format)}</span>
+    </>
+  );
+}
+
+export function OddsBoard({
+  match,
+  crown,
+  oddsFormat,
+  oddsBook = "crown-bet365",
+  betsToken = "",
+  onBookChange,
+  onSaveCrown,
+  onLog,
+}: {
+  match: Match;
+  crown?: CrownTrack;
+  oddsFormat: OddsFormat;
+  oddsBook?: OddsBookId;
+  betsToken?: string;
+  onBookChange?: (book: OddsBookId) => void;
+  onSaveCrown: (track: CrownTrack) => void;
+  onLog: (entry: WatchEntry) => void;
+}) {
+  const [format, setFormat] = useState<OddsFormat>(oddsFormat);
+  const [bookChoice, setBookChoice] = useState<OddsBookId>(oddsBook);
+  const [pill, setPill] = useState<OddsPill>("ah");
+  const [picked, setPicked] = useState<MarketBook | null>(null);
+  const [books, setBooks] = useState<MarketBook[]>([]);
+  const [bookNote, setBookNote] = useState("");
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [historyBook, setHistoryBook] = useState<MarketBook | null>(null);
+  const [history, setHistory] = useState<OddsHistoryPoint[]>([]);
+  const [historyPayout, setHistoryPayout] = useState<number | null>(null);
+  const [historyNote, setHistoryNote] = useState("");
+  const book = picked || match.market || null;
+  const rows = books.length ? books : book ? [book] : [];
+
+  useEffect(() => {
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
+    const load = (attempt: number) => {
+      fetch(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(bookChoice)}&date=${encodeURIComponent(match.singaporeDate || "")}`, { cache: "no-store", headers })
+        .then(async (res) => {
+          const json = await res.json().catch(() => ({}));
+          if (cancelled) return;
+          if ((res.status === 429 || !res.ok) && attempt < 3) {
+            window.setTimeout(() => load(attempt + 1), 900 * (attempt + 1));
+            return;
+          }
+          setBooks(Array.isArray(json.books) ? json.books as MarketBook[] : []);
+          if (json.book) {
+            setPicked(json.book as MarketBook);
+            setBookNote("");
+          } else {
+            setPicked(null);
+            setBookNote(json.reason || json.error || "");
+          }
+        })
+        .catch(() => {
+          if (!cancelled && attempt < 3) window.setTimeout(() => load(attempt + 1), 900 * (attempt + 1));
+          else if (!cancelled) setBookNote("盘口切换暂时失败，仍显示已有盘口");
+        });
+    };
+    load(0);
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id, match.singaporeDate, bookChoice, betsToken]);
+
+  const savedCrown = hasSavedCrown(crown);
+  const [ahLine, setAhLine] = useState(crown?.ahLine || "");
+  const [ahHome, setAhHome] = useState(crown?.ahHomeOdds || "");
+  const [ahAway, setAhAway] = useState(crown?.ahAwayOdds || "");
+  const [ouLine, setOuLine] = useState(crown?.ouLine || "");
+  const [ouOver, setOuOver] = useState(crown?.ouOverOdds || "");
+  const [ouUnder, setOuUnder] = useState(crown?.ouUnderOdds || "");
+  const [initialAh, setInitialAh] = useState(crown?.initialAhLine || "");
+  const [initialOu, setInitialOu] = useState(crown?.initialOuLine || "");
+  const [market, setMarket] = useState("");
+  const [syncKind, setSyncKind] = useState<"saved" | "crown" | "bets" | "public" | "">(savedCrown ? "saved" : "");
+  const [lock, setLock] = useState<"none" | "saved" | "manual">(savedCrown ? "saved" : "none");
+  const [preferApi, setPreferApi] = useState(false);
+  const crownBook = [books.find((item) => isCrownBook(item) && hasCalcQuotes(item)), isCrownBook(picked) && hasCalcQuotes(picked) ? picked : null, isCrownBook(match.market) && hasCalcQuotes(match.market) ? match.market || null : null].find(Boolean) || null;
+  const betsBook = crownBook ? null : [books.find((item) => item.source === "bet365" && hasCalcQuotes(item)), books.find((item) => hasCalcQuotes(item) && !isCrownBook(item)), picked && hasCalcQuotes(picked) && !isCrownBook(picked) ? picked : null].find(Boolean) || null;
+  const publicBook = crownBook || betsBook ? null : (hasCalcQuotes(match.market) ? match.market || null : null);
+  const syncBook = crownBook || betsBook || publicBook;
+  const homeScore = Number.isFinite(match.home.score) ? Number(match.home.score) : 0;
+  const awayScore = Number.isFinite(match.away.score) ? Number(match.away.score) : 0;
+  const homeHandicap = (() => {
+    const parsed = parseCrownLine(ahLine);
+    if (!parsed || parsed.market !== "ah") return null;
+    if (ahLine.startsWith("受") || ahLine.startsWith("+")) return Math.abs(parsed.value);
+    if (parsed.value === 0) return 0;
+    return -Math.abs(parsed.value);
+  })();
+  const ouParsed = ouLine ? parseCrownLine(ouLine.startsWith("大") || ouLine.startsWith("小") ? ouLine : `大${ouLine}`) : null;
+  const ahSettle = homeHandicap == null || match.state === "pre" ? null : settleHandicap(homeHandicap, homeScore, awayScore, "home");
+  const ouSettle = ouParsed && match.state !== "pre" ? settleOverUnder(ouParsed.value, homeScore, awayScore, ouLine.startsWith("小") ? "under" : "over") : null;
+  const formatLabel = format === "HK" ? "香港盘" : format === "MY" ? "马来盘" : "欧洲盘";
+
+  const applyFields = (fields: CalcFields) => {
+    setInitialAh(fields.initialAh);
+    setAhLine(fields.ahLine);
+    setAhHome(fields.ahHome);
+    setAhAway(fields.ahAway);
+    setInitialOu(fields.initialOu);
+    setOuLine(fields.ouLine);
+    setOuOver(fields.ouOver);
+    setOuUnder(fields.ouUnder);
+  };
+
+  const syncLatest = () => {
+    if (!syncBook) return;
+    applyFields(fieldsFromBook(syncBook, format));
+    setPreferApi(true);
+    setLock("none");
+    setSyncKind(crownBook ? "crown" : betsBook ? "bets" : "public");
+  };
+
+  useEffect(() => {
+    if (lock !== "none") return;
+    if (!preferApi && hasSavedCrown(crown) && crown) {
+      applyFields(fieldsFromSaved(crown));
+      setLock("saved");
+      setSyncKind("saved");
+      return;
+    }
+    if (!syncBook) return;
+    applyFields(fieldsFromBook(syncBook, format));
+    setSyncKind(crownBook ? "crown" : betsBook ? "bets" : "public");
+  }, [lock, preferApi, crown, syncBook, crownBook, betsBook, format]);
+
+  const consensus = useMemo(() => {
+    if (rows.length < 2) return null;
+    if (pill === "ah") {
+      const lives = rows.map((item) => item.ahLive?.line).filter((line): line is number => line != null);
+      if (!lives.length) return null;
+      const avg = lives.reduce((sum, line) => sum + line, 0) / lives.length;
+      return `让球共识 ${signedLine(avg)} · ${lives.length} 家`;
+    }
+    if (pill === "ou") {
+      const lives = rows.map((item) => item.ouLive?.line).filter((line): line is number => line != null);
+      if (!lives.length) return null;
+      const avg = lives.reduce((sum, line) => sum + line, 0) / lives.length;
+      return `大小共识 ${formatLineNumber(avg)} · ${lives.length} 家`;
+    }
+    if (pill === "ml") {
+      const homes = rows.map((item) => item.mlLive?.homeEu).filter((value): value is number => value != null);
+      if (!homes.length) return null;
+      const avg = homes.reduce((sum, value) => sum + value, 0) / homes.length;
+      return `主胜欧指均值 ${avg.toFixed(2)} · ${homes.length} 家`;
+    }
+    return null;
+  }, [pill, rows]);
+
+  return (
+    <div className="odds-board odds-clean">
+      <ConfidenceBar book={book} />
+      <div className="odds-pills" role="tablist" aria-label="指数玩法">
+        {([
+          ["ah", "让球"],
+          ["ou", "总进球"],
+          ["ml", "欧指"],
+          ["corner", "角球"],
+        ] as const).map(([id, label]) => (
+          <button key={id} className={pill === id ? "on" : ""} onClick={() => setPill(id)}>{label}</button>
+        ))}
+      </div>
+
+      <div className="odds-toolbar">
+        <div className="book-switch slim" role="tablist" aria-label="盘口来源">
+          {BOOK_CHOICES.map(([id, label]) => (
+            <button
+              key={id}
+              className={bookChoice === id ? "on" : ""}
+              onClick={() => {
+                setBookChoice(id);
+                onBookChange?.(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          className="odds-format-btn"
+          onClick={() => {
+            telegramHaptic("selection");
+            setFormat((current) => current === "HK" ? "MY" : current === "MY" ? "EU" : "HK");
+          }}
+        >
+          {format === "HK" ? "香港盘" : format === "MY" ? "马来盘" : "欧洲盘"}
+        </button>
+      </div>
+
+      {bookNote ? <p className="odds-note">{bookNote}</p> : null}
+      {!books.length ? <p className="odds-note">未配置多家机构盘口时，仅显示 1 个公开来源。不会补造水位。</p> : null}
+
+      {pill === "corner" ? (
+        <p className="empty-detail">暂无公开角球盘口。有真实角球水位时才会显示。</p>
+      ) : rows.length ? (
+        <div className="odds-table-wrap">
+          <table className="odds-grid">
+            <thead>
+              <tr>
+                <th>机构</th>
+                <th colSpan={3}>初值</th>
+                <th colSpan={3}>即时</th>
+              </tr>
+              <tr className="subhead">
+                <th />
+                <th>{pill === "ml" ? "主" : "主水"}</th>
+                <th>{pill === "ml" ? "平" : "盘口"}</th>
+                <th>{pill === "ml" ? "客" : "客水"}</th>
+                <th>{pill === "ml" ? "主" : "主水"}</th>
+                <th>{pill === "ml" ? "平" : "盘口"}</th>
+                <th>{pill === "ml" ? "客" : "客水"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((item) => (
+                <tr
+                  key={`${item.source}-${item.provider}`}
+                  className="book-row"
+                  onClick={() => {
+                    setHistoryBook(item);
+                    setHistory([]);
+                    setHistoryPayout(impliedConfidence(item.mlLive?.homeEu, item.mlLive?.drawEu, item.mlLive?.awayEu)?.payoutPct ?? null);
+                    setHistoryNote("正在读取变盘记录…");
+                    const headers: Record<string, string> = {};
+                    if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
+                    fetch(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(bookChoice)}&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=${encodeURIComponent(item.source)}`, { cache: "no-store", headers })
+                      .then((res) => res.json())
+                      .then((json) => {
+                        setHistory(Array.isArray(json.history) ? json.history as OddsHistoryPoint[] : []);
+                        if (typeof json.payoutPct === "number") setHistoryPayout(json.payoutPct);
+                        setHistoryNote(Array.isArray(json.history) && json.history.length ? "" : "暂无该机构变盘明细，仅显示初盘与即时。");
+                      })
+                      .catch(() => setHistoryNote("变盘记录暂时无法读取"));
+                  }}
+                >
+                  <td className="book-name">{item.provider || item.sourceLabel}</td>
+                  {pill === "ml" ? (
+                    <>
+                      <td>{formatOdds(item.mlOpen?.homeEu ?? null, format)}</td>
+                      <td>{formatOdds(item.mlOpen?.drawEu ?? null, format)}</td>
+                      <td>{formatOdds(item.mlOpen?.awayEu ?? null, format)}</td>
+                      <td className={waterClass(item.mlOpen?.homeEu, item.mlLive?.homeEu)}>{waterText(item.mlOpen?.homeEu, item.mlLive?.homeEu, format)}</td>
+                      <td className={waterClass(item.mlOpen?.drawEu, item.mlLive?.drawEu)}>{waterText(item.mlOpen?.drawEu, item.mlLive?.drawEu, format)}</td>
+                      <td className={waterClass(item.mlOpen?.awayEu, item.mlLive?.awayEu)}>{waterText(item.mlOpen?.awayEu, item.mlLive?.awayEu, format)}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td colSpan={3} className="quote-pack">
+                        <QuoteCells quote={pill === "ah" ? item.ahOpen : item.ouOpen} open={null} format={format} kind={pill === "ah" ? "ah" : "ou"} />
+                      </td>
+                      <td colSpan={3} className="quote-pack">
+                        <QuoteCells
+                          quote={pill === "ah" ? item.ahLive : item.ouLive}
+                          open={pill === "ah" ? item.ahOpen : item.ouOpen}
+                          format={format}
+                          kind={pill === "ah" ? "ah" : "ou"}
+                        />
+                      </td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {consensus ? <p className="odds-consensus">{consensus}</p> : null}
+          {pill === "ah" && quarterSplitNote(book?.ahLive?.line ?? book?.ahOpen?.line ?? match.referenceLine?.handicap) ? (
+            <p className="odds-note">{quarterSplitNote(book?.ahLive?.line ?? book?.ahOpen?.line ?? match.referenceLine?.handicap)}</p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="empty-detail">本场暂无公开盘口。有真实皇冠或公开盘口时才会显示，不会补造水位。</p>
+      )}
+      <p className="odds-note">{formatNote(format)}</p>
+      {historyBook ? (
+        <div className="sheet-mask odds-history-mask" onClick={() => setHistoryBook(null)}>
+          <div className="sheet odds-history-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="odds-history-head">
+              <b>{historyBook.provider || historyBook.sourceLabel}</b>
+              <span>返还率 {historyPayout == null ? "—" : `${historyPayout.toFixed(1)}%`}</span>
+              <button className="ghost" onClick={() => setHistoryBook(null)}>关闭</button>
+            </div>
+            {historyNote ? <p className="odds-note">{historyNote}</p> : null}
+            <ol className="odds-history-list">
+              {history.map((point, index) => {
+                const prev = history[index - 1];
+                return (
+                  <li key={`${point.at}-${point.minute}`}>
+                    <em>{point.minute}</em>
+                    <div>
+                      <span>让 {point.ahLine == null ? "—" : signedLine(point.ahLine)} · {formatOdds(point.ahHome, format)} / {formatOdds(point.ahAway, format)}</span>
+                      <span className={waterClass(prev?.ahHome, point.ahHome)}>{trendMark(prev?.ahHome, point.ahHome)}</span>
+                    </div>
+                    <div>
+                      <span>大小 {point.ouLine == null ? "—" : formatLineNumber(point.ouLine)} · {formatOdds(point.ouOver, format)} / {formatOdds(point.ouUnder, format)}</span>
+                      <span className={waterClass(prev?.ouOver, point.ouOver)}>{trendMark(prev?.ouOver, point.ouOver)}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </div>
+      ) : null}
+
+      <button className="calc-toggle" onClick={() => setCalcOpen((open) => !open)}>
+        {calcOpen ? "收起四分之一盘核算器 ▴" : "展开四分之一盘核算器 ▾"}
+      </button>
+      {calcOpen && (
+        <div className="calc-drawer">
+          <p className="muted">0.25 / 0.75 / 1.25 会拆成半赢、半输或走水。只核算真实盘口或你保存的水位。</p>
+          <div className="calc-sync-row">
+            {syncKind === "crown" ? <span className="calc-badge">已同步皇冠实时水位</span> : null}
+            {syncKind === "bets" ? <span className="calc-badge">{`已同步 ${betsBook?.source === "bet365" ? "Bet365" : betsBook?.sourceLabel || "Bet365"} 实时水位`}</span> : null}
+            {syncKind === "public" ? <span className="calc-badge">已预填公开盘口参考（配置 BETSAPI_TOKEN 后自动切换皇冠真实水位）</span> : null}
+            {syncKind === "saved" ? <span className="calc-badge">已保留本场手动保存的水位</span> : null}
+            {syncBook ? <button className="ghost" onClick={syncLatest}>一键同步最新水位</button> : null}
+          </div>
+          <div className="grid2">
+            <div className="field"><label>初盘让球</label><input value={initialAh} onChange={(e) => { setLock("manual"); setInitialAh(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>即时让球</label><input value={ahLine} onChange={(e) => { setLock("manual"); setAhLine(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>主队水位</label><input value={ahHome} onChange={(e) => { setLock("manual"); setAhHome(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>客队水位</label><input value={ahAway} onChange={(e) => { setLock("manual"); setAhAway(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>初盘大小</label><input value={initialOu} onChange={(e) => { setLock("manual"); setInitialOu(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>即时大小</label><input value={ouLine} onChange={(e) => { setLock("manual"); setOuLine(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>大球水位</label><input value={ouOver} onChange={(e) => { setLock("manual"); setOuOver(e.target.value); }} placeholder="未记录" /></div>
+            <div className="field"><label>小球水位</label><input value={ouUnder} onChange={(e) => { setLock("manual"); setOuUnder(e.target.value); }} placeholder="未记录" /></div>
+          </div>
+          {ahHome && parseOddsInput(ahHome, format) ? <p>主队水位已按{formatLabel}读取。</p> : null}
+          {ahSettle && <p>若按当前比分结算主队让球：<b>{resultLabel(ahSettle.result)}</b>（{ahSettle.parts.join(" / ")}）</p>}
+          {ouSettle && <p>若按当前比分结算大小：<b>{resultLabel(ouSettle.result)}</b>（{ouSettle.parts.join(" / ")}）</p>}
+          <button className="primary" onClick={() => {
+            onSaveCrown({
+              matchId: match.id,
+              ahLine,
+              ahHomeOdds: ahHome,
+              ahAwayOdds: ahAway,
+              ouLine,
+              ouOverOdds: ouOver,
+              ouUnderOdds: ouUnder,
+              initialAhLine: initialAh,
+              initialOuLine: initialOu,
+              updatedAt: new Date().toISOString(),
+            });
+            setPreferApi(false);
+            setLock("saved");
+            setSyncKind("saved");
+          }}>保存本场皇冠盘口</button>
+          <div className="field"><label>记入盯盘</label><input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="例如 -0.5" /></div>
+          <button className="primary" onClick={() => onLog({
+            id: `${Date.now()}`,
+            matchId: match.id,
+            matchLabel: `${match.home.nameZh} vs ${match.away.nameZh}`,
+            market: market || ahLine || "未填盘口",
+            odds: ahHome,
+            stake: "1",
+            result: "pending",
+            note: "",
+            createdAt: new Date().toISOString(),
+          })}>加入盯盘记录</button>
+        </div>
+      )}
+    </div>
+  );
+}

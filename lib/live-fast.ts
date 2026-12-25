@@ -1,0 +1,289 @@
+import { loadBetsInplay } from "./bets-football";
+import { loadLiveScoreLive } from "./livescore";
+import type { LiveTick, Match } from "./types";
+
+type Json = Record<string, unknown>;
+
+const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
+const FAST_TTL_MS = 2_500;
+
+interface FastSnapshot {
+  at: number;
+  source: string;
+  ticks: LiveTick[];
+}
+
+const snapshots = new Map<string, FastSnapshot>();
+const inflight = new Map<string, Promise<FastSnapshot>>();
+const freeListeners = new Set<(snapshot: FastSnapshot) => void>();
+const paidListeners = new Set<(snapshot: FastSnapshot) => void>();
+let timer: ReturnType<typeof setInterval> | null = null;
+let activeToken = "";
+
+function asRecord(value: unknown): Json {
+  return value && typeof value === "object" ? (value as Json) : {};
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : value == null ? "" : String(value);
+}
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function minuteValue(raw: string): number {
+  if (!raw || raw === "HT" || raw === "中场") return raw === "HT" || raw === "中场" ? 45 : 0;
+  const match = raw.match(/(\d+)(?:\+(\d+))?/);
+  if (!match) return 0;
+  return Number(match[1]) + Number(match[2] || 0);
+}
+
+function tickFromMatch(match: Match): LiveTick {
+  return {
+    id: match.id,
+    homeName: match.home.name,
+    awayName: match.away.name,
+    homeScore: match.home.score,
+    awayScore: match.away.score,
+    minute: match.minute,
+    statusText: match.statusText,
+    state: match.state,
+    homeYellow: match.yellowCards?.home ?? match.home.yellow,
+    awayYellow: match.yellowCards?.away ?? match.away.yellow,
+    homeRed: match.redCards?.home ?? match.home.red,
+    awayRed: match.redCards?.away ?? match.away.red,
+    homeCorners: match.corners?.home ?? match.home.corners,
+    awayCorners: match.corners?.away ?? match.away.corners,
+  };
+}
+
+function norm(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+}
+
+const LIVE_ALIAS: Record<string, string> = {
+  baladiyyatalmehalla: "baladiyetelmahallah",
+  baladiyetelmahallah: "baladiyetelmahallah",
+  maleyeitkafrelzayiat: "maleyatkafrelzayat",
+  maleyatkafrelzayat: "maleyatkafrelzayat",
+  kahrbaaalasmalia: "kahrabaismailia",
+  kahrabaismailia: "kahrabaismailia",
+  haraselhodood: "haraselhodood",
+  haraselhedoud: "haraselhodood",
+  alarabiirbid: "alarabi",
+  alarabi: "alarabi",
+};
+
+function namesAlign(a: string, b: string): boolean {
+  const leftRaw = norm(a);
+  const rightRaw = norm(b);
+  const left = LIVE_ALIAS[leftRaw] || leftRaw;
+  const right = LIVE_ALIAS[rightRaw] || rightRaw;
+  if (!left || !right || left.length < 2 || right.length < 2) return false;
+  return left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)));
+}
+
+function sameMatch(a: LiveTick, b: LiveTick): boolean {
+  if (a.id === b.id) return true;
+  const direct = namesAlign(a.homeName, b.homeName) && namesAlign(a.awayName, b.awayName);
+  const swapped = namesAlign(a.homeName, b.awayName) && namesAlign(a.awayName, b.homeName);
+  return direct || swapped;
+}
+
+function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
+  const scoreA = (a.homeScore ?? 0) + (a.awayScore ?? 0);
+  const scoreB = (b.homeScore ?? 0) + (b.awayScore ?? 0);
+  const winner = scoreB > scoreA || (scoreB === scoreA && minuteValue(b.minute) > minuteValue(a.minute)) ? b : a;
+  const other = winner === a ? b : a;
+  return {
+    ...winner,
+    id: a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id,
+    homeYellow: Math.max(a.homeYellow, b.homeYellow),
+    awayYellow: Math.max(a.awayYellow, b.awayYellow),
+    homeRed: Math.max(a.homeRed, b.homeRed),
+    awayRed: Math.max(a.awayRed, b.awayRed),
+    homeCorners: winner.homeCorners ?? other.homeCorners,
+    awayCorners: winner.awayCorners ?? other.awayCorners,
+  };
+}
+
+async function fetchEspnLive(): Promise<LiveTick[]> {
+  const ctrl = new AbortController();
+  const timerId = setTimeout(() => ctrl.abort(), 6_000);
+  try {
+    const res = await fetch("https://site.web.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=400", {
+      headers: { "User-Agent": UA, Accept: "application/json" },
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`espn ${res.status}`);
+    const json = (await res.json()) as Json;
+    const ticks: LiveTick[] = [];
+    for (const raw of asArray(json.events)) {
+      const event = asRecord(raw);
+      const comp = asRecord(asArray(event.competitions)[0]);
+      const status = asRecord(asRecord(comp.status).type);
+      if (str(status.state) !== "in") continue;
+      const competitors = asArray(comp.competitors).map(asRecord);
+      const home = competitors.find((row) => str(row.homeAway) === "home") || competitors[0];
+      const away = competitors.find((row) => str(row.homeAway) === "away") || competitors[1];
+      if (!home || !away) continue;
+      const clock = str(asRecord(comp.status).displayClock || status.shortDetail || status.detail);
+      ticks.push({
+        id: str(event.id),
+        homeName: str(asRecord(home.team).displayName || asRecord(home.team).name),
+        awayName: str(asRecord(away.team).displayName || asRecord(away.team).name),
+        homeScore: num(home.score),
+        awayScore: num(away.score),
+        minute: clock,
+        statusText: clock,
+        state: "in",
+        homeYellow: 0,
+        awayYellow: 0,
+        homeRed: 0,
+        awayRed: 0,
+        homeCorners: null,
+        awayCorners: null,
+      });
+    }
+    return ticks;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
+async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[] }> {
+  const [liveScore, espn] = await Promise.allSettled([
+    loadLiveScoreLive("soccer"),
+    fetchEspnLive(),
+  ]);
+  const ticks: LiveTick[] = [];
+  if (liveScore.status === "fulfilled") {
+    for (const match of liveScore.value) ticks.push(tickFromMatch(match));
+  }
+  if (espn.status === "fulfilled") {
+    for (const tick of espn.value) {
+      const index = ticks.findIndex((item) => sameMatch(item, tick));
+      if (index >= 0) ticks[index] = preferFresher(ticks[index], tick);
+      else ticks.push(tick);
+    }
+  }
+  if (!ticks.length && liveScore.status === "rejected" && espn.status === "rejected") {
+    throw new Error("live source unreachable");
+  }
+  const source = liveScore.status === "fulfilled" && liveScore.value.length ? "livescore+espn" : "espn";
+  return { source, ticks };
+}
+
+async function refresh(token: string): Promise<FastSnapshot> {
+  const key = token ? `bets:${token.slice(-6)}` : "free";
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const job = (async () => {
+    let source = "livescore+espn";
+    let ticks: LiveTick[] = [];
+    if (token) {
+      try {
+        const live = await loadBetsInplay(token);
+        const betsTicks = live.filter((match) => match.state === "in").map(tickFromMatch);
+        let freeTicks: LiveTick[] = [];
+        try {
+          freeTicks = (await loadFreeTicks()).ticks;
+        } catch {
+          freeTicks = [];
+        }
+        const used = new Set<number>();
+        ticks = freeTicks.map((tick) => {
+          const index = betsTicks.findIndex((item, itemIndex) => !used.has(itemIndex) && sameMatch(tick, item));
+          if (index < 0) return tick;
+          used.add(index);
+          return { ...preferFresher(tick, betsTicks[index]), id: tick.id };
+        });
+        betsTicks.forEach((tick, index) => {
+          if (!used.has(index)) ticks.push(tick);
+        });
+        source = "betsapi";
+      } catch {
+        const free = await loadFreeTicks();
+        source = free.source;
+        ticks = free.ticks;
+      }
+    } else {
+      const free = await loadFreeTicks();
+      source = free.source;
+      ticks = free.ticks;
+    }
+    const snapshot = { at: Date.now(), source, ticks };
+    snapshots.set(key, snapshot);
+    if (snapshots.size > 40) {
+      const oldest = snapshots.keys().next().value;
+      if (oldest) snapshots.delete(oldest);
+    }
+    const group = token ? paidListeners : freeListeners;
+    for (const listener of group) listener(snapshot);
+    return snapshot;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return job;
+}
+
+export async function getLiveFast(token = ""): Promise<FastSnapshot> {
+  const key = token ? `bets:${token.slice(-6)}` : "free";
+  const cached = snapshots.get(key);
+  if (cached && Date.now() - cached.at < FAST_TTL_MS) return cached;
+  return refresh(token);
+}
+
+export function diffTicks(previous: LiveTick[], next: LiveTick[]): LiveTick[] {
+  const before = new Map(previous.map((tick) => [tick.id, tick]));
+  return next.filter((tick) => {
+    const old = before.get(tick.id);
+    if (!old) return true;
+    return old.homeScore !== tick.homeScore
+      || old.awayScore !== tick.awayScore
+      || old.minute !== tick.minute
+      || old.statusText !== tick.statusText
+      || old.state !== tick.state
+      || old.homeRed !== tick.homeRed
+      || old.awayRed !== tick.awayRed
+      || old.homeYellow !== tick.homeYellow
+      || old.awayYellow !== tick.awayYellow
+      || old.homeCorners !== tick.homeCorners
+      || old.awayCorners !== tick.awayCorners;
+  });
+}
+
+export function watchLiveFast(token: string, listener: (snapshot: FastSnapshot) => void): () => void {
+  if (token) {
+    activeToken = token;
+    paidListeners.add(listener);
+  } else {
+    freeListeners.add(listener);
+  }
+  if (!timer) {
+    timer = setInterval(() => {
+      if (freeListeners.size) void refresh("").catch(() => undefined);
+      if (paidListeners.size && activeToken) void refresh(activeToken).catch(() => undefined);
+    }, 2500);
+  }
+  void getLiveFast(token).then(listener).catch(() => undefined);
+  return () => {
+    freeListeners.delete(listener);
+    paidListeners.delete(listener);
+    if (!paidListeners.size) activeToken = "";
+    if (!freeListeners.size && !paidListeners.size && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+}
