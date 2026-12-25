@@ -8,6 +8,7 @@ import { OddsBoard } from "@/components/OddsBoard";
 import { GiftStage } from "@/components/GiftStage";
 import { StadiumPitch } from "@/components/StadiumPitch";
 import { TeamCrest } from "@/components/SportArt";
+import { safeFetchJson } from "@/lib/safe-fetch";
 import { depthTiltHandlers } from "@/components/DepthTilt";
 import { boardScoreText, finishBadge, finishSubline } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, runningScores } from "@/lib/commentary";
@@ -120,10 +121,9 @@ export function MatchDetailView({
   useEffect(() => {
     let cancelled = false;
     const pull = () => {
-      fetch(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" })
-        .then((res) => res.json())
+      safeFetchJson<{ messages?: ChatMessage[] }>(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" }, "聊球暂时无法刷新")
         .then((json) => {
-          if (!cancelled && Array.isArray(json.messages)) setChatMessages(json.messages as ChatMessage[]);
+          if (!cancelled && Array.isArray(json.messages)) setChatMessages(json.messages);
         })
         .catch(() => undefined);
     };
@@ -1279,30 +1279,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
       <section>
         <h3>联赛积分排名对比</h3>
         {analysis?.standings ? (
-          <table className="analysis-table">
-            <thead>
-              <tr>
-                <th>球队</th>
-                <th>排名</th>
-                <th>赛</th>
-                <th>胜/平/负</th>
-                <th>进/失</th>
-                <th>积分</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[analysis.standings.home, analysis.standings.away].map((row) => (
-                <tr key={row.nameZh}>
-                  <td>{row.nameZh}</td>
-                  <td>{cell(row.rank)}</td>
-                  <td>{cell(row.played)}</td>
-                  <td>{row.win == null && row.draw == null && row.loss == null ? "—" : `${cell(row.win)}/${cell(row.draw)}/${cell(row.loss)}`}</td>
-                  <td>{row.goalsFor == null && row.goalsAgainst == null ? "—" : `${cell(row.goalsFor)}/${cell(row.goalsAgainst)}`}</td>
-                  <td>{cell(row.points)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <StandingsCompare home={analysis.standings.home} away={analysis.standings.away} />
         ) : (
           <p className="empty-detail">暂无联赛积分</p>
         )}
@@ -1371,6 +1348,43 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
           <p className="empty-detail">{match.state === "pre" ? "比赛尚未开始，暂无本场实况数据" : "暂无实时技术统计"}</p>
         )}
       </section>
+    </div>
+  );
+}
+
+function goalDiff(row: { goalsFor: number | null; goalsAgainst: number | null }): string {
+  if (row.goalsFor == null || row.goalsAgainst == null) return "—";
+  const diff = row.goalsFor - row.goalsAgainst;
+  return diff > 0 ? `+${diff}` : String(diff);
+}
+
+function StandingsCompare({
+  home,
+  away,
+}: {
+  home: NonNullable<MatchAnalysis["standings"]>["home"];
+  away: NonNullable<MatchAnalysis["standings"]>["away"];
+}) {
+  const rows = [
+    ["排名", cell(home.rank), cell(away.rank)],
+    ["积分", cell(home.points), cell(away.points)],
+    ["进/失", home.goalsFor == null && home.goalsAgainst == null ? "—" : `${cell(home.goalsFor)}/${cell(home.goalsAgainst)}`, away.goalsFor == null && away.goalsAgainst == null ? "—" : `${cell(away.goalsFor)}/${cell(away.goalsAgainst)}`],
+    ["净胜", goalDiff(home), goalDiff(away)],
+  ];
+  return (
+    <div className="standings-compare">
+      <div className="standings-compare-head">
+        <b>{home.nameZh}</b>
+        <span>对比</span>
+        <b>{away.nameZh}</b>
+      </div>
+      {rows.map(([label, left, right]) => (
+        <div className="standings-compare-row" key={label}>
+          <strong>{left}</strong>
+          <em>{label}</em>
+          <strong>{right}</strong>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1506,10 +1520,15 @@ function H2hCard({
 }) {
   const total = Math.max(1, summary.homeWins + summary.draws + summary.awayWins);
   const played = summary.played || rows.length;
+  const pct = (count: number) => Math.round((count / total) * 100);
   return (
     <div className="h2h-card">
-      <p className="h2h-sum">主胜 {summary.homeWins} · 平 {summary.draws} · 客胜 {summary.awayWins}</p>
-      <div className="h2h-bar" aria-label={`${match.home.nameZh} 主胜平客胜比例`}>
+      <div className="h2h-share" aria-label={`${match.home.nameZh} 主胜平客胜比例`}>
+        <span className="home">主胜 {summary.homeWins}场<br />{pct(summary.homeWins)}%</span>
+        <span className="draw">平 {summary.draws}场<br />{pct(summary.draws)}%</span>
+        <span className="away">客胜 {summary.awayWins}场<br />{pct(summary.awayWins)}%</span>
+      </div>
+      <div className="h2h-bar" aria-label={`${match.home.nameZh} 主胜平客胜比例条`}>
         <i className="home" style={{ width: `${(summary.homeWins / total) * 100}%` }} />
         <i className="draw" style={{ width: `${(summary.draws / total) * 100}%` }} />
         <i className="away" style={{ width: `${(summary.awayWins / total) * 100}%` }} />

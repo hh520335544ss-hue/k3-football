@@ -7,6 +7,7 @@ import type { AlertRule, AppSettings, OddsFormat, RefreshInterval, WatchEntry } 
 import { APP_NAME, APP_VERSION } from "@/lib/version";
 import { telegramHaptic, telegramUserBadge } from "@/lib/telegram";
 import { ShortcutArt } from "@/components/SportArt";
+import { safeFetchJson } from "@/lib/safe-fetch";
 
 interface SourceStatus {
   apiFootball: boolean;
@@ -63,10 +64,9 @@ export function ProfileTab({
   useEffect(() => {
     if (panel !== "source") return;
     let cancelled = false;
-    fetch("/api/sources", { cache: "no-store" })
-      .then((res) => res.json())
+    safeFetchJson<SourceStatus & { ok?: boolean }>("/api/sources", { cache: "no-store" }, "数据源状态暂时无法读取")
       .then((json) => {
-        if (!cancelled && json.ok) setSources(json as SourceStatus);
+        if (!cancelled && json.ok) setSources(json);
       })
       .catch(() => undefined);
     return () => {

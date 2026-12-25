@@ -44,7 +44,7 @@ function namesClose(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
-async function fetchJson(url: string, timeoutMs = 8000): Promise<Json | null> {
+async function fetchJson(url: string, timeoutMs = 3500): Promise<Json | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -99,8 +99,8 @@ async function findEspnEventId(match: Match): Promise<string> {
   const cacheKey = `espn:find:${match.id}:${match.singaporeDate}`;
   const cached = cacheGet<string>(cacheKey);
   if (cached != null) return cached;
-  for (const date of candidateDates(match)) {
-    const board = await fetchJson(`${ESPN}/all/scoreboard?dates=${date}`);
+  const boards = await Promise.all(candidateDates(match).map((date) => fetchJson(`${ESPN}/all/scoreboard?dates=${date}`)));
+  for (const board of boards) {
     for (const raw of asArray(board?.events)) {
       const event = asRecord(raw);
       const comp = asRecord(asArray(event.competitions)[0]);

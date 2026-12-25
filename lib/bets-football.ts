@@ -677,13 +677,15 @@ async function loadDay(kind: "upcoming" | "ended", date: string, token: string):
   const days = singaporeWindow(date);
   const rows: Json[] = [];
   let failed = 0;
-  for (const day of days) {
+  const loadedDays = await Promise.all(days.map(async (day) => {
     try {
-      rows.push(...await loadDayRows(kind, day, token));
+      return await loadDayRows(kind, day, token);
     } catch {
       failed += 1;
+      return [] as Json[];
     }
-  }
+  }));
+  for (const dayRows of loadedDays) rows.push(...dayRows);
   if (!rows.length) {
     if (stale?.length) return stale;
     if (failed) throw new Error("betsapi day unavailable");
@@ -854,8 +856,14 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
   let view: Json;
   let zhView: Json | null = null;
   try {
-    zhView = await fetchBets(viewPath, token, true);
-    view = await fetchBets(viewPath, token).catch(() => zhView as Json);
+    const [zhResult, enResult] = await Promise.allSettled([
+      fetchBets(viewPath, token, true),
+      fetchBets(viewPath, token),
+    ]);
+    zhView = zhResult.status === "fulfilled" ? zhResult.value : null;
+    if (enResult.status === "fulfilled") view = enResult.value;
+    else if (zhView) view = zhView;
+    else throw zhResult.status === "rejected" ? zhResult.reason : new Error("比赛详情暂时无法读取");
   } catch (error) {
     if (stale) return stale;
     throw error;

@@ -44,7 +44,7 @@ function num(value: unknown): number | null {
   return null;
 }
 
-async function fetchJson(url: string, timeoutMs = 4500): Promise<Json | null> {
+async function fetchJson(url: string, timeoutMs = 3500): Promise<Json | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -241,7 +241,7 @@ async function loadStage(ccd: string, scd: string, competition: string): Promise
   const cacheKey = `ls:stage:${ccd}:${scd}`;
   const cached = cacheGet<{ events: StageEvent[]; table: TableRow[] }>(cacheKey);
   if (cached) return cached;
-  const payload = await fetchJson(`${HOST}/stage/soccer/${ccd}/${scd}/8?countryCode=SG&locale=zh`, 6000);
+  const payload = await fetchJson(`${HOST}/stage/soccer/${ccd}/${scd}/8?countryCode=SG&locale=zh`, 3500);
   const stage = asRecord(asArray(payload?.Stages)[0]);
   const parsed = {
     events: parseStageEvents(payload, competition),
@@ -351,7 +351,7 @@ async function fillHalfScores(events: StageEvent[], match: Match, currentEid: st
     .filter((event) => event.eid !== currentEid && (involves(event, match.home) || involves(event, match.away)))
     .sort((a, b) => `${b.sortDate}${b.eid}`.localeCompare(`${a.sortDate}${a.eid}`))
     .slice(0, 20);
-  const missing = [...new Set([...meetings, ...recent].filter((event) => event.htHome == null || event.htAway == null).map((event) => event.eid))].slice(0, 40);
+  const missing = [...new Set([...meetings.slice(0, 8), ...recent.slice(0, 12)].filter((event) => event.htHome == null || event.htAway == null).map((event) => event.eid))].slice(0, 12);
   let cursor = 0;
   const worker = async () => {
     while (cursor < missing.length) {
@@ -447,8 +447,8 @@ async function findEspnEventId(match: Match): Promise<{ id: string; slug: string
     }
   }
   if (match.singaporeDate) days.add(match.singaporeDate.replaceAll("-", ""));
-  for (const day of days) {
-    const payload = await fetchJson(`${ESPN}/all/scoreboard?dates=${day}`, 4500);
+  const payloads = await Promise.all([...days].map((day) => fetchJson(`${ESPN}/all/scoreboard?dates=${day}`, 3500)));
+  for (const payload of payloads) {
     for (const raw of asArray(payload?.events)) {
       const event = asRecord(raw);
       const comp = asRecord(asArray(event.competitions)[0]);
@@ -642,6 +642,7 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
   let compId = source.compId || "";
   match = source;
 
+  const espnRefPromise = findEspnEventId(match);
   if (/^ls-\d+$/.test(match.id) && (!ccd || !scd || !compId)) {
     const board = await fetchJson(`${HOST}/scoreboard/soccer/${currentEid}?countryCode=SG&locale=zh`);
     const stage = asRecord(board?.Stg);
@@ -650,20 +651,18 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
     compId = compId || str(stage.CompId);
   }
 
-  let tableRows: TableRow[] = compId ? await loadLiveScoreTable(compId) : [];
-  let events: StageEvent[] = [];
-  if (ccd && scd) {
-    const current = await loadStage(ccd, scd, "");
-    events = current.events;
-    if (!tableRows.length) tableRows = current.table;
-  }
-
   const domestic = ccd ? DOMESTIC_STAGE[ccd] : undefined;
+  const [tableLoaded, currentStage, domesticTable, domesticStage] = await Promise.all([
+    compId ? loadLiveScoreTable(compId) : Promise.resolve([] as TableRow[]),
+    ccd && scd ? loadStage(ccd, scd, "") : Promise.resolve({ events: [] as StageEvent[], table: [] as TableRow[] }),
+    domestic?.compId ? loadLiveScoreTable(domestic.compId) : Promise.resolve([] as TableRow[]),
+    domestic && ccd ? loadStage(ccd, domestic.scd, "") : Promise.resolve({ events: [] as StageEvent[], table: [] as TableRow[] }),
+  ]);
+  let tableRows: TableRow[] = tableLoaded.length ? tableLoaded : currentStage.table;
+  let events: StageEvent[] = currentStage.events;
   const cupLike = Boolean(scd && domestic && scd !== domestic.scd);
   if (domestic && (cupLike || !tableRows.length || events.length < 8)) {
-    if (!tableRows.length && domestic.compId) tableRows = await loadLiveScoreTable(domestic.compId);
-    const domesticStage = await loadStage(ccd, domestic.scd, "");
-    if (!tableRows.length) tableRows = domesticStage.table;
+    if (!tableRows.length) tableRows = domesticTable.length ? domesticTable : domesticStage.table;
     events = events.concat(domesticStage.events);
   }
 
@@ -676,41 +675,51 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
       ...previousSlugs(scd, year),
     ];
     const seenSlug = new Set<string>();
+    const picked: string[] = [];
     for (const slug of slugs) {
       if (seenSlug.has(slug) || slug === scd || slug === domestic?.scd) continue;
       seenSlug.add(slug);
-      const previous = await loadStage(ccd, slug, "");
+      picked.push(slug);
+      if (picked.length >= 4) break;
+    }
+    const previousStages = await Promise.all(picked.map((slug) => loadStage(ccd, slug, "")));
+    for (const previous of previousStages) {
       if (previous.events.length) events = events.concat(previous.events);
-      if (seenSlug.size >= 4) break;
     }
   }
 
-  await fillHalfScores(events, match, currentEid);
-
+  const halfPromise = Promise.race([
+    fillHalfScores(events, match, currentEid),
+    new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+  ]);
   let standings = pairStandings(tableRows, match);
+
+  const espnRef = await espnRefPromise;
+  const summaryPromise = espnRef
+    ? fetchJson(`${ESPN}/all/summary?event=${encodeURIComponent(espnRef.id)}`, 3500)
+    : Promise.resolve(null);
+  const standingsPromise = !standings
+    ? (async () => {
+      const slug = espnRef?.slug || domestic?.espn || "";
+      if (!slug) return null;
+      let next = await espnStandings(slug, match);
+      if (!next && domestic?.espn) next = await espnStandings(domestic.espn, match);
+      if (next) next = await fillEspnGoals(domestic?.espn || slug, next);
+      return next;
+    })()
+    : Promise.resolve(standings);
+  const [summary, standingHit] = await Promise.all([summaryPromise, standingsPromise, halfPromise]);
   let h2h = h2hFrom(events, match, currentEid);
   let formHome = formFrom(events, match.home, currentEid);
   let formAway = formFrom(events, match.away, currentEid);
-
-  const espnRef = await findEspnEventId(match);
-  if (espnRef) {
-    const summary = await fetchJson(`${ESPN}/all/summary?event=${encodeURIComponent(espnRef.id)}`, 5000);
-    if (summary) {
-      const espnMeetings = espnH2h(summary, match);
-      if (espnMeetings.length > h2h.length) h2h = espnMeetings;
-      const espnRecent = espnForm(summary, match);
-      if ((espnRecent.home?.matches.length || 0) > (formHome?.matches.length || 0)) formHome = espnRecent.home;
-      if ((espnRecent.away?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = espnRecent.away;
-      if (!standings) {
-        const slug = espnRef.slug || domestic?.espn || "";
-        standings = await espnStandings(slug, match);
-        if (!standings && domestic?.espn) standings = await espnStandings(domestic.espn, match);
-        if (standings) standings = await fillEspnGoals(domestic?.espn || slug, standings);
-      }
-    }
-  } else if (!standings && domestic?.espn) {
-    standings = await fillEspnGoals(domestic.espn, await espnStandings(domestic.espn, match));
+  if (summary) {
+    const espnMeetings = espnH2h(summary, match);
+    if (espnMeetings.length > h2h.length) h2h = espnMeetings;
+    const espnRecent = espnForm(summary, match);
+    if ((espnRecent.home?.matches.length || 0) > (formHome?.matches.length || 0)) formHome = espnRecent.home;
+    if ((espnRecent.away?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = espnRecent.away;
   }
+  if (!standings && standingHit) standings = standingHit;
 
   const analysis: MatchAnalysis = {
     standings,

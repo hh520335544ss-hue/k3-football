@@ -19,7 +19,11 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "no-cache" }],
       },
       {
-        source: "/api/:path*",
+        source: "/api/team-logo",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, immutable" }],
+      },
+      {
+        source: "/api/:path((?!team-logo$).*)",
         headers: [{ key: "Cache-Control", value: "no-store, no-cache, must-revalidate, max-age=0" }],
       },
       {

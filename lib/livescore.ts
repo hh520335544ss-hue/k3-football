@@ -243,7 +243,7 @@ function num(value: unknown): number | null {
 
 async function fetchJson(url: string): Promise<Json> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
     const res = await fetch(url, {
       headers: { "User-Agent": UA, Accept: "application/json" },
@@ -1236,36 +1236,35 @@ export async function loadLiveScoreMatchFacts(
   const cached = cacheGet<LiveScoreFacts>(cacheKey);
   if (cached && (!needEvents || cached.events.length || cached.yellowCards)) return cached;
 
-  let statsPayload: Json | null = null;
-  try {
-    statsPayload = await fetchJsonTimeout(`${HOST}/statistics/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800);
-  } catch {
-    statsPayload = null;
-  }
+  const [statsPayload, incidentPayload] = await Promise.all([
+    fetchJsonTimeout(`${HOST}/statistics/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800).catch(() => null),
+    needEvents
+      ? fetchJsonTimeout(`${HOST}/incidents/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800).catch(() => null)
+      : Promise.resolve(null),
+  ]);
   const stats = statsPayload ? statsFrom(statsPayload) : null;
   const corners = stats && stats.corners[0] != null && stats.corners[1] != null
     ? { home: stats.corners[0], away: stats.corners[1] }
     : null;
   const statCards = statsPayload ? cardPair(statsPayload) : null;
-  const needsIncidents = needEvents || !statCards;
-  let incidentPayload: Json | null = null;
-  if (needsIncidents) {
+  let incidents = incidentPayload;
+  if (!incidents && !statCards) {
     try {
-      incidentPayload = await fetchJsonTimeout(`${HOST}/incidents/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800);
+      incidents = await fetchJsonTimeout(`${HOST}/incidents/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800);
     } catch {
-      incidentPayload = null;
+      incidents = null;
     }
   }
-  if (!statsPayload && !incidentPayload) return cached;
-  const parsed = incidentPayload ? parseIncidents(incidentPayload, homeId, awayId) : null;
+  if (!statsPayload && !incidents) return cached;
+  const parsed = incidents ? parseIncidents(incidents, homeId, awayId) : null;
   const facts: LiveScoreFacts = {
     stats,
     corners,
     yellowCards: statCards?.yellow ?? (parsed ? { home: parsed.yellow[0], away: parsed.yellow[1] } : cached?.yellowCards ?? null),
     redCards: statCards?.red ?? (parsed ? { home: parsed.red[0], away: parsed.red[1] } : cached?.redCards ?? null),
     events: parsed?.events ?? cached?.events ?? [],
-    htHome: incidentPayload ? num(incidentPayload.Trh1) : cached?.htHome ?? null,
-    htAway: incidentPayload ? num(incidentPayload.Trh2) : cached?.htAway ?? null,
+    htHome: incidents ? num(incidents.Trh1) : cached?.htHome ?? null,
+    htAway: incidents ? num(incidents.Trh2) : cached?.htAway ?? null,
   };
   cacheSet(cacheKey, facts, ttl);
   if (!needEvents) cacheSet(`ls:facts:v6:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
@@ -1439,18 +1438,20 @@ async function preferListKickoff(
   if (remembered?.iso) return applyKickoff(match, remembered);
   const utc = kickoffFromUtcEsd(detailEsd);
   const anchor = utc.date || match.singaporeDate || formatSingaporeDate();
-  const dates = [anchor, match.singaporeDate, shiftSingaporeDate(anchor, -1), shiftSingaporeDate(anchor, 1)].filter(Boolean);
-  for (const date of [...new Set(dates)]) {
+  const dates = [...new Set([anchor, match.singaporeDate, shiftSingaporeDate(anchor, -1), shiftSingaporeDate(anchor, 1)].filter(Boolean))];
+  const boards = await Promise.all(dates.map(async (date) => {
     try {
-      const board = await loadLiveScoreBoard(sport, date, false);
-      const hit = board.find((item) => item.id === match.id);
-      if (hit?.kickoff) {
-        const kick = { iso: hit.kickoff, date: hit.singaporeDate, time: hit.kickoffTime };
-        LIST_KICKOFF.set(`${sportId}:${eid}`, kick);
-        return applyKickoff(match, kick);
-      }
+      return await loadLiveScoreBoard(sport, date, false);
     } catch {
-      /* UTC detail kickoff stays in place when the list page is unavailable */
+      return [];
+    }
+  }));
+  for (const board of boards) {
+    const hit = board.find((item) => item.id === match.id);
+    if (hit?.kickoff) {
+      const kick = { iso: hit.kickoff, date: hit.singaporeDate, time: hit.kickoffTime };
+      LIST_KICKOFF.set(`${sportId}:${eid}`, kick);
+      return applyKickoff(match, kick);
     }
   }
   return utc.iso ? applyKickoff(match, utc) : match;
@@ -1467,13 +1468,11 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
   const cached = cacheGet<MatchDetail>(cacheKey);
   if (cached) return cached;
 
-  const scoreboard = await fetchJson(`${HOST}/scoreboard/${sport}/${eid}?countryCode=SG&locale=${LOCALE}`);
-  let info: Json = {};
-  try {
-    info = await fetchJson(`${HOST}/info/${sport}/${eid}?locale=${LOCALE}`);
-  } catch {
-    info = {};
-  }
+  const [scoreboard, infoResult] = await Promise.all([
+    fetchJson(`${HOST}/scoreboard/${sport}/${eid}?countryCode=SG&locale=${LOCALE}`),
+    fetchJson(`${HOST}/info/${sport}/${eid}?locale=${LOCALE}`).catch(() => ({}) as Json),
+  ]);
+  const info = infoResult || {};
   const stage = asRecord(scoreboard.Stg);
   const detailSport: SportId = basketball ? "basketball" : tennis ? "tennis" : "football";
   let match = mapEvent(
@@ -1485,17 +1484,19 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
   const skeleton = !asArray(scoreboard.T1).length || !asArray(scoreboard.T2).length || !match || match.home.name === "待定" || match.away.name === "待定";
   if (skeleton) {
     const kickoff = kickoffFromUtcEsd(scoreboard.Esd || info.Esd);
-    const dates = [kickoff.date, formatSingaporeDate(), shiftSingaporeDate(formatSingaporeDate(), -1), shiftSingaporeDate(formatSingaporeDate(), 1)].filter(Boolean);
-    for (const date of [...new Set(dates)]) {
+    const dates = [...new Set([kickoff.date, formatSingaporeDate(), shiftSingaporeDate(formatSingaporeDate(), -1), shiftSingaporeDate(formatSingaporeDate(), 1)].filter(Boolean))];
+    const boards = await Promise.all(dates.map(async (date) => {
       try {
-        const board = await loadLiveScoreBoard(sport, date, true);
-        const hit = board.find((item) => item.id === id);
-        if (hit && hit.home.name !== "待定" && hit.away.name !== "待定") {
-          match = hit;
-          break;
-        }
+        return await loadLiveScoreBoard(sport, date, true);
       } catch {
-        /* try the neighbouring matchday */
+        return [];
+      }
+    }));
+    for (const board of boards) {
+      const hit = board.find((item) => item.id === id);
+      if (hit && hit.home.name !== "待定" && hit.away.name !== "待定") {
+        match = hit;
+        break;
       }
     }
   }
@@ -1504,8 +1505,22 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
 
   let events: MatchEvent[] = [];
   let stats: MatchStats | null = null;
+  let lineups: MatchDetail["lineups"];
+  let commentary: string[] = [];
+  let extrasResult: Awaited<ReturnType<typeof loadEspnMatchExtras>> = null;
   if (football) {
-    const facts = await loadLiveScoreMatchFacts(eid, match.state === "in", match.home.id, match.away.id, true);
+    const extrasPromise = Promise.race([
+      loadEspnMatchExtras(match).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+    const [facts, packedResult, commentaryResult, extras] = await Promise.all([
+      loadLiveScoreMatchFacts(eid, match.state === "in", match.home.id, match.away.id, true).catch(() => null),
+      loadLiveScoreLineups(eid).catch(() => null),
+      loadLiveScoreCommentary(eid).catch(() => [] as string[]),
+      extrasPromise,
+    ]);
+    commentary = commentaryResult;
+    extrasResult = extras;
     if (facts) {
       const applied = applyLiveScoreFacts(match, facts);
       match.home = applied.home;
@@ -1518,12 +1533,9 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
       stats = applied.stats;
       events = applied.events;
     }
-  }
-
-  let lineups: MatchDetail["lineups"];
-  if (football) {
     try {
-      const packed = await loadLiveScoreLineups(eid);
+      const packed = packedResult;
+      if (!packed) throw new Error("lineups unavailable");
       lineups = packed.lineups;
       const subs = parseLineupSubs(packed.subs, match.home.id, match.away.id, lineups);
       if (subs.length) {
@@ -1551,10 +1563,9 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
     }
   }
 
-  let commentary = football ? await loadLiveScoreCommentary(eid) : [];
   if (football) {
     try {
-      const extras = await loadEspnMatchExtras(match);
+      const extras = extrasResult;
       if (extras) {
         if (extras.commentary.length) commentary = extras.commentary;
         const roster = [...(lineups?.home || []), ...(lineups?.away || [])];

@@ -14,6 +14,7 @@ import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { formatSingaporeDate } from "@/lib/time";
 import { localizeMatchNames } from "@/lib/zh-names";
 import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
+import { detailCacheKey, loadDetailSwr, withBudget } from "@/lib/detail-swr";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -66,16 +67,30 @@ async function finishFootballDetail(
   footballKey: string,
 ): Promise<MatchDetail> {
   const token = betsTokenOf(request, hostedBets);
-  const filled = await backfillMatchDetail(loaded, token);
-  const enriched = await enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey });
-  const match = localizeMatchNames(await withFootballAnalysis({
+  const analysisPromise = withBudget(loadMatchAnalysis(loaded), 3500, null);
+  const filled = await withBudget(backfillMatchDetail(loaded, token), 900, loaded);
+  const [enriched, analysis] = await Promise.all([
+    withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 3500, filled),
+    analysisPromise,
+  ]);
+  const merged = {
     ...filled,
     ...enriched,
     events: filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
     stats: filled.stats || enriched.stats,
     lineups: filled.lineups,
     commentary: filled.commentary,
-  } as MatchDetail));
+  } as MatchDetail;
+  const ranked = applyAnalysisRanks(merged, analysis);
+  const commentary = (merged.commentary && merged.commentary.length > 8)
+    ? localizeEventLines(merged.commentary)
+    : buildCommentary({ ...merged, events: merged.events });
+  const match = localizeMatchNames({
+    ...merged,
+    ...ranked,
+    analysis,
+    commentary,
+  });
   rememberMatchIds([match]);
   rememberMatchSnapshots([match]);
   return match;
@@ -90,6 +105,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const hostedKey = await hostedPaidKey(request, serverApiFootballKey());
   const hostedBets = await hostedPaidKey(request, process.env.BETSAPI_TOKEN);
   const footballKey = personalKey && personalKey.length <= 80 ? personalKey : hostedKey;
+  const paid = Boolean(footballKey || betsTokenOf(request, hostedBets));
 
   if (/^af-\d{1,12}$/.test(id)) {
     const key = personalKey && personalKey.length <= 80 ? personalKey : hostedKey;
@@ -110,8 +126,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const token = betsTokenOf(request, hostedBets);
     if (!token) return liveJson({ ok: false, error: "BetsAPI 未配置" }, 400);
     try {
-      const loaded = await loadBetsFootballDetail(id, token);
-      const match = await finishFootballDetail(loaded, request, hostedBets, footballKey);
+      const match = await loadDetailSwr(detailCacheKey(id, paid), async () => {
+        const loaded = await loadBetsFootballDetail(id, token);
+        return finishFootballDetail(loaded, request, hostedBets, footballKey);
+      });
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, token);
@@ -122,30 +140,31 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
   if (/^ls-\d{1,12}$/.test(id) || /^lsb-\d{1,12}$/.test(id) || /^lst-\d{1,12}$/.test(id)) {
     try {
-      let loaded = await loadLiveScoreDetail(id);
-      if (id.startsWith("lsb-") && loaded.state === "in") {
-        try {
-          const board = await loadSportBoard("basketball", loaded.singaporeDate || formatSingaporeDate(), {});
-          const hit = board.matches.find((item) => item.id === id);
-          if (hit && hit.state === "in" && hit.statusText && hit.statusText !== "未开") {
-            loaded = {
-              ...loaded,
-              statusText: hit.statusText,
-              minute: hit.minute || hit.statusText,
-              period: hit.period,
-              clockSeconds: hit.clockSeconds,
-            };
+      const match = await loadDetailSwr(detailCacheKey(id, paid), async () => {
+        let loaded = await loadLiveScoreDetail(id);
+        if (id.startsWith("lsb-") && loaded.state === "in") {
+          try {
+            const board = await loadSportBoard("basketball", loaded.singaporeDate || formatSingaporeDate(), {});
+            const hit = board.matches.find((item) => item.id === id);
+            if (hit && hit.state === "in" && hit.statusText && hit.statusText !== "未开") {
+              loaded = {
+                ...loaded,
+                statusText: hit.statusText,
+                minute: hit.minute || hit.statusText,
+                period: hit.period,
+                clockSeconds: hit.clockSeconds,
+              };
+            }
+          } catch {
+            /* keep the LiveScore quarter label if ESPN is briefly unavailable */
           }
-        } catch {
-          /* keep the LiveScore quarter label if ESPN is briefly unavailable */
         }
-      }
-      const match = id.startsWith("ls-")
-        ? await finishFootballDetail(loaded, request, hostedBets, footballKey)
-        : localizeMatchNames(await enrichMatchMarket(loaded, {
+        if (id.startsWith("ls-")) return finishFootballDetail(loaded, request, hostedBets, footballKey);
+        return localizeMatchNames(await withBudget(enrichMatchMarket(loaded, {
           betsToken: betsTokenOf(request, hostedBets),
           apiFootballKey: footballKey,
-        }));
+        }), 4000, loaded)) as MatchDetail;
+      });
       rememberMatchIds([match]);
       rememberMatchSnapshots([match as Match]);
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
@@ -175,8 +194,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return liveJson({ ok: false, error: "比赛编号无效" }, 400);
   }
   try {
-    const loaded = await loadMatchDetail(id);
-    const match = await finishFootballDetail(loaded, request, hostedBets, footballKey);
+    const match = await loadDetailSwr(detailCacheKey(id, paid), async () => {
+      const loaded = await loadMatchDetail(id);
+      return finishFootballDetail(loaded, request, hostedBets, footballKey);
+    });
     return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
   } catch {
     const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));

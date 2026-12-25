@@ -1732,8 +1732,59 @@ img { display: block; }
 .form-compare { grid-template-columns: 1fr 1fr; }
 .form-side { background: var(--strip); border-radius: 10px; padding: 8px; min-width: 0; }
 .form-side strong { display: block; font-size: 12px; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.form-capsules { display: flex; flex-wrap: wrap; gap: 3px; }
-.form-capsules .pill { margin-left: 0; }
+.form-capsules { display: flex; flex-wrap: wrap; gap: 4px; }
+.form-capsules .pill {
+  margin-left: 0;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.last6-side .form-capsules { flex-wrap: nowrap; }
+.h2h-share {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.h2h-share span { white-space: nowrap; line-height: 1.25; }
+.h2h-share .home { color: var(--red); }
+.h2h-share .draw { color: var(--blue); }
+.h2h-share .away { color: var(--green); }
+.h2h-bar { height: 10px; }
+.standings-compare {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--strip);
+}
+.standings-compare-head,
+.standings-compare-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.standings-compare-head b,
+.standings-compare-row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.standings-compare-head b:last-child,
+.standings-compare-row strong:last-child { text-align: right; }
+.standings-compare-head span,
+.standings-compare-row em {
+  text-align: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+.standings-compare-row strong { color: var(--gold); font-size: 15px; }
 .h2h-sum { margin: 0; text-align: center; color: var(--text); font-size: 13px; font-weight: 700; }
 .h2h-metrics b { font-size: 12px; line-height: 1.3; }
 .h2h-row {
@@ -4305,7 +4356,10 @@ button.tl-row {
 }
 .speed-scan .event-feed { padding: 0; }
 @media (max-width: 390px) {
-  .last6-grid { grid-template-columns: 1fr; }
+  .last6-grid { grid-template-columns: 1fr 1fr; }
+  .standings-compare-head b,
+  .standings-compare-row strong { font-size: 12px; }
+  .h2h-share { font-size: 11px; }
   .live-watch-chip { max-width: 78vw; }
   .score-float .pitch-center { min-width: 84px; }
 }

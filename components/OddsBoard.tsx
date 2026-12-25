@@ -16,6 +16,7 @@ import {
 } from "@/lib/odds";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
+import { safeFetchJson } from "@/lib/safe-fetch";
 
 const BOOK_CHOICES: Array<[OddsBookId, string]> = [
   ["crown-bet365", "皇冠/Bet365"],
@@ -448,10 +449,9 @@ export function OddsBoard({
                     setHistoryNote("正在读取变盘记录…");
                     const headers: Record<string, string> = {};
                     if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
-                    fetch(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(bookChoice)}&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=${encodeURIComponent(item.source)}`, { cache: "no-store", headers })
-                      .then((res) => res.json())
+                    safeFetchJson<{ history?: OddsHistoryPoint[]; payoutPct?: number }>(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(bookChoice)}&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=${encodeURIComponent(item.source)}`, { cache: "no-store", headers }, "变盘记录暂时无法读取")
                       .then((json) => {
-                        setHistory(Array.isArray(json.history) ? json.history as OddsHistoryPoint[] : []);
+                        setHistory(Array.isArray(json.history) ? json.history : []);
                         if (typeof json.payoutPct === "number") setHistoryPayout(json.payoutPct);
                         setHistoryNote(Array.isArray(json.history) && json.history.length ? "" : "暂无该机构变盘明细，仅显示初盘与即时。");
                       })

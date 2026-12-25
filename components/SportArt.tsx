@@ -397,17 +397,36 @@ export function RegionMark({ id, slug }: { id: string; slug: string }) {
   );
 }
 
-function crestSrc(logo: string): string {
+const DIRECT_CREST_HOSTS = new Set([
+  "lsm-static-prod.livescore.com",
+  "a.espncdn.com",
+]);
+
+function crestRemote(logo: string): string {
   const value = logo.trim();
   if (!value || /^(null|undefined|none|n\/a|0)$/i.test(value)) return "";
   if (value.startsWith("/api/team-logo?")) {
     const src = value.slice("/api/team-logo?".length);
-    const raw = new URLSearchParams(src).get("src") || "";
-    if (!raw.trim() || !/^https:\/\//.test(raw.trim())) return "";
-    return value;
+    return new URLSearchParams(src).get("src") || "";
   }
-  if (/^https:\/\//.test(value)) return `/api/team-logo?src=${encodeURIComponent(value)}`;
-  return "";
+  return /^https:\/\//.test(value) ? value : "";
+}
+
+function crestSrc(logo: string): string {
+  const remote = crestRemote(logo);
+  if (!remote) return "";
+  try {
+    const host = new URL(remote).hostname;
+    if (DIRECT_CREST_HOSTS.has(host)) return remote;
+  } catch {
+    return "";
+  }
+  return `/api/team-logo?src=${encodeURIComponent(remote)}`;
+}
+
+function crestProxy(logo: string): string {
+  const remote = crestRemote(logo);
+  return remote ? `/api/team-logo?src=${encodeURIComponent(remote)}` : "";
 }
 
 function monogram(name: string): string {
@@ -420,10 +439,12 @@ const failedCrests = new Set<string>();
 
 export function TeamCrest({ logo, name, size = 48 }: { logo?: string; name: string; size?: number }) {
   const [failed, setFailed] = useState(false);
-  const src = crestSrc(logo || "");
+  const [src, setSrc] = useState(() => crestSrc(logo || ""));
   useEffect(() => {
-    setFailed(Boolean(src && failedCrests.has(src)));
-  }, [logo, src]);
+    const next = crestSrc(logo || "");
+    setSrc(next);
+    setFailed(Boolean(next && failedCrests.has(next)));
+  }, [logo]);
   if (src && !failed) {
     return (
       <span className="team-crest-wrap" style={{ width: size, height: size }}>
@@ -435,6 +456,11 @@ export function TeamCrest({ logo, name, size = 48 }: { logo?: string; name: stri
           height={size}
           referrerPolicy="no-referrer"
           onError={() => {
+            const proxy = crestProxy(logo || "");
+            if (proxy && src !== proxy && !failedCrests.has(proxy)) {
+              setSrc(proxy);
+              return;
+            }
             failedCrests.add(src);
             setFailed(true);
           }}

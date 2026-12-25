@@ -14,6 +14,7 @@ import { liveWaterStamp, matchHasGenuineOddsMove, oddsViewLines, openLiveMoveLin
 import { SportDetailView } from "@/components/SportDetailView";
 import { GlossySportIcon, HeaderGlyph } from "@/components/SportIcons";
 import { TabIcon, TeamCrest } from "@/components/SportArt";
+import { safeFetchJson } from "@/lib/safe-fetch";
 import { DEFAULT_FAVORITE_SLUGS, HOME_CATEGORIES, boardScoreText, extraTimeNote, finishBadge, finishSubline, type HomeCategoryId } from "@/lib/catalog";
 import type { NewsItem, NewsTopic } from "@/lib/news";
 import { createDemoMatches, demoDetail, tickDemoMatches } from "@/lib/demo";
@@ -445,16 +446,15 @@ export function FootballApp() {
     try {
       const params = new URLSearchParams({ category: newsCategoryOf(homeCategory), topic: newsTopic });
       if (fresh) params.set("refresh", "1");
-      const res = await fetch(`/api/news?${params}`, { cache: "no-store" });
-      const json = await res.json();
+      const json = await safeFetchJson<{ ok?: boolean; error?: string; items?: NewsItem[]; source?: string; warning?: string }>(`/api/news?${params}`, { cache: "no-store" }, "新闻暂时无法刷新");
       if (seq !== newsSeq.current) return;
-      if (!res.ok || !json.ok) throw new Error(json.error || "新闻读取失败");
+      if (!json.ok) throw new Error(json.error || "新闻暂时无法刷新");
       setNews(Array.isArray(json.items) ? json.items : []);
       setNewsSource(json.source || "");
       setNewsError(json.warning || "");
     } catch (err) {
       if (seq !== newsSeq.current) return;
-      setNewsError(err instanceof Error ? err.message : "新闻读取失败");
+      setNewsError(err instanceof Error ? err.message : "新闻暂时无法刷新");
     } finally {
       if (seq === newsSeq.current) setNewsLoading(false);
     }
@@ -471,12 +471,17 @@ export function FootballApp() {
       if (manual) setRefreshing(true);
       try {
         const headers = sportHeaders(settings);
+        const homeSportEarly = tab === "home" ? homeSportOf(homeCategory) : null;
+        const homeBoardPromise = homeSportEarly && homeSportEarly !== "football" && homeSportEarly !== "stars"
+          ? Promise.all([
+            safeFetchJson<ScoreboardPayload>(`/api/matches?date=${formatSingaporeDate()}&sport=${homeSportEarly}&provider=${settings.provider}&nearby=1`, { cache: "no-store", headers }, "赛程暂时无法刷新，已保留上次内容"),
+            safeFetchJson<ScoreboardPayload>(`/api/matches?date=${shiftSingaporeDate(formatSingaporeDate(), 1)}&sport=${homeSportEarly}&provider=${settings.provider}`, { cache: "no-store", headers }, "赛程暂时无法刷新，已保留上次内容"),
+          ])
+          : null;
         if (settings.provider === "custom" && sport === "football") {
           const target = settings.customJsonUrl.trim();
           if (!/^https:\/\//i.test(target)) throw new Error("自定义接口需使用 https 地址");
-          const res = await fetch(target, { cache: "no-store" });
-          if (!res.ok) throw new Error("自定义接口请求失败");
-          const json = await res.json();
+          const json = await safeFetchJson<ScoreboardPayload | Match[]>(target, { cache: "no-store" }, "自定义接口暂时无法读取");
           const matches = Array.isArray(json) ? json : json.matches;
           if (!Array.isArray(matches)) throw new Error("自定义接口需返回 matches 数组");
           if (seq !== refreshSeq.current) return;
@@ -496,12 +501,11 @@ export function FootballApp() {
           const boardSport = tab === "matches" ? sport : "football";
           const params = new URLSearchParams({ date, provider: settings.provider, sport: boardSport });
           if (boardSport !== "football") params.set("nearby", "1");
-          const res = await fetch(`/api/matches?${params}`, { cache: "no-store", headers, signal: boardCtrl.signal });
-          const json = (await res.json()) as ScoreboardPayload;
-          if (!res.ok || !json.ok) throw new Error(json.error || "比分读取失败");
+          const json = await safeFetchJson<ScoreboardPayload>(`/api/matches?${params}`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新，已保留上次内容");
+          if (!json.ok) throw new Error(json.error || "比分暂时无法刷新，已保留上次内容");
           if (seq !== refreshSeq.current) return;
           setPayload((prev) => mergeBoardKeepingFreshTicks(prev, json, syncedAt.current));
-          setLoading(false);
+          if (tab !== "home" || homeSportOf(homeCategory) === "football" || homeSportOf(homeCategory) === "stars") setLoading(false);
           if (json.warning) setError(json.warning);
           else setError("");
           if (boardSport === "football") {
@@ -511,8 +515,7 @@ export function FootballApp() {
             const refreshExtras = manual || Date.now() - extrasAt.current > 30_000;
             const extras = refreshExtras
               ? await Promise.all(extraDates.map(async (day) => {
-                const extraRes = await fetch(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal });
-                const extraJson = (await extraRes.json()) as ScoreboardPayload;
+                const extraJson = await safeFetchJson<ScoreboardPayload>(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新");
                 return extraJson.ok ? extraJson.matches : [];
               }))
               : [];
@@ -538,14 +541,12 @@ export function FootballApp() {
           setHomeHint("");
           if (homeSport === "stars") setHomeMatches([]);
         } else {
-          const today = formatSingaporeDate();
-          const tomorrow = shiftSingaporeDate(today, 1);
-          const [homeRes, tomorrowRes] = await Promise.all([
-            fetch(`/api/matches?date=${today}&sport=${homeSport}&provider=${settings.provider}&nearby=1`, { cache: "no-store", headers }),
-            fetch(`/api/matches?date=${tomorrow}&sport=${homeSport}&provider=${settings.provider}`, { cache: "no-store", headers }),
-          ]);
-          const homeJson = (await homeRes.json()) as ScoreboardPayload;
-          const tomorrowJson = (await tomorrowRes.json()) as ScoreboardPayload;
+          const [homeJson, tomorrowJson] = homeBoardPromise
+            ? await homeBoardPromise
+            : await Promise.all([
+              safeFetchJson<ScoreboardPayload>(`/api/matches?date=${formatSingaporeDate()}&sport=${homeSport}&provider=${settings.provider}&nearby=1`, { cache: "no-store", headers }, "赛程暂时无法刷新，已保留上次内容"),
+              safeFetchJson<ScoreboardPayload>(`/api/matches?date=${shiftSingaporeDate(formatSingaporeDate(), 1)}&sport=${homeSport}&provider=${settings.provider}`, { cache: "no-store", headers }, "赛程暂时无法刷新，已保留上次内容"),
+            ]);
           if (seq !== refreshSeq.current || homeRequest !== homeSeq.current) return;
           const merged = new Map<string, Match>();
           for (const match of [...(homeJson.ok ? homeJson.matches : []), ...(tomorrowJson.ok ? tomorrowJson.matches : [])]) {
@@ -554,10 +555,12 @@ export function FootballApp() {
           const nextMatches = [...merged.values()];
           setHomeMatches(nextMatches);
           setHomeHint(nextMatches.length ? "" : homeJson.unlockHint || tomorrowJson.unlockHint || "");
+          setLoading(false);
         }
         setUpdatedAt(formatSingaporeClock());
       } catch (err) {
-        if (seq === refreshSeq.current) setError(err instanceof Error ? err.message : "比分读取失败");
+        const aborted = boardCtrl.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
+        if (!aborted && seq === refreshSeq.current) setError(err instanceof Error ? err.message : "比分暂时无法刷新，已保留上次内容");
       } finally {
         if (seq === refreshSeq.current) {
           setLoading(false);
@@ -640,9 +643,8 @@ export function FootballApp() {
     let cancelled = false;
     const pull = async () => {
       try {
-        const res = await fetch(`/api/matches/${id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} });
-        const json = await res.json();
-        if (!cancelled && json.ok) setDetail(json.match);
+        const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法刷新");
+        if (!cancelled && json.ok && json.match) setDetail(json.match);
       } catch {
         /* keep the last good detail */
       }
@@ -799,8 +801,7 @@ export function FootballApp() {
     };
     const poll = async () => {
       try {
-        const res = await fetch("/api/live-fast", { cache: "no-store", headers });
-        const json = await res.json();
+        const json = await safeFetchJson<{ ok?: boolean; ticks?: LiveTick[] }>("/api/live-fast", { cache: "no-store", headers }, "即时比分暂时无法刷新");
         if (!closed && json.ok) apply(json.ticks || []);
       } catch {
         /* keep the last scoreboard */
@@ -1126,10 +1127,9 @@ export function FootballApp() {
       return;
     }
     try {
-      const res = await fetch(`/api/matches/${match.id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} });
-      const json = await res.json();
+      const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${match.id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法读取");
       if (seq !== openSeq.current) return;
-      if (json.ok) setDetail(json.match);
+      if (json.ok && json.match) setDetail(json.match);
       else setDetail({ ...match, commentary: [], analysis: null });
     } catch {
       if (seq !== openSeq.current) return;
@@ -1146,8 +1146,7 @@ export function FootballApp() {
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
       await reg?.update();
-      const res = await fetch(`/api/version?t=${Date.now()}`, { cache: "no-store" });
-      const json = await res.json();
+      const json = await safeFetchJson<{ version?: string }>(`/api/version?t=${Date.now()}`, { cache: "no-store" }, "版本检查暂时失败");
       if (json.version && json.version !== APP_VERSION) {
         setUpdateReady(true);
         pushToast(`发现新版本 ${json.version}`);

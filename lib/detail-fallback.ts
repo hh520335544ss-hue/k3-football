@@ -58,22 +58,35 @@ function sameFixture(detail: Match, item: Match): boolean {
   return direct || swapped;
 }
 
-async function recoverBoardMatch(detail: MatchDetail, token: string): Promise<Match | null> {
-  const date = detail.singaporeDate || formatSingaporeDate();
-  const dates = [...new Set([date, formatSingaporeDate(), shiftSingaporeDate(date, -1), shiftSingaporeDate(date, 1)])];
-  const pool: Match[] = [];
-  for (const day of dates) {
-    const [bets, live] = await Promise.allSettled([
-      token ? loadBetsFootballBoard(day, token) : Promise.resolve([] as Match[]),
-      loadLiveScoreBoard("soccer", day, day === formatSingaporeDate()),
-    ]);
-    if (bets.status === "fulfilled") pool.push(...bets.value);
-    if (live.status === "fulfilled") pool.push(...live.value);
-  }
-  rememberMatchSnapshots(pool);
+async function loadBoardDay(day: string, token: string): Promise<Match[]> {
+  const [bets, live] = await Promise.allSettled([
+    token ? loadBetsFootballBoard(day, token) : Promise.resolve([] as Match[]),
+    loadLiveScoreBoard("soccer", day, day === formatSingaporeDate()),
+  ]);
+  return [
+    ...(bets.status === "fulfilled" ? bets.value : []),
+    ...(live.status === "fulfilled" ? live.value : []),
+  ];
+}
+
+function pickBoardHit(detail: MatchDetail, pool: Match[]): Match | null {
   const hits = pool.filter((item) => sameFixture(detail, item));
   hits.sort((a, b) => Number(b.state === "in") - Number(a.state === "in") || Number(Boolean(b.betsEventId || b.id.startsWith("bf-"))) - Number(Boolean(a.betsEventId || a.id.startsWith("bf-"))));
   return hits[0] || null;
+}
+
+async function recoverBoardMatch(detail: MatchDetail, token: string): Promise<Match | null> {
+  const date = detail.singaporeDate || formatSingaporeDate();
+  const primary = await loadBoardDay(date, token);
+  rememberMatchSnapshots(primary);
+  const direct = pickBoardHit(detail, primary);
+  if (direct) return direct;
+  const dates = [...new Set([formatSingaporeDate(), shiftSingaporeDate(date, -1), shiftSingaporeDate(date, 1)])].filter((day) => day !== date);
+  const boards = await Promise.all(dates.map((day) => loadBoardDay(day, token)));
+  const pool = [...primary];
+  for (const rows of boards) pool.push(...rows);
+  rememberMatchSnapshots(pool);
+  return pickBoardHit(detail, pool);
 }
 
 function hasStartingLineup(lineups: MatchDetail["lineups"]): boolean {
@@ -84,13 +97,14 @@ async function recoverLiveScoreMatch(detail: MatchDetail): Promise<Match | null>
   const date = detail.singaporeDate || formatSingaporeDate();
   const dates = [...new Set([date, formatSingaporeDate(), shiftSingaporeDate(date, -1), shiftSingaporeDate(date, 1)])];
   const pool: Match[] = [];
-  for (const day of dates) {
+  const boards = await Promise.all(dates.map(async (day) => {
     try {
-      pool.push(...await loadLiveScoreBoard("soccer", day, day === formatSingaporeDate()));
+      return await loadLiveScoreBoard("soccer", day, day === formatSingaporeDate());
     } catch {
-      /* LiveScore board is best-effort for lineup backfill */
+      return [] as Match[];
     }
-  }
+  }));
+  for (const rows of boards) pool.push(...rows);
   rememberMatchSnapshots(pool);
   return pool.find((item) => item.id.startsWith("ls-") && sameFixture(detail, item)) || null;
 }
@@ -99,7 +113,8 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
   rememberMatchSnapshots([detail]);
   let snap = findMatchSnapshot(detail);
   let next = overlayBoardSnapshot(detail, snap);
-  if (!snap || detailNeedsBackfill(next, snap) || next.state === "pre") {
+  const namesReady = Boolean(next.home.name && next.away.name && next.home.name !== "待定" && next.away.name !== "待定");
+  if ((!snap && !namesReady) || detailNeedsBackfill(next, snap)) {
     try {
       const recovered = await recoverBoardMatch(next, betsToken);
       if (recovered) {
@@ -111,7 +126,7 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
     }
   }
   let betsId = next.betsEventId || snap?.betsEventId || (snap?.id.startsWith("bf-") ? snap.id.slice(3) : "") || (next.id.startsWith("bf-") ? next.id.slice(3) : "");
-  if (betsToken && !/^\d{1,12}$/.test(betsId) && next.home.name && next.away.name && next.home.name !== "待定") {
+  if (betsToken && !/^\d{1,12}$/.test(betsId) && namesReady && snap) {
     try {
       betsId = await resolveBetsEventId(next, betsToken, "football");
     } catch {
@@ -129,7 +144,7 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
   }
   if (snap) next = overlayBoardSnapshot(next, snap);
   if (betsId) next = { ...next, betsEventId: next.betsEventId || betsId };
-  if (!hasStartingLineup(next.lineups)) {
+  if (!hasStartingLineup(next.lineups) && !next.id.startsWith("ls-")) {
     try {
       const liveHit = (snap?.id.startsWith("ls-") ? snap : null) || await recoverLiveScoreMatch(next);
       if (liveHit?.id.startsWith("ls-")) {

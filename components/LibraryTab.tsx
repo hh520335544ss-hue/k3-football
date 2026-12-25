@@ -5,6 +5,7 @@ import { LeagueEmblem, RegionMark } from "@/components/SportArt";
 import { CONTINENTS, REGION_TILES, boardScoreText, leagueMetaBySlug, type ContinentId } from "@/lib/catalog";
 import { listLeagues, shortLeagueTag } from "@/lib/leagues";
 import type { Match } from "@/lib/types";
+import { safeFetchJson } from "@/lib/safe-fetch";
 
 interface StandingRow {
   rank: number;
@@ -54,8 +55,7 @@ export function LibraryTab({
     }
     let cancelled = false;
     setTableError("");
-    fetch(`/api/standings?slug=${encodeURIComponent(activeSlug)}`, { cache: "no-store" })
-      .then((res) => res.json())
+    safeFetchJson<{ ok?: boolean; error?: string; rows?: StandingRow[] }>(`/api/standings?slug=${encodeURIComponent(activeSlug)}`, { cache: "no-store" }, "积分榜暂时无法读取")
       .then((json) => {
         if (cancelled) return;
         if (!json.ok) {
@@ -66,7 +66,7 @@ export function LibraryTab({
         setTable(json.rows || []);
       })
       .catch(() => {
-        if (!cancelled) setTableError("积分榜读取失败");
+        if (!cancelled) setTableError("积分榜暂时无法读取");
       });
     return () => {
       cancelled = true;

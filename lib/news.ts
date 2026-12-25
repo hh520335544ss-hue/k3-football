@@ -152,13 +152,23 @@ function safeUrl(raw: string): string {
 }
 
 function cleanTitle(title: string, source: string): string {
-  const trimmed = title.trim();
-  if (source && trimmed.endsWith(` - ${source}`)) return trimmed.slice(0, -(source.length + 3)).trim();
-  return trimmed.replace(/\s+-\s+[^-]{1,24}$/, "").trim() || trimmed;
+  let text = title.trim();
+  for (let i = 0; i < 5; i += 1) {
+    const next = text
+      .replace(/^(\[[^\]\n]{1,16}\]\s*)+/, "")
+      .replace(/[\s_\-|]+(The Paper|澎湃新闻|篮球新闻|运动家|新浪体育|腾讯体育|网易体育)\s*$/i, "")
+      .replace(/(_[^\s_]{1,40})+$/u, "")
+      .trim();
+    if (next === text) break;
+    text = next;
+  }
+  if (source && text.endsWith(` - ${source}`)) text = text.slice(0, -(source.length + 3)).trim();
+  text = text.replace(/\s+-\s+[^-]{1,24}$/, "").trim();
+  return text || title.trim();
 }
 
 function normalizeTitle(title: string): string {
-  return title.toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  return cleanTitle(title, "").toLowerCase().replace(/[\s\p{P}]+/gu, "");
 }
 
 function stripHtml(value: string): string {
@@ -388,13 +398,16 @@ function dedupeSort(items: NewsItem[]): NewsItem[] {
   const seen = new Set<string>();
   const unique: NewsItem[] = [];
   for (const item of items) {
-    const key = normalizeTitle(item.title);
-    if (!key || seen.has(key) || isSpamNews(item.title, item.source)) continue;
-    if (item.category === "stars" && !isStarNews(item.title, item.source)) continue;
+    const title = cleanTitle(item.title, item.source);
+    const key = normalizeTitle(title);
+    if (!key || seen.has(key) || isSpamNews(title, item.source)) continue;
+    if (item.category === "stars" && !isStarNews(title, item.source)) continue;
     seen.add(key);
-    const topic = item.category === "stars" ? classifyStarTopic(item.title) : classifyNewsTopic(item.title);
+    const topic = item.category === "stars" ? classifyStarTopic(title) : classifyNewsTopic(title);
     unique.push({
       ...item,
+      title,
+      id: `${item.category}:${key}`,
       summary: item.summary || "",
       timeLabel: newsTimeLabel(item.publishedAt),
       topic,
@@ -409,7 +422,7 @@ async function loadSportTopic(
   topic: NewsTopic,
   fresh: boolean,
 ): Promise<{ items: NewsItem[]; source: string; warning?: string }> {
-  const cacheKey = `news:v3:${category}:${topic}`;
+  const cacheKey = `news:v4:${category}:${topic}`;
   if (!fresh) {
     const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
     if (cached) return cached;
@@ -458,7 +471,7 @@ export async function loadNews(category: NewsCategory, topic: NewsTopic = "all",
     return { ...payload, fetchedAt };
   }
 
-  const cacheKey = `news:v3:all:${topic}`;
+  const cacheKey = `news:v4:all:${topic}`;
   if (!fresh) {
     const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
     if (cached) return { ...cached, fetchedAt };

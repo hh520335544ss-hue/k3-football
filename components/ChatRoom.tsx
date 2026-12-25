@@ -17,6 +17,7 @@ import {
 import { playerNameZh } from "@/lib/player-zh";
 import type { ChatMessage, Match } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
+import { safeFetchJson } from "@/lib/safe-fetch";
 
 const EMOJIS = ["⚽", "🔥", "👏", "😱", "💪", "😂"];
 const NICK_KEY = "lvyin-chat-nick";
@@ -140,11 +141,10 @@ export function ChatRoom({
   useEffect(() => {
     let cancelled = false;
     const pull = () => {
-      fetch(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" })
-        .then((res) => res.json())
+      safeFetchJson<{ messages?: ChatMessage[] }>(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" }, "聊球暂时无法刷新")
         .then((json) => {
           if (cancelled) return;
-          const next = Array.isArray(json.messages) ? json.messages as ChatMessage[] : [];
+          const next = Array.isArray(json.messages) ? json.messages : [];
           setMessages(next);
           onMessages?.(next);
         })
@@ -193,12 +193,11 @@ export function ChatRoom({
     setSending(true);
     setError("");
     try {
-      const res = await fetch(`/api/chat/${encodeURIComponent(match.id)}`, {
+      const json = await safeFetchJson<{ ok?: boolean; error?: string; message?: ChatMessage }>(`/api/chat/${encodeURIComponent(match.id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nickname, text: body }),
-      });
-      const json = await res.json();
+      }, "发送失败，请稍后重试");
       if (!json.ok) {
         setError(json.error || "发送失败");
         return;
@@ -232,12 +231,11 @@ export function ChatRoom({
     setSending(true);
     setError("");
     try {
-      const res = await fetch(`/api/chat/${encodeURIComponent(match.id)}`, {
+      const json = await safeFetchJson<{ ok?: boolean; error?: string; message?: ChatMessage }>(`/api/chat/${encodeURIComponent(match.id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nickname, type: "gift", giftId: selectedGift.id, qty, target }),
-      });
-      const json = await res.json();
+      }, "礼物发送失败，请稍后重试");
       if (!json.ok) {
         setError(json.error || "礼物发送失败");
         return;

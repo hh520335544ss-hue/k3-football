@@ -205,7 +205,7 @@ function kickoffClose(a: string, b: string): boolean {
 
 async function fetchJson(url: string, headers: Record<string, string> = {}): Promise<Json> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12_000);
+  const timer = setTimeout(() => ctrl.abort(), 3500);
   try {
     const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...headers }, signal: ctrl.signal, cache: "no-store" });
     if (!res.ok) throw new Error(`upstream ${res.status}`);

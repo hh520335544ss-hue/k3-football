@@ -11,10 +11,24 @@ const ALLOWED_HOSTS = new Set([
 
 const logoCache = new Map<string, { type: string; body: ArrayBuffer; at: number }>();
 const missCache = new Map<string, number>();
+const inflight = new Map<string, Promise<{ type: string; body: ArrayBuffer } | null>>();
 const CACHE_MS = 86_400_000;
-const CACHE_MAX = 400;
-const MAX_BYTES = 1_500_000;
+const MISS_MS = 5 * 60_000;
+const CACHE_MAX = 150;
+const CACHE_BYTES_MAX = 15 * 1024 * 1024;
+const MAX_BYTES = 400_000;
 const MAX_SRC = 500;
+const UPSTREAM_MS = 3000;
+const CONCURRENCY = 6;
+let active = 0;
+const waiters: Array<() => void> = [];
+let cachedBytes = 0;
+
+const IMAGE_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "public, max-age=86400, immutable",
+  "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+};
 
 const FALLBACK_SVG = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -50,20 +64,19 @@ function sniffImage(body: ArrayBuffer): string | null {
   return null;
 }
 
-function imageResponse(type: string, body: ArrayBuffer | string): Response {
+function imageResponse(type: string, body: ArrayBuffer | string, cache = true): Response {
   return new Response(body, {
     status: 200,
     headers: {
       "Content-Type": type,
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+      ...IMAGE_HEADERS,
+      "Cache-Control": cache ? IMAGE_HEADERS["Cache-Control"] : "public, max-age=120",
     },
   });
 }
 
 function fallbackResponse(): Response {
-  return imageResponse("image/svg+xml; charset=utf-8", FALLBACK_SVG);
+  return imageResponse("image/svg+xml; charset=utf-8", FALLBACK_SVG, false);
 }
 
 function rememberMiss(key: string): void {
@@ -74,19 +87,44 @@ function rememberMiss(key: string): void {
   missCache.set(key, Date.now());
 }
 
-function rememberLogo(key: string, type: string, body: ArrayBuffer): void {
-  if (logoCache.size >= CACHE_MAX) {
+function evictLogo(): void {
+  while (logoCache.size > CACHE_MAX || cachedBytes > CACHE_BYTES_MAX) {
     const oldest = logoCache.keys().next().value;
-    if (oldest) logoCache.delete(oldest);
+    if (!oldest) break;
+    const hit = logoCache.get(oldest);
+    logoCache.delete(oldest);
+    cachedBytes -= hit?.body.byteLength || 0;
   }
+  if (cachedBytes < 0) cachedBytes = 0;
+}
+
+function rememberLogo(key: string, type: string, body: ArrayBuffer): void {
+  const previous = logoCache.get(key);
+  if (previous) cachedBytes -= previous.body.byteLength;
+  logoCache.delete(key);
   logoCache.set(key, { type, body, at: Date.now() });
+  cachedBytes += body.byteLength;
+  evictLogo();
+}
+
+async function withSlot<T>(job: () => Promise<T>): Promise<T> {
+  if (active >= CONCURRENCY) {
+    await new Promise<void>((resolve) => waiters.push(resolve));
+  }
+  active += 1;
+  try {
+    return await job();
+  } finally {
+    active -= 1;
+    waiters.shift()?.();
+  }
 }
 
 async function fetchAllowed(start: URL): Promise<{ url: URL; body: ArrayBuffer } | null> {
   let current = start;
   for (let hop = 0; hop < 3; hop += 1) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_MS);
     try {
       const upstream = await fetch(current, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; LvyinDingpan/1.0)", Accept: "image/png,image/jpeg,image/webp" },
@@ -117,6 +155,22 @@ async function fetchAllowed(start: URL): Promise<{ url: URL; body: ArrayBuffer }
   return null;
 }
 
+async function loadLogo(target: URL): Promise<{ type: string; body: ArrayBuffer } | null> {
+  const key = target.href;
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const job = withSlot(async () => {
+    const fetched = await fetchAllowed(target);
+    const type = fetched ? sniffImage(fetched.body) : null;
+    if (!fetched || !type) return null;
+    return { type, body: fetched.body };
+  }).finally(() => {
+    inflight.delete(key);
+  });
+  inflight.set(key, job);
+  return job;
+}
+
 export async function GET(request: Request) {
   const src = new URL(request.url).searchParams.get("src") || "";
   const target = allowedUrl(src);
@@ -124,21 +178,22 @@ export async function GET(request: Request) {
 
   const cached = logoCache.get(target.href);
   if (cached && Date.now() - cached.at < CACHE_MS) {
+    logoCache.delete(target.href);
+    logoCache.set(target.href, cached);
     return imageResponse(cached.type, cached.body);
   }
   const missed = missCache.get(target.href);
-  if (missed && Date.now() - missed < CACHE_MS) return fallbackResponse();
+  if (missed && Date.now() - missed < MISS_MS) return fallbackResponse();
 
   if (!rateLimit(`logo:${clientKey(request)}`, 2400)) {
     return fallbackResponse();
   }
 
-  const fetched = await fetchAllowed(target);
-  const type = fetched ? sniffImage(fetched.body) : null;
-  if (!fetched || !type) {
+  const loaded = await loadLogo(target);
+  if (!loaded) {
     rememberMiss(target.href);
     return fallbackResponse();
   }
-  rememberLogo(target.href, type, fetched.body);
-  return imageResponse(type, fetched.body);
+  rememberLogo(target.href, loaded.type, loaded.body);
+  return imageResponse(loaded.type, loaded.body);
 }
