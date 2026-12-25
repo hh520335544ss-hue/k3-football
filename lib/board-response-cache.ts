@@ -2,7 +2,7 @@
 // Fresh (< FRESH_MS): serve cached. Stale (< STALE_MS): serve cached and refresh in background.
 type Entry = { at: number; status: number; body: string; refreshing?: boolean };
 
-const FRESH_MS = 20_000;
+const FRESH_MS = 45_000;
 const STALE_MS = 10 * 60_000;
 const MAX_ENTRIES = 80;
 

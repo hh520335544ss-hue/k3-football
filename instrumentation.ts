@@ -23,7 +23,7 @@ export async function warmBoard() {
   }
   const { formatSingaporeDate, shiftSingaporeDate } = await import("@/lib/time");
   const today = formatSingaporeDate();
-  for (const day of [today]) {
+  for (const day of [today, shiftSingaporeDate(today, 1)]) {
     try {
       await fetch(`${base}/api/matches?date=${day}&provider=auto&sport=football`, { cache: "no-store" });
     } catch {
