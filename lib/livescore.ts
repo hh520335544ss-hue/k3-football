@@ -549,9 +549,29 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   return sport === "basketball" ? "篮球" : "足球";
 }
 
+const INTERRUPTED_EPS = /^(int\.?|aband\.?|susp\.?)|中断|腰斩|暂停/i;
+
+function interruptedLabel(eps: string, epr: number | null): string {
+  if (/aband|腰斩/i.test(eps)) return "腰斩";
+  if (/susp|暂停/i.test(eps)) return "暂停";
+  if (/int\.?|中断/i.test(eps) || epr === 6) return "中断";
+  return "";
+}
+
+function liveMinuteNumber(eps: string): number {
+  const match = String(eps || "").match(/(\d+)(?:\+(\d+))?/);
+  if (!match) return 0;
+  return Number(match[1]);
+}
+
+function isStoppageClock(eps: string): boolean {
+  return /^\d+\+\d+/.test(String(eps || "").trim());
+}
+
 function mapState(epr: number | null, eps: string): MatchState {
   if (epr === 3 || /canc\.?|取消/i.test(eps)) return "other";
   if (/postp|延期/i.test(eps)) return "other";
+  if (INTERRUPTED_EPS.test(eps) || epr === 6) return "other";
   if (epr === 2) return "post";
   if (epr === 1) return "in";
   if (epr === 0) return "pre";
@@ -615,9 +635,11 @@ function basketballLiveLabel(event: Json, eps: string): string {
   return fromEps || "进行中";
 }
 
-function statusText(state: MatchState, eps: string, sport: SportId, epr: number | null = null): string {
+function statusText(state: MatchState, eps: string, sport: SportId, epr: number | null = null, extraTime = false): string {
   if (epr === 3 || /canc\.?|取消/i.test(eps) || state === "other" && /canc/i.test(eps)) return "已取消";
   if (/postp/i.test(eps)) return "延期";
+  const stopped = interruptedLabel(eps, epr);
+  if (stopped) return stopped;
   if (eps === "HT") return "中场";
   if (state === "post" && (/^(OT|AET)$/i.test(eps) || /加时/.test(eps))) return "加时完";
   if (/^AP$/i.test(eps) || (state === "post" && /点球/.test(eps))) return "点球完";
@@ -625,6 +647,10 @@ function statusText(state: MatchState, eps: string, sport: SportId, epr: number 
   if (state === "post") return "完场";
   if (state === "in") {
     if (sport === "basketball") return basketballStatusZh(eps);
+    if (extraTime) {
+      const clock = (eps || "").replace(/'/g, "").trim();
+      return clock ? `加时 ${clock}'` : "加时";
+    }
     return eps || "进行中";
   }
   return "已取消";
@@ -690,10 +716,15 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     LIST_KICKOFF.set(`${sport}:${eid}`, kickoff);
   }
   const epr = num(event.Epr);
-  const cancelled = state === "other" && (epr === 3 || /canc\.?|取消/i.test(eps));
+  const interrupted = state === "other" && Boolean(interruptedLabel(eps, epr));
+  const cancelled = state === "other" && !interrupted && (epr === 3 || /canc\.?|取消|postp|延期/i.test(eps));
   const missingScore = num(event.Tr1) == null || num(event.Tr2) == null;
-  const homeScore = state === "pre" || cancelled || (state === "other" && missingScore) ? null : num(event.Tr1);
-  const awayScore = state === "pre" || cancelled || (state === "other" && missingScore) ? null : num(event.Tr2);
+  const homeScore = state === "pre" || cancelled || (state === "other" && !interrupted && missingScore) ? null : num(event.Tr1);
+  const awayScore = state === "pre" || cancelled || (state === "other" && !interrupted && missingScore) ? null : num(event.Tr2);
+  const extraTimeLive = state === "in" && sport !== "basketball" && sport !== "tennis" && !isStoppageClock(eps) && (
+    liveMinuteNumber(eps) > 90 || num(event.Tr1ET) != null || num(event.Tr2ET) != null
+  );
+  const liveMinute = liveMinuteNumber(eps) + Number((String(eps).match(/\+(\d+)/) || [])[1] || 0);
   const zh = leagueNameZh(country, league, sport);
   const leagueId = `ls:${country}:${league}`;
   return {
@@ -708,10 +739,10 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     kickoffTime: kickoff.time,
     singaporeDate: kickoff.date,
     state,
-    statusText: sport === "basketball" && state === "in" ? basketballLiveLabel(event, eps) : statusText(state, eps, sport, epr),
+    statusText: sport === "basketball" && state === "in" ? basketballLiveLabel(event, eps) : statusText(state, eps, sport, epr, extraTimeLive),
     minute: state === "in" ? (sport === "basketball" ? basketballLiveLabel(event, eps) : eps) : "",
     clockSeconds: null,
-    period: state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
+    period: extraTimeLive ? (liveMinute > 105 ? 4 : 3) : state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
     home: teamFrom(event.T1, homeScore, league, country),
     away: teamFrom(event.T2, awayScore, league, country),
     htHome: num(event.Trh1),
@@ -724,6 +755,7 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     penaltyHome: num(event.Trp1),
     penaltyAway: num(event.Trp2),
     venue: str(asRecord(event.Venue).Vnm),
+    venueCity: str(asRecord(event.Venue).Vcy) || undefined,
     events: [],
     stats: null,
     referenceLine: null,
@@ -864,6 +896,8 @@ function alignEspn(live: Match, espn: Match): Match {
         ahLive: espn.market.ahLive ? { ...espn.market.ahLive, line: espn.market.ahLive.line == null ? null : -espn.market.ahLive.line, leftEu: espn.market.ahLive.rightEu, rightEu: espn.market.ahLive.leftEu } : null,
         mlOpen: espn.market.mlOpen ? { homeEu: espn.market.mlOpen.awayEu, drawEu: espn.market.mlOpen.drawEu, awayEu: espn.market.mlOpen.homeEu } : null,
         mlLive: espn.market.mlLive ? { homeEu: espn.market.mlLive.awayEu, drawEu: espn.market.mlLive.drawEu, awayEu: espn.market.mlLive.homeEu } : null,
+        cornerOpen: espn.market.cornerKind === "ah" && espn.market.cornerOpen ? { ...espn.market.cornerOpen, line: espn.market.cornerOpen.line == null ? null : -espn.market.cornerOpen.line, leftEu: espn.market.cornerOpen.rightEu, rightEu: espn.market.cornerOpen.leftEu } : espn.market.cornerOpen ?? null,
+        cornerLive: espn.market.cornerKind === "ah" && espn.market.cornerLive ? { ...espn.market.cornerLive, line: espn.market.cornerLive.line == null ? null : -espn.market.cornerLive.line, leftEu: espn.market.cornerLive.rightEu, rightEu: espn.market.cornerLive.leftEu } : espn.market.cornerLive ?? null,
       }
     : espn.market;
   return {
@@ -1464,7 +1498,7 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
   const eid = football?.[1] || basketball?.[1] || tennis?.[1];
   if (!eid) throw new Error("比赛编号无效");
   const sport: LiveSport = basketball ? "basketball" : tennis ? "tennis" : "soccer";
-  const cacheKey = `ls:detail:v11:${LOCALE}:${sport}:${eid}`;
+  const cacheKey = `ls:detail:v12:${LOCALE}:${sport}:${eid}`;
   const cached = cacheGet<MatchDetail>(cacheKey);
   if (cached) return cached;
 

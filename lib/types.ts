@@ -99,6 +99,9 @@ export interface MarketBook {
   ouLive: SideQuote | null;
   mlOpen: MoneyQuote | null;
   mlLive: MoneyQuote | null;
+  cornerOpen: SideQuote | null;
+  cornerLive: SideQuote | null;
+  cornerKind?: "ah" | "ou";
 }
 
 export interface OddsHistoryPoint {
@@ -142,6 +145,7 @@ export interface Match {
   penaltyHome?: number | null;
   penaltyAway?: number | null;
   venue: string;
+  venueCity?: string;
   events: MatchEvent[];
   stats: MatchStats | null;
   corners?: { home: number; away: number } | null;

@@ -94,7 +94,29 @@ export function finishBadge(match: Match): string {
   return match.statusText || "";
 }
 
+export function isLiveExtraTime(match: Match): boolean {
+  if (match.state !== "in") return false;
+  const clock = `${match.minute || ""} ${match.statusText || ""}`;
+  if (/\d+\+\d+/.test(match.minute || "") && match.extraHome == null && match.extraAway == null && match.period < 3) return false;
+  if (match.period >= 3) return true;
+  if (match.extraHome != null || match.extraAway != null) return true;
+  const minute = Number.parseInt(match.minute || match.statusText || "", 10);
+  return Number.isFinite(minute) && minute > 90 || /加时/.test(clock);
+}
+
+export function liveExtraBadge(match: Match, minuteText = ""): string {
+  const raw = (minuteText || match.minute || match.statusText || "").replace(/'/g, "").replace(/^加时\s*/, "").trim();
+  if (!raw) return "加时";
+  return /^\d/.test(raw) ? `加时 ${raw}'` : `加时 ${raw}`;
+}
+
 export function finishSubline(match: Match): string {
+  if (isLiveExtraTime(match)) {
+    if (match.regularHome != null && match.regularAway != null) {
+      return `90' ${match.regularHome}-${match.regularAway} · 加时进行中`;
+    }
+    return "加时进行中";
+  }
   const kind = match.finishKind
     || (/点球完/.test(match.statusText || "") ? "ap" : /加时完/.test(match.statusText || "") ? "aet" : "");
   if (kind !== "ap" && kind !== "aet") return "";

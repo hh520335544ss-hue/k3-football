@@ -428,26 +428,28 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
     used.add(hit.id);
     const swapped = sideClose(match, hit.away.name, hit.home.name) && !sideClose(match, hit.home.name, hit.away.name);
     const live = hit.state === "in" || match.state === "in";
-    const keepBaseLive = preferBaseLive && match.state === "in";
+    const keepStopped = match.state === "other" && /中断|腰斩|暂停|已取消|延期/.test(match.statusText || "");
+    const keepExtra = match.state === "in" && (match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || ""));
+    const keepBaseLive = (preferBaseLive && match.state === "in") || keepStopped || keepExtra;
     const keepCupScore = match.finishKind === "aet" || match.finishKind === "ap" || /加时完|点球完/.test(match.statusText || "");
     const homeScore = swapped ? hit.away.score : hit.home.score;
     const awayScore = swapped ? hit.home.score : hit.away.score;
     return {
       ...match,
       betsEventId: hit.betsEventId || hit.id.replace(/^bf-/, ""),
-      state: live ? "in" : hit.state === "post" || match.state === "post" ? (match.state === "in" ? match.state : hit.state === "post" ? "post" : match.state) : match.state,
+      state: keepStopped ? match.state : live ? "in" : hit.state === "post" || match.state === "post" ? (match.state === "in" ? match.state : hit.state === "post" ? "post" : match.state) : match.state,
       statusText: keepBaseLive ? match.statusText : hit.state === "in" ? hit.statusText || match.statusText : match.statusText,
       minute: keepBaseLive ? match.minute : hit.state === "in" ? hit.minute || match.minute : match.minute,
       clockSeconds: keepBaseLive ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
       home: {
         ...match.home,
-        score: keepBaseLive || keepCupScore ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,
+        score: keepBaseLive || keepCupScore || keepStopped ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,
         nameZh: match.home.nameZh || hit.home.nameZh,
         logo: preferCrest(match.home.logo, swapped ? hit.away.logo : hit.home.logo),
       },
       away: {
         ...match.away,
-        score: keepBaseLive || keepCupScore ? match.away.score : hit.state === "in" || hit.state === "post" ? awayScore ?? match.away.score : match.away.score,
+        score: keepBaseLive || keepCupScore || keepStopped ? match.away.score : hit.state === "in" || hit.state === "post" ? awayScore ?? match.away.score : match.away.score,
         nameZh: match.away.nameZh || hit.away.nameZh,
         logo: preferCrest(match.away.logo, swapped ? hit.home.logo : hit.away.logo),
       },

@@ -417,7 +417,43 @@ export function OddsBoard({
       {!books.length ? <p className="odds-note">未配置多家机构盘口时，仅显示 1 个公开来源。不会补造水位。</p> : null}
 
       {pill === "corner" ? (
-        <p className="empty-detail">暂无公开角球盘口。有真实角球水位时才会显示。</p>
+        rows.some((item) => item.cornerOpen || item.cornerLive) ? (
+          <div className="odds-table-wrap">
+            <table className="odds-grid">
+              <thead>
+                <tr>
+                  <th>机构</th>
+                  <th colSpan={3}>初值</th>
+                  <th colSpan={3}>即时</th>
+                </tr>
+                <tr className="subhead">
+                  <th />
+                  <th>{rows.some((item) => item.cornerKind === "ah") ? "主水" : "大水"}</th>
+                  <th>盘口</th>
+                  <th>{rows.some((item) => item.cornerKind === "ah") ? "客水" : "小水"}</th>
+                  <th>{rows.some((item) => item.cornerKind === "ah") ? "主水" : "大水"}</th>
+                  <th>盘口</th>
+                  <th>{rows.some((item) => item.cornerKind === "ah") ? "客水" : "小水"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.filter((item) => item.cornerOpen || item.cornerLive).map((item) => (
+                  <tr key={`${item.source}-${item.provider}-corner`} className="book-row">
+                    <td className="book-name">{item.provider || item.sourceLabel}</td>
+                    <td colSpan={3} className="quote-pack">
+                      <QuoteCells quote={item.cornerOpen} open={null} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                    </td>
+                    <td colSpan={3} className="quote-pack">
+                      <QuoteCells quote={item.cornerLive} open={item.cornerOpen} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="empty-detail">暂无公开角球盘口。有真实角球水位时才会显示。</p>
+        )
       ) : rows.length ? (
         <div className="odds-table-wrap">
           <table className="odds-grid">

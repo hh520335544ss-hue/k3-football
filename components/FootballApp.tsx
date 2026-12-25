@@ -15,7 +15,7 @@ import { SportDetailView } from "@/components/SportDetailView";
 import { GlossySportIcon, HeaderGlyph } from "@/components/SportIcons";
 import { TabIcon, TeamCrest } from "@/components/SportArt";
 import { safeFetchJson } from "@/lib/safe-fetch";
-import { DEFAULT_FAVORITE_SLUGS, HOME_CATEGORIES, boardScoreText, extraTimeNote, finishBadge, finishSubline, type HomeCategoryId } from "@/lib/catalog";
+import { DEFAULT_FAVORITE_SLUGS, HOME_CATEGORIES, boardScoreText, extraTimeNote, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge, type HomeCategoryId } from "@/lib/catalog";
 import type { NewsItem, NewsTopic } from "@/lib/news";
 import { createDemoMatches, demoDetail, tickDemoMatches } from "@/lib/demo";
 import {
@@ -40,7 +40,8 @@ import {
   saveStars,
   saveWatch,
 } from "@/lib/storage";
-import { playCornerChime, playGoalWhistle, playRedCardChime, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
+import { playCornerChime, playGoalWhistle, playRedCardChime, playStrongRedAlert, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
+import { loadWatchAlerts } from "@/lib/watch-alerts";
 import { compareHotFirst, compareInstant, dailyHotLabels, isHotMatch, pinStarredFirst } from "@/lib/heat";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
@@ -261,12 +262,13 @@ function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
   if (!ticks.length) return matches;
   return matches.map((match) => {
     const tick = ticks.find((item) => tickMatches(match, item));
-    if (!tick) return match;
+    if (!tick || match.state === "other") return match;
+    const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
     return {
       ...match,
-      state: tick.state,
+      state: tick.state === "in" || match.state === "in" ? "in" : tick.state,
       minute: tick.minute || match.minute,
-      statusText: tick.statusText || match.statusText,
+      statusText: extra ? match.statusText : (tick.statusText || match.statusText),
       home: {
         ...match.home,
         score: tick.homeScore ?? match.home.score,
@@ -353,6 +355,7 @@ export function FootballApp() {
   const syncedAt = useRef<Record<string, number>>({});
   const listScroll = useRef(0);
   const prevRed = useRef<Record<string, number>>({});
+  const prevLines = useRef<Record<string, string>>({});
   const prevCorners = useRef<Record<string, number>>({});
   const [updateReady, setUpdateReady] = useState(false);
   const [swVersion, setSwVersion] = useState(APP_VERSION);
@@ -905,6 +908,16 @@ export function FootballApp() {
       }
       const reds = (match.redCards?.home ?? match.home.red) + (match.redCards?.away ?? match.away.red);
       const prevReds = prevRed.current[match.id];
+      const watchPref = loadWatchAlerts()[match.id];
+      if (prevReds != null && reds > prevReds && watchPref?.redHaptic && match.state === "in") {
+        const fireKey = `${match.id}:red-watch:${reds}`;
+        if (!fired.current.has(fireKey)) {
+          fired.current.add(fireKey);
+          pushToast(`红牌强提醒 · ${match.home.nameZh} ${scoreText(match)} ${match.away.nameZh}`);
+          try { playStrongRedAlert(); } catch { /* autoplay may be blocked */ }
+          telegramHaptic("warning");
+        }
+      }
       if (prevReds != null && reds > prevReds && watched && match.state !== "pre") {
         const fireKey = `${match.id}:red:${reds}`;
         if (!fired.current.has(fireKey)) {
@@ -946,6 +959,26 @@ export function FootballApp() {
       prevRed.current[match.id] = reds;
       if (corners != null) prevCorners.current[match.id] = corners;
       prevScores.current[match.id] = { home: homeScore, away: awayScore };
+
+      const minuteNow = minuteNumber(match);
+      if (watchPref?.nil70 && match.state === "in" && minuteNow != null && minuteNow >= 70 && match.home.score === 0 && match.away.score === 0) {
+        const fireKey = `${match.id}:nil70`;
+        if (!fired.current.has(fireKey)) {
+          fired.current.add(fireKey);
+          pushToast(`70分钟仍 0:0 · ${match.home.nameZh} vs ${match.away.nameZh}`);
+        }
+      }
+      const book = listBooksRef.current[match.id] || match.market || null;
+      const lineKey = `${book?.ahLive?.line ?? book?.ahOpen?.line ?? ""}|${book?.ouLive?.line ?? book?.ouOpen?.line ?? ""}`;
+      const prevLine = prevLines.current[match.id];
+      if (watchPref?.lineJump && prevLine && lineKey !== "|" && prevLine !== lineKey && match.state !== "pre") {
+        const fireKey = `${match.id}:line:${lineKey}`;
+        if (!fired.current.has(fireKey)) {
+          fired.current.add(fireKey);
+          pushToast(`让球/大小跳盘 · ${match.home.nameZh} vs ${match.away.nameZh}`);
+        }
+      }
+      if (lineKey !== "|") prevLines.current[match.id] = lineKey;
 
       for (const rule of alerts.filter((a) => a.enabled && a.matchId === match.id)) {
         if (rule.goal && scored) {
@@ -2159,7 +2192,9 @@ function MatchRow({
   const ht = isHalfTime(match);
   const live = match.state === "in" && !ht;
   const upcoming = match.state === "pre";
-  const cancelled = match.state === "other" || /取消|延期/.test(match.statusText || "");
+  const interrupted = /^(中断|腰斩|暂停)$/.test(match.statusText || "");
+  const cancelled = !interrupted && (match.state === "other" || /取消|延期/.test(match.statusText || ""));
+  const extraLive = isLiveExtraTime(match);
   const jump = [
     lineJumpBadge(match.market?.ahOpen?.line, match.market?.ahLive?.line, "ah") || lineJumpBadge(book?.ahOpen?.line, book?.ahLive?.line, "ah"),
     lineJumpBadge(match.market?.ouOpen?.line, match.market?.ouLive?.line, "ou") || lineJumpBadge(book?.ouOpen?.line, book?.ouLive?.line, "ou"),
@@ -2197,8 +2232,8 @@ function MatchRow({
       <div className="center-col">
         <div className="line-status">
           <span className="line-odds">{!oddsView && lines ? lines : ""}</span>
-          <span className={`status ${live ? "live" : ht ? "ht" : match.state === "post" ? "ft" : "pre"}`}>
-            {live ? <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{/^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</> : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完场") : (cancelled ? match.statusText : "未开")}
+          <span className={`status ${live ? "live" : ht ? "ht" : match.state === "post" ? "ft" : interrupted ? "stop" : "pre"}`}>
+            {live ? (extraLive ? liveExtraBadge(match, minuteText || liveMinuteLabel(match)) : <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{/^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</>) : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完场") : (interrupted || cancelled ? match.statusText : "未开")}
           </span>
           <span className="line-jump-inline">{!oddsView && jump ? jump : ""}</span>
         </div>
@@ -2552,14 +2587,16 @@ function matchesSafeLive(payload: ScoreboardPayload | null) {
 }
 
 function mergeLiveDetail(detail: MatchDetail, live: Match): MatchDetail {
-  const rank = { other: 0, pre: 1, in: 2, post: 3 } as const;
-  const state = rank[live.state] >= rank[detail.state] ? live.state : detail.state;
-  const takeLive = rank[live.state] >= rank[detail.state];
+  const rank = { pre: 0, other: 1, in: 2, post: 3 } as const;
+  const stopped = (match: Match) => match.state === "other" && /^(中断|腰斩|暂停|已取消|延期)$/.test(match.statusText || "");
+  const keepStopped = stopped(detail) || (stopped(live) && (detail.state !== "in" || !/^\d/.test(detail.minute || "")));
+  const state = keepStopped ? "other" : rank[live.state] >= rank[detail.state] ? live.state : detail.state;
+  const takeLive = !keepStopped && rank[live.state] >= rank[detail.state];
   return {
     ...detail,
     state,
     minute: takeLive ? (live.minute || detail.minute) : (detail.minute || live.minute),
-    statusText: takeLive ? (live.statusText || detail.statusText) : (detail.statusText || live.statusText),
+    statusText: keepStopped ? (stopped(detail) ? detail.statusText : live.statusText) : takeLive ? (live.statusText || detail.statusText) : (detail.statusText || live.statusText),
     clockSeconds: live.clockSeconds ?? detail.clockSeconds,
     period: live.period || detail.period,
     htHome: live.htHome ?? detail.htHome,
@@ -2598,6 +2635,8 @@ function mergeLiveDetail(detail: MatchDetail, live: Match): MatchDetail {
     corners: detail.corners ?? live.corners ?? null,
     yellowCards: detail.yellowCards ?? live.yellowCards,
     redCards: detail.redCards ?? live.redCards,
+    venue: detail.venue || live.venue,
+    venueCity: detail.venueCity || live.venueCity,
     market: detail.market || live.market || null,
     referenceLine: detail.referenceLine || live.referenceLine,
     analysis: detail.analysis,

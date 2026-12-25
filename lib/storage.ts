@@ -18,6 +18,7 @@ const TELEGRAM_ISOLATED = new Set([
   KEYS.stars,
   KEYS.watch,
   KEYS.alerts,
+  "lvyin.watchAlerts",
   KEYS.settings,
   ALERT_MODE_KEY,
   CLEAN_WATCH_KEY,

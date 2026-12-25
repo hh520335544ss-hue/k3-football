@@ -1,7 +1,7 @@
 import { leagueBySlug, listLeagues, type LeagueMeta } from "./leagues";
 import type { CrownTrack, Match, WatchEntry } from "./types";
 
-export { finishBadge, finishSubline } from "./finish";
+export { finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "./finish";
 
 export const HOME_CATEGORIES = [
   { id: "hot", label: "热点", sport: "football" },
@@ -103,9 +103,11 @@ export function totalGoals(match: Match): number {
 export function extraTimeNote(match: Match): string | null {
   const blob = `${match.statusText} ${match.minute}`;
   if (/点球/.test(blob) && match.state === "in") return "点球大战进行中";
-  if (/加时/.test(blob) && match.state === "in") return "加时赛进行中";
+  if (match.state === "in" && (match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(blob))) {
+    return null;
+  }
   const minute = Number.parseInt(match.minute || match.statusText, 10);
-  if (match.state === "in" && Number.isFinite(minute) && minute >= 90) {
+  if (match.state === "in" && Number.isFinite(minute) && minute >= 90 && match.extraHome == null && match.extraAway == null && match.period < 3) {
     const score = boardScoreText(match);
     return `90分钟前后 ${score}，当前 ${match.minute || match.statusText}`;
   }

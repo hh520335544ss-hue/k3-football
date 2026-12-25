@@ -7,6 +7,10 @@ globalStore.__lvyinMatchSnapshots = snapshots;
 const SNAP_TTL_MS = 30 * 60_000;
 const STATE_RANK: Record<MatchState, number> = { other: 0, pre: 1, in: 2, post: 3 };
 
+function isStoppedMatch(match: Pick<Match, "state" | "statusText">): boolean {
+  return match.state === "other" && /^(中断|腰斩|暂停|已取消|延期)$/.test(match.statusText || "");
+}
+
 function placeholderName(value: string | undefined): boolean {
   const text = String(value || "").trim();
   return !text || text === "待定" || text === "TBD";
@@ -86,8 +90,9 @@ function cupScore(primary: Match, secondary: Match, side: "home" | "away"): numb
 
 export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): MatchDetail {
   if (!snap) return detail;
-  const state = richerState(detail.state, snap.state);
-  const useSnapClock = state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
+  const detailStopped = isStoppedMatch(detail);
+  const state = detailStopped ? detail.state : richerState(detail.state, snap.state);
+  const useSnapClock = !detailStopped && state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
   return {
     ...detail,
     betsEventId: detail.betsEventId || snap.betsEventId,
@@ -99,8 +104,8 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
     kickoffTime: detail.kickoffTime || snap.kickoffTime,
     singaporeDate: detail.singaporeDate || snap.singaporeDate,
     state,
-    statusText: useSnapClock ? (snap.statusText || detail.statusText) : (detail.statusText || snap.statusText),
-    minute: useSnapClock ? (snap.minute || detail.minute) : (detail.minute || snap.minute),
+    statusText: detailStopped ? detail.statusText : useSnapClock ? (snap.statusText || detail.statusText) : (detail.statusText || snap.statusText),
+    minute: detailStopped ? detail.minute : useSnapClock ? (snap.minute || detail.minute) : (detail.minute || snap.minute),
     clockSeconds: detail.clockSeconds ?? snap.clockSeconds,
     period: detail.period || snap.period,
     htHome: detail.htHome ?? snap.htHome,
@@ -118,7 +123,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
       name: pickName(detail.home.name, snap.home.name),
       nameZh: pickName(detail.home.nameZh, snap.home.nameZh),
       logo: detail.home.logo || snap.home.logo,
-      score: isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "home") : (detail.home.score ?? snap.home.score),
+      score: detailStopped ? (detail.home.score ?? snap.home.score) : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "home") : (detail.home.score ?? snap.home.score),
     },
     away: {
       ...detail.away,
@@ -126,7 +131,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
       name: pickName(detail.away.name, snap.away.name),
       nameZh: pickName(detail.away.nameZh, snap.away.nameZh),
       logo: detail.away.logo || snap.away.logo,
-      score: isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : (detail.away.score ?? snap.away.score),
+      score: detailStopped ? (detail.away.score ?? snap.away.score) : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : (detail.away.score ?? snap.away.score),
     },
     events: mergeMatchEvents(detail.events, snap.events, detail.home.id || snap.home.id, detail.away.id || snap.away.id),
     stats: detail.stats || snap.stats,
@@ -136,14 +141,15 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
 }
 
 export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): MatchDetail {
-  const state = richerState(primary.state, live.state);
-  const takeLive = STATE_RANK[live.state] > STATE_RANK[primary.state] || (primary.state === "pre" && live.state !== "pre");
+  const primaryStopped = isStoppedMatch(primary);
+  const state = primaryStopped ? primary.state : richerState(primary.state, live.state);
+  const takeLive = !primaryStopped && (STATE_RANK[live.state] > STATE_RANK[primary.state] || (primary.state === "pre" && live.state !== "pre"));
   return {
     ...primary,
     betsEventId: primary.betsEventId || live.betsEventId || (live.id.startsWith("bf-") ? live.id.slice(3) : undefined),
     state,
-    statusText: takeLive ? (live.statusText || primary.statusText) : (primary.statusText || live.statusText),
-    minute: takeLive ? (live.minute || primary.minute) : (primary.minute || live.minute),
+    statusText: primaryStopped ? primary.statusText : takeLive ? (live.statusText || primary.statusText) : (primary.statusText || live.statusText),
+    minute: primaryStopped ? primary.minute : takeLive ? (live.minute || primary.minute) : (primary.minute || live.minute),
     clockSeconds: takeLive ? (live.clockSeconds ?? primary.clockSeconds) : (primary.clockSeconds ?? live.clockSeconds),
     period: takeLive ? (live.period || primary.period) : (primary.period || live.period),
     htHome: primary.htHome ?? live.htHome,
@@ -160,7 +166,9 @@ export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): Match
       name: pickName(primary.home.name, live.home.name),
       nameZh: pickName(primary.home.nameZh, live.home.nameZh),
       logo: primary.home.logo || live.home.logo,
-      score: isCupFinishMatch(primary) || isCupFinishMatch(live)
+      score: primaryStopped
+        ? (primary.home.score ?? live.home.score)
+        : isCupFinishMatch(primary) || isCupFinishMatch(live)
         ? cupScore(primary, live, "home")
         : (takeLive ? (live.home.score ?? primary.home.score) : (primary.home.score ?? live.home.score)),
       corners: primary.home.corners ?? live.home.corners,
@@ -170,7 +178,9 @@ export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): Match
       name: pickName(primary.away.name, live.away.name),
       nameZh: pickName(primary.away.nameZh, live.away.nameZh),
       logo: primary.away.logo || live.away.logo,
-      score: isCupFinishMatch(primary) || isCupFinishMatch(live)
+      score: primaryStopped
+        ? (primary.away.score ?? live.away.score)
+        : isCupFinishMatch(primary) || isCupFinishMatch(live)
         ? cupScore(primary, live, "away")
         : (takeLive ? (live.away.score ?? primary.away.score) : (primary.away.score ?? live.away.score)),
       corners: primary.away.corners ?? live.away.corners,

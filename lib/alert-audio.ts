@@ -72,6 +72,21 @@ export function playRedCardChime(): void {
   }
 }
 
+export function playStrongRedAlert(): void {
+  const ctx = context();
+  if (ctx) {
+    const now = ctx.currentTime;
+    tone(ctx, 520, now, 0.12, "square", 0.09);
+    tone(ctx, 240, now + 0.14, 0.28, "sawtooth", 0.08);
+    tone(ctx, 180, now + 0.42, 0.22, "square", 0.07);
+  }
+  try {
+    navigator.vibrate?.([120, 40, 160, 40, 180]);
+  } catch {
+    /* vibration may be blocked */
+  }
+}
+
 export function playCornerChime(): void {
   const ctx = context();
   if (!ctx) return;

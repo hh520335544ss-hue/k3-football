@@ -169,6 +169,8 @@ export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
     ouLive: ouLive?.line == null && ouLive?.leftEu == null ? null : ouLive,
     mlOpen,
     mlLive,
+    cornerOpen: null,
+    cornerLive: null,
   };
 }
 
@@ -251,6 +253,32 @@ function betsOu(row: Json | null): SideQuote | null {
   return quote(parseHandicap(row.handicap), euFromDecimal(row.over_od), euFromDecimal(row.under_od));
 }
 
+function betsCorner(row: Json | null): { quote: SideQuote; kind: "ah" | "ou" } | null {
+  if (!row) return null;
+  if (row.over_od != null || row.under_od != null) {
+    const next = betsOu(row);
+    return next ? { quote: next, kind: "ou" } : null;
+  }
+  if (row.home_od != null || row.away_od != null) {
+    const next = betsAh(row);
+    return next ? { quote: next, kind: "ah" } : null;
+  }
+  return null;
+}
+
+function cornerEnds(rows: unknown): { open: SideQuote | null; live: SideQuote | null; kind?: "ah" | "ou" } {
+  const list = asArray(rows).map(asRecord).filter((row) => Object.keys(row).length);
+  if (!list.length) return { open: null, live: null };
+  const sorted = [...list].sort((a, b) => Number(a.add_time || 0) - Number(b.add_time || 0));
+  const open = betsCorner(sorted[0]);
+  const live = betsCorner(sorted[sorted.length - 1]) || open;
+  return {
+    open: open?.quote ?? null,
+    live: live?.quote ?? null,
+    kind: live?.kind || open?.kind,
+  };
+}
+
 function betsMl(row: Json | null): MoneyQuote | null {
   if (!row) return null;
   return money(euFromDecimal(row.home_od), euFromDecimal(row.draw_od), euFromDecimal(row.away_od));
@@ -281,13 +309,14 @@ function bookFromBets(payload: Json, source: string, sport: SportId): MarketBook
   const ahRows = odds[`${prefix}_2`];
   const ouRows = odds[`${prefix}_3`];
   const mlRows = odds[`${prefix}_1`];
+  const corner = cornerEnds(odds[`${prefix}_4`]);
   const ahLive = betsAh(latestRow(ahRows));
   const ouLive = betsOu(latestRow(ouRows));
   const mlLive = betsMl(latestRow(mlRows));
   const ahOpen = betsAh(firstRow(ahRows));
   const ouOpen = betsOu(firstRow(ouRows));
   const mlOpen = betsMl(firstRow(mlRows));
-  if (!ahLive && !ouLive && !mlLive) return null;
+  if (!ahLive && !ouLive && !mlLive && !corner.open && !corner.live) return null;
   const meta = BOOK_LABEL[canonicalBookSource(source)] || { source: "bet365" as const, label: source };
   return {
     source: meta.source,
@@ -299,6 +328,9 @@ function bookFromBets(payload: Json, source: string, sport: SportId): MarketBook
     ouLive,
     mlOpen,
     mlLive,
+    cornerOpen: corner.open,
+    cornerLive: corner.live,
+    cornerKind: corner.kind,
   };
 }
 
@@ -315,7 +347,9 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
   const ouLive = betsOu(asRecord(end[`${prefix}_3`])) || ouOpen;
   const mlOpen = betsMl(asRecord(start[`${prefix}_1`]));
   const mlLive = betsMl(asRecord(end[`${prefix}_1`])) || mlOpen;
-  if (!ahLive && !ouLive && !mlLive) return null;
+  const cornerOpen = betsCorner(asRecord(start[`${prefix}_4`]));
+  const cornerLive = betsCorner(asRecord(end[`${prefix}_4`])) || cornerOpen;
+  if (!ahLive && !ouLive && !mlLive && !cornerOpen && !cornerLive) return null;
   const meta = BOOK_LABEL[canonicalBookSource(sourceName)] || { source: "bet365" as const, label: sourceName };
   return {
     source: meta.source,
@@ -327,7 +361,32 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
     ouLive,
     mlOpen,
     mlLive,
+    cornerOpen: cornerOpen?.quote ?? null,
+    cornerLive: cornerLive?.quote ?? null,
+    cornerKind: cornerLive?.kind || cornerOpen?.kind,
   };
+}
+
+async function attachCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<MarketBook> {
+  if (sport !== "football") return { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null };
+  if (book.cornerOpen || book.cornerLive) return book;
+  const aliases = source === "crown" ? ["crown", "singbet"] : [source];
+  for (const alias of aliases) {
+    try {
+      const payload = await fetchBetsApi(
+        `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=4`,
+        token,
+      );
+      if (num(payload.success) === 0) continue;
+      const odds = asRecord(asRecord(payload.results).odds || payload.results);
+      const corner = cornerEnds(odds["1_4"]);
+      if (!corner.open && !corner.live) continue;
+      return { ...book, cornerOpen: corner.open, cornerLive: corner.live, cornerKind: corner.kind };
+    } catch {
+      /* corner market is optional */
+    }
+  }
+  return { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null };
 }
 
 function sourcesForBook(book: OddsBookId | undefined): string[] {
@@ -339,7 +398,7 @@ function sourcesForBook(book: OddsBookId | undefined): string[] {
 }
 
 async function loadBetsBook(eventId: string, token: string, sport: SportId, bookChoice: OddsBookId = "crown-bet365", live = false): Promise<MarketBook | null> {
-  const cacheKey = `odds:bets:${sport}:${eventId}:${bookChoice}:${token.slice(-4)}`;
+  const cacheKey = `odds:bets:c4:${sport}:${eventId}:${bookChoice}:${token.slice(-4)}`;
   const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
   if (cached) return cached.book;
   const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
@@ -357,15 +416,16 @@ async function loadBetsBook(eventId: string, token: string, sport: SportId, book
     if (Object.keys(sourceBlock).length) {
       const fromSummary = bookFromSummary({ results: { [source]: sourceBlock } }, source, sport);
       if (fromSummary) {
-        cacheSet(cacheKey, { book: fromSummary }, ttl);
-        return fromSummary;
+        const withCorners = await attachCornerQuotes(fromSummary, eventId, source, token, sport);
+        cacheSet(cacheKey, { book: withCorners }, ttl);
+        return withCorners;
       }
     }
     const aliases = source === "crown" ? ["crown", "singbet"] : [source];
     for (const alias of aliases) {
       try {
         const payload = await fetchBetsApi(
-          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=1,2,3`,
+          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=1,2,3,4`,
           token,
         );
         if (num(payload.success) === 0) continue;
@@ -498,6 +558,8 @@ function parseApiFootballBook(row: Json): MarketBook | null {
     ouLive,
     mlOpen: null,
     mlLive,
+    cornerOpen: null,
+    cornerLive: null,
   };
 }
 
@@ -655,6 +717,8 @@ function swapBook(book: MarketBook): MarketBook {
     ahLive: book.ahLive ? { ...book.ahLive, line: book.ahLive.line == null ? null : -book.ahLive.line, leftEu: book.ahLive.rightEu, rightEu: book.ahLive.leftEu } : null,
     mlOpen: book.mlOpen ? { homeEu: book.mlOpen.awayEu, drawEu: book.mlOpen.drawEu, awayEu: book.mlOpen.homeEu } : null,
     mlLive: book.mlLive ? { homeEu: book.mlLive.awayEu, drawEu: book.mlLive.drawEu, awayEu: book.mlLive.homeEu } : null,
+    cornerOpen: book.cornerKind === "ah" && book.cornerOpen ? { ...book.cornerOpen, line: book.cornerOpen.line == null ? null : -book.cornerOpen.line, leftEu: book.cornerOpen.rightEu, rightEu: book.cornerOpen.leftEu } : book.cornerOpen ?? null,
+    cornerLive: book.cornerKind === "ah" && book.cornerLive ? { ...book.cornerLive, line: book.cornerLive.line == null ? null : -book.cornerLive.line, leftEu: book.cornerLive.rightEu, rightEu: book.cornerLive.leftEu } : book.cornerLive ?? null,
   };
 }
 
@@ -723,7 +787,7 @@ export async function loadSelectedBook(eventId: string, token: string, sport: Sp
 }
 
 export async function loadBookmakerBooks(eventId: string, token: string, sport: SportId, live = false): Promise<MarketBook[]> {
-  const cacheKey = `odds:bets:all:${sport}:${eventId}:${token.slice(-4)}`;
+  const cacheKey = `odds:bets:all:c4:${sport}:${eventId}:${token.slice(-4)}`;
   const cached = cacheGet<MarketBook[]>(cacheKey);
   if (cached) return cached;
   const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
@@ -739,7 +803,7 @@ export async function loadBookmakerBooks(eventId: string, token: string, sport: 
       const book = bookFromSummary({ results: { [canonical]: results[source] } }, canonical, sport);
       if (book) {
         seen.add(canonical);
-        books.push(book);
+        books.push(await attachCornerQuotes(book, eventId, canonical, token, sport));
       }
     }
     books.sort((a, b) => Number(b.source === "crown") - Number(a.source === "crown") || Number(b.source === "bet365") - Number(a.source === "bet365"));
@@ -750,7 +814,7 @@ export async function loadBookmakerBooks(eventId: string, token: string, sport: 
     for (const source of ["crown", "bet365", "sbobet", "188bet", "macauslot"]) {
       try {
         const payload = await fetchBetsApi(
-          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(source)}&odds_market=1,2,3`,
+          `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(source)}&odds_market=1,2,3,4`,
           token,
         );
         if (num(payload.success) === 0) continue;

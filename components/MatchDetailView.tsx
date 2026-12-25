@@ -10,7 +10,7 @@ import { StadiumPitch } from "@/components/StadiumPitch";
 import { TeamCrest } from "@/components/SportArt";
 import { safeFetchJson } from "@/lib/safe-fetch";
 import { depthTiltHandlers } from "@/components/DepthTilt";
-import { boardScoreText, finishBadge, finishSubline } from "@/lib/catalog";
+import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
@@ -37,6 +37,7 @@ import {
 } from "@/lib/odds";
 import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
 import { loadCleanWatchPref, loadSpeedModePref, saveCleanWatchPref, saveSpeedModePref } from "@/lib/storage";
+import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
 
 const WATCH_BAR_KEY = "lvyin-detail-watch-collapsed";
 
@@ -273,6 +274,8 @@ export function MatchDetailView({
         </>
       )}
 
+      <WatchAlertDrawer matchId={match.id} />
+
       {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
       {tab === "odds" && (
         <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
@@ -453,10 +456,12 @@ function PitchHeader({
   const status = match.statusText === "中场" || match.minute === "HT"
     ? "中场"
     : live
-      ? ticking || match.minute || match.statusText
+      ? (isLiveExtraTime(match) ? liveExtraBadge(match, ticking || match.minute || match.statusText) : (ticking || match.minute || match.statusText))
       : match.state === "post"
         ? finishBadge(match)
-        : "未开";
+        : match.state === "other"
+          ? (match.statusText || "中断")
+          : "未开";
   const ht = match.htHome != null && match.htAway != null ? `(${match.htHome}:${match.htAway})` : "";
   const cupLine = finishSubline(match);
   const homeCorners = match.corners?.home ?? match.home.corners ?? match.stats?.corners[0];
@@ -476,7 +481,7 @@ function PitchHeader({
             <b>{match.home.nameZh}</b>
           </div>
           <div className="pitch-center">
-            <span>{status} {ht}</span>
+            <span className={match.state === "other" && /^(中断|腰斩|暂停)$/.test(match.statusText || "") ? "status stop" : undefined}>{status} {ht}</span>
             <strong>{boardScoreText(match, true)}</strong>
             {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
           </div>
@@ -528,6 +533,7 @@ function PitchHeader({
         </div>
       </div>
       )}
+      <VenueWeatherBar match={match} />
     </header>
   );
 }
@@ -1303,6 +1309,62 @@ function lastSixStats(form: TeamForm | null | undefined): { played: number; scor
 
 function sameVenueH2h(row: HistoryMatch, match: Match): boolean {
   return sameClubName(row.homeZh, match.home.nameZh) && sameClubName(row.awayZh, match.away.nameZh);
+}
+
+function VenueWeatherBar({ match }: { match: Match }) {
+  const [line, setLine] = useState("");
+  useEffect(() => {
+    setLine("");
+    if (!match.venue) return;
+    let cancelled = false;
+    const params = new URLSearchParams({ venue: match.venue });
+    if (match.venueCity) params.set("city", match.venueCity);
+    safeFetchJson<{ weather?: { venue?: string; temperatureC?: number; weather?: string; windKmh?: number } | null }>(
+      `/api/weather?${params.toString()}`,
+      { cache: "no-store" },
+      "",
+    )
+      .then((json) => {
+        const weather = json.weather;
+        if (cancelled || !weather || weather.temperatureC == null || !weather.weather || weather.windKmh == null) return;
+        setLine(`${weather.venue || match.venue} · ${weather.temperatureC}°C · ${weather.weather} · 风速 ${weather.windKmh} km/h`);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id, match.venue, match.venueCity]);
+  if (!line) return null;
+  return <p className="venue-weather-bar">{line}</p>;
+}
+
+function WatchAlertDrawer({ matchId }: { matchId: string }) {
+  const [open, setOpen] = useState(false);
+  const [pref, setPref] = useState<WatchAlertPref>({ nil70: false, lineJump: false, redHaptic: false });
+  useEffect(() => {
+    setPref(loadMatchWatchAlert(matchId));
+    setOpen(false);
+  }, [matchId]);
+  const toggle = (key: keyof WatchAlertPref) => {
+    const next = { ...pref, [key]: !pref[key] };
+    setPref(next);
+    saveMatchWatchAlert(matchId, next);
+    telegramHaptic("selection");
+  };
+  return (
+    <div className="watch-alert-drawer">
+      <button type="button" className="watch-alert-toggle" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+        条件提醒{pref.nil70 || pref.lineJump || pref.redHaptic ? " · 已开启" : ""}
+      </button>
+      {open ? (
+        <div className="watch-alert-pop" role="dialog" aria-label="本场条件提醒">
+          <button type="button" className={pref.nil70 ? "on" : ""} onClick={() => toggle("nil70")}>70分钟仍 0:0 提醒</button>
+          <button type="button" className={pref.lineJump ? "on" : ""} onClick={() => toggle("lineJump")}>让球/大小跳盘提醒</button>
+          <button type="button" className={pref.redHaptic ? "on" : ""} onClick={() => toggle("redHaptic")}>红牌强震动提醒</button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {

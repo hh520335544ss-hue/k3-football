@@ -179,11 +179,12 @@ export function setTelegramBackButton(visible: boolean, onBack?: () => void): vo
   }
 }
 
-export function telegramHaptic(kind: "light" | "selection" = "light"): void {
+export function telegramHaptic(kind: "light" | "selection" | "warning" = "light"): void {
   const haptic = getTelegramWebApp()?.HapticFeedback;
   if (!haptic) return;
   try {
     if (kind === "selection") haptic.selectionChanged?.();
+    else if (kind === "warning") haptic.notificationOccurred?.("warning");
     else haptic.impactOccurred("light");
   } catch {
     /* some WebViews block haptics */
