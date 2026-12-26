@@ -1368,9 +1368,9 @@ function sameVenueH2h(row: HistoryMatch, match: Match): boolean {
 }
 
 function VenueWeatherBar({ match }: { match: Match }) {
-  const [line, setLine] = useState("");
+  const [line, setLine] = useState(match.venue || "");
   useEffect(() => {
-    setLine("");
+    setLine(match.venue || "");
     if (!match.venue) return;
     let cancelled = false;
     const params = new URLSearchParams({ venue: match.venue });
@@ -1390,8 +1390,7 @@ function VenueWeatherBar({ match }: { match: Match }) {
       cancelled = true;
     };
   }, [match.id, match.venue, match.venueCity]);
-  if (!line) return null;
-  return <p className="venue-weather-bar">{line}</p>;
+  return <p className={`venue-weather-bar${line ? "" : " pending"}`}>{line || "\u00a0"}</p>;
 }
 
 function WatchAlertDrawer({ matchId }: { matchId: string }) {

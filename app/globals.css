@@ -692,6 +692,10 @@ img { display: block; }
   font-weight: 750;
 }
 .venue-weather-bar {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
   margin: 8px 12px 0;
   padding: 6px 10px;
   border-radius: 10px;
@@ -699,7 +703,13 @@ img { display: block; }
   color: var(--muted);
   font-size: 12px;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.venue-weather-bar.pending {
+  color: transparent;
 }
 .watch-alert-drawer { margin: 8px 12px 0; }
 .watch-alert-toggle {
@@ -754,6 +764,8 @@ img { display: block; }
 .side.home { justify-content: flex-end; }
 .side.away { justify-content: flex-start; }
 .side .nm {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -766,6 +778,7 @@ img { display: block; }
     -webkit-box-orient: vertical;
     line-height: 15px;
     font-size: 12px;
+    overflow: hidden;
   }
 }
 .side .team-crest-wrap { width: 16px; height: 16px; box-shadow: none; background: #152033; }
@@ -827,6 +840,50 @@ img { display: block; }
   padding: 4px 12px 0;
   color: rgba(255,255,255,0.92);
   font-size: 12px;
+}
+.live-refresh-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.sound-toggle {
+  border: 1px solid rgba(245, 197, 66, 0.55);
+  background: rgba(245, 197, 66, 0.16);
+  color: #f5c542;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.sound-toggle.on {
+  background: #f5c542;
+  color: #3b2a04;
+}
+.pin-section,
+.focus-section {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.pin-section {
+  background: linear-gradient(90deg, rgba(245, 197, 66, 0.28), rgba(245, 197, 66, 0.08));
+  color: #b8860b;
+  border-top: 1px solid rgba(245, 197, 66, 0.45);
+  border-bottom: 1px solid rgba(245, 197, 66, 0.28);
+}
+.focus-section {
+  background: var(--strip);
+  color: var(--text);
+}
+.match-slot.star-pin .match-card {
+  background: color-mix(in srgb, #f5c542 12%, var(--card));
+  box-shadow: inset 3px 0 0 #f5c542;
 }
 .live-refresh-btn {
   border: 0;

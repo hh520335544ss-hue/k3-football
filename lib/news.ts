@@ -164,11 +164,103 @@ function cleanTitle(title: string, source: string): string {
   }
   if (source && text.endsWith(` - ${source}`)) text = text.slice(0, -(source.length + 3)).trim();
   text = text.replace(/\s+-\s+[^-]{1,24}$/, "").trim();
-  return text || title.trim();
+  // Keep decimal points that sit between digits, such as 29.1.
+  text = (text || title.trim()).replace(/(\d)\s*[.．]\s*(\d)/g, "$1.$2");
+  return restoreDroppedAverageDecimal(text);
+}
+
+function restoreDroppedAverageDecimal(title: string): string {
+  return title.replace(/场均(\d{3})分/g, (full, digits: string) => {
+    const raw = Number(digits);
+    const restored = `${digits.slice(0, 2)}.${digits.slice(2)}`;
+    const value = Number(restored);
+    if (raw > 45 && value >= 8 && value <= 40) return `场均${restored}分`;
+    return full;
+  });
 }
 
 function normalizeTitle(title: string): string {
-  return cleanTitle(title, "").toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  const cleaned = cleanTitle(title, "").toLowerCase();
+  return cleaned
+    .replace(/(\d)\.(\d)/g, "$1\u0000$2")
+    .replace(/[\s\p{P}]+/gu, "")
+    .replace(/\u0000/g, ".");
+}
+
+const STAR_ENTITIES: Array<[RegExp, string]> = [
+  [/梅西/, "梅西"],
+  [/C罗|C朗|克里斯蒂亚诺/, "C罗"],
+  [/姆巴佩/, "姆巴佩"],
+  [/哈兰德/, "哈兰德"],
+  [/詹姆斯|老詹/, "詹姆斯"],
+  [/库里/, "库里"],
+  [/内马尔/, "内马尔"],
+  [/贝林厄姆|贝林汉姆/, "贝林厄姆"],
+  [/凯恩/, "凯恩"],
+  [/德布劳内/, "德布劳内"],
+  [/萨拉赫/, "萨拉赫"],
+  [/维尼修斯/, "维尼修斯"],
+  [/杜兰特/, "杜兰特"],
+  [/东契奇/, "东契奇"],
+  [/约基奇/, "约基奇"],
+  [/字母哥/, "字母哥"],
+  [/孙兴慜/, "孙兴慜"],
+  [/莫德里奇/, "莫德里奇"],
+  [/莱万/, "莱万"],
+  [/本泽马/, "本泽马"],
+  [/亚马尔/, "亚马尔"],
+  [/哈登/, "哈登"],
+  [/孙颖莎/, "孙颖莎"],
+  [/王楚钦/, "王楚钦"],
+  [/郑钦文/, "郑钦文"],
+  [/大谷翔平|大谷/, "大谷"],
+];
+
+function starEntities(title: string): string[] {
+  return STAR_ENTITIES.filter(([pattern]) => pattern.test(title)).map(([, name]) => name);
+}
+
+function titleTokens(title: string): Set<string> {
+  const tokens = new Set<string>();
+  const han = title.replace(/[^\u4e00-\u9fff]/g, "");
+  for (let i = 0; i < han.length - 1; i += 1) tokens.add(han.slice(i, i + 2));
+  for (const part of title.toLowerCase().split(/[^a-z0-9.]+/)) {
+    if (part.length >= 2) tokens.add(part);
+  }
+  return tokens;
+}
+
+function tokenJaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let hit = 0;
+  for (const token of a) if (b.has(token)) hit += 1;
+  return hit / (a.size + b.size - hit);
+}
+
+function storyKey(title: string): string {
+  if (/库里/.test(title) && /伤病报告|伤停|受伤|伤缺|出战成疑|出战尚未|肘伤|状态堪忧|圣诞大战成疑|面临挑战/.test(title)) return "curry-availability";
+  if (/C罗|C朗|克里斯蒂亚诺/.test(title) && /沙超杯|沙特超级杯|超级杯/.test(title)) return "ronaldo-saudi-cup";
+  if (/C罗|C朗|克里斯蒂亚诺/.test(title) && /夺冠|打破50年|反超进球/.test(title) && /沙特|超级杯|沙超杯|利雅得胜利/.test(title)) return "ronaldo-saudi-cup";
+  if (/詹姆斯|老詹/.test(title) && /助攻/.test(title) && /大O|145|146|历史第一|圣诞大战助攻|助攻王/.test(title)) return "lebron-assist-record";
+  if (/哈登/.test(title) && /助攻/.test(title) && /历史第|第十|第10|微笑刺客/.test(title)) return "harden-assist-record";
+  if (/伤病报告|伤停|受伤(?!病)|伤缺|出战成疑|肘伤|缺阵/.test(title)) return "injury";
+  return "";
+}
+
+function sharesStar(a: string[], b: string[]): boolean {
+  return a.some((name) => b.includes(name));
+}
+
+function nearDuplicateStarStory(left: NewsItem, right: NewsItem): boolean {
+  const leftStars = starEntities(left.title);
+  const rightStars = starEntities(right.title);
+  if (!sharesStar(leftStars, rightStars)) return false;
+  const score = tokenJaccard(titleTokens(left.title), titleTokens(right.title));
+  if (score >= 0.42) return true;
+  const leftKey = storyKey(left.title);
+  if (!leftKey || leftKey !== storyKey(right.title)) return false;
+  if (leftKey === "injury") return score >= 0.22;
+  return true;
 }
 
 function stripHtml(value: string): string {
@@ -203,15 +295,25 @@ function isStarNews(title: string, source: string): boolean {
   return STAR_FOCUS.test(title) || (STAR_NAMES.test(title) && /足球|篮球|NBA|比赛|赛季|球队|球员|球星|进球|伤|转会|表现|助攻|得分/.test(title));
 }
 
+const INJURY_TOPIC = /伤病报告|受伤|伤停|伤缺|伤病|停赛|禁赛|缺阵|手术|休战|复出|肘伤|膝伤|腿筋|脚踝伤|肌肉伤|十字韧带/;
+const STRONG_INJURY = /伤病报告|受伤(?!病)|伤停|伤缺|停赛|禁赛|缺阵|手术|肘伤|膝伤/;
+const MATCH_PREVIEW = /前瞻|预告|赛前|对阵分析|比赛前瞻/;
+
+function injuryTopic(title: string): boolean {
+  if (!INJURY_TOPIC.test(title)) return false;
+  if (MATCH_PREVIEW.test(title) && !STRONG_INJURY.test(title)) return false;
+  return true;
+}
+
 export function classifyNewsTopic(title: string): NewsBadge {
-  if (/伤|缺阵|伤停|停赛|禁赛|手术|休战|复出/.test(title)) return "injuries";
+  if (injuryTopic(title)) return "injuries";
   if (/世界波|进球|绝杀|集锦|破门|帽子戏法|戴帽|扣篮|三分/.test(title)) return "highlights";
   if (/战报|击败|战胜|逆转|取胜|晋级|夺冠/.test(title)) return "results";
   return "stars";
 }
 
 export function classifyStarTopic(title: string): NewsBadge {
-  if (/伤|缺阵|伤停|停赛|禁赛|手术|休战|复出|伤病/.test(title)) return "injuries";
+  if (injuryTopic(title)) return "injuries";
   if (/世界波|进球|绝杀|集锦|破门|帽子戏法|戴帽|大四喜|梅开二度|经典进球/.test(title)) return "highlights";
   return "performance";
 }
@@ -397,14 +499,14 @@ async function loadEspnNews(category: Exclude<NewsCategory, "all">, topic: NewsT
 function dedupeSort(items: NewsItem[]): NewsItem[] {
   const seen = new Set<string>();
   const unique: NewsItem[] = [];
-  for (const item of items) {
+  const ordered = [...items].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  for (const item of ordered) {
     const title = cleanTitle(item.title, item.source);
     const key = normalizeTitle(title);
     if (!key || seen.has(key) || isSpamNews(title, item.source)) continue;
     if (item.category === "stars" && !isStarNews(title, item.source)) continue;
-    seen.add(key);
     const topic = item.category === "stars" ? classifyStarTopic(title) : classifyNewsTopic(title);
-    unique.push({
+    const next: NewsItem = {
       ...item,
       title,
       id: `${item.category}:${key}`,
@@ -412,9 +514,12 @@ function dedupeSort(items: NewsItem[]): NewsItem[] {
       timeLabel: newsTimeLabel(item.publishedAt),
       topic,
       topicLabel: topicLabelOf(item.category, topic),
-    });
+    };
+    if (next.category === "stars" && unique.some((kept) => kept.category === "stars" && nearDuplicateStarStory(kept, next))) continue;
+    seen.add(key);
+    unique.push(next);
   }
-  return unique.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 48);
+  return unique.slice(0, 48);
 }
 
 async function loadSportTopic(
@@ -422,7 +527,7 @@ async function loadSportTopic(
   topic: NewsTopic,
   fresh: boolean,
 ): Promise<{ items: NewsItem[]; source: string; warning?: string }> {
-  const cacheKey = `news:v4:${category}:${topic}`;
+  const cacheKey = `news:v6:${category}:${topic}`;
   if (!fresh) {
     const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
     if (cached) return cached;
@@ -471,7 +576,7 @@ export async function loadNews(category: NewsCategory, topic: NewsTopic = "all",
     return { ...payload, fetchedAt };
   }
 
-  const cacheKey = `news:v4:all:${topic}`;
+  const cacheKey = `news:v6:all:${topic}`;
   if (!fresh) {
     const cached = cacheGet<{ items: NewsItem[]; source: string; warning?: string }>(cacheKey);
     if (cached) return { ...cached, fetchedAt };

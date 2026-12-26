@@ -119,6 +119,39 @@ export function pinStarredFirst<T extends { id: string }>(list: T[], stars: stri
   return pinned.length ? [...pinned, ...rest] : list;
 }
 
+export type InstantSection = "star" | "focus" | "schedule";
+
+export function instantSection(match: Match, stars: string[], pinStars: boolean): InstantSection {
+  if (pinStars && stars.includes(match.id)) return "star";
+  if (isHotMatch(match) && (match.state === "in" || match.state === "pre")) return "focus";
+  return "schedule";
+}
+
+function byKickoff(a: Match, b: Match): number {
+  return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
+}
+
+function liveThenKickoff(a: Match, b: Match): number {
+  return Number(b.state === "in") - Number(a.state === "in") || byKickoff(a, b);
+}
+
+/** 即时列表：关注置顶、今日焦点、再按开赛时间排列其余场次。 */
+export function arrangeInstantList(list: Match[], stars: string[], pinStars: boolean): Match[] {
+  const starredIds = new Set(pinStars ? stars : []);
+  const starred: Match[] = [];
+  const focus: Match[] = [];
+  const rest: Match[] = [];
+  for (const match of list) {
+    if (starredIds.has(match.id)) starred.push(match);
+    else if (isHotMatch(match) && (match.state === "in" || match.state === "pre")) focus.push(match);
+    else rest.push(match);
+  }
+  starred.sort(liveThenKickoff);
+  focus.sort(liveThenKickoff);
+  rest.sort(byKickoff);
+  return [...starred, ...focus, ...rest];
+}
+
 /** 即时：热门置顶，然后进行中，再按开球时间列出全部未开，完场放在最后。 */
 export function compareInstant(a: Match, b: Match): number {
   const bucket = (match: Match) => {
