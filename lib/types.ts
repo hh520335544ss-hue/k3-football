@@ -334,7 +334,7 @@ export interface AppSettings {
   cornerPopup: boolean;
   pinStars: boolean;
   alertsOnlyStars: boolean;
-  alertMode: "all" | "stars" | "mute";
+  alertMode: "all" | "stars" | "major" | "mute";
   showYellow: boolean;
   showRank: boolean;
   oddsBook: OddsBookId;

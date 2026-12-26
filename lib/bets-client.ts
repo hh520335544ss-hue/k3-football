@@ -63,7 +63,7 @@ export async function fetchBetsApi(path: string, token: string, chinese = false)
     if (betsCoolingDown()) throw new Error("betsapi 429");
     await acquire();
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
+    const timer = setTimeout(() => ctrl.abort(), 5_000);
     try {
       if (betsCoolingDown()) throw new Error("betsapi 429");
       const join = path.includes("?") ? "&" : "?";

@@ -12,9 +12,10 @@ const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const ODDS_TTL_MS = 4_000;
 const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
-const LIVE_LIST_ODDS_TTL_MS = 25_000;
-const LIVE_LIST_ODDS_BUDGET_MS = 2800;
-const LIVE_LIST_ODDS_CONCURRENCY = 2;
+const LIVE_LIST_ODDS_TTL_MS = 20_000;
+const LIVE_LIST_ODDS_BUDGET_MS = 3200;
+const LIVE_LIST_ODDS_CONCURRENCY = 3;
+const LIVE_LIST_ODDS_CAP = 18;
 const BETS_PRE_ODDS_TTL_MS = 5 * 60_000;
 
 function asRecord(value: unknown): Json {
@@ -710,7 +711,13 @@ export async function enrichMatchMarket(
     apiFootballKey: options.apiFootballKey,
     oddsBook: options.oddsBook,
   });
-  return attached || next;
+  const enriched = attached || next;
+  const eventId = enriched.betsEventId || (enriched.id.startsWith("bf-") ? enriched.id.slice(3) : "");
+  if (options.betsToken && enriched.state === "in" && /^\d{1,12}$/.test(eventId) && (!enriched.sport || enriched.sport === "football")) {
+    const liveBook = await loadLiveBet365Book(eventId, options.betsToken);
+    if (liveBook) return applyMarket({ ...enriched, betsEventId: eventId }, liveBook);
+  }
+  return eventId ? { ...enriched, betsEventId: enriched.betsEventId || eventId } : enriched;
 }
 
 function swapBook(book: MarketBook): MarketBook {
@@ -797,8 +804,8 @@ async function loadBet365ListSummary(eventId: string, token: string): Promise<Ma
     const book = sourceKey
       ? bookFromSummary({ results: { bet365: results[sourceKey] } }, "bet365", "football")
       : null;
-    const slim = book && (book.ahLive || book.ouLive)
-      ? { ...book, cornerOpen: null, cornerLive: null }
+    const slim = book && (book.ahLive || book.ouLive || book.mlLive)
+      ? await attachCornerQuotes(book, eventId, "bet365", token, "football")
       : null;
     cacheSet(cacheKey, { book: slim }, LIVE_LIST_ODDS_TTL_MS);
     return slim;
@@ -807,13 +814,23 @@ async function loadBet365ListSummary(eventId: string, token: string): Promise<Ma
   }
 }
 
+function liveOddsRank(match: Match): number {
+  if (match.id.startsWith("ls-")) return 0;
+  if (match.id.startsWith("bf-")) return 1;
+  return 2;
+}
+
+export async function loadLiveBet365Book(eventId: string, token: string): Promise<MarketBook | null> {
+  return loadBet365ListSummary(eventId, token);
+}
+
 export async function attachLiveBet365Summaries(matches: Match[], token: string): Promise<Match[]> {
   if (!token || !matches.length) return matches;
   const targets = matches.filter((match) => {
-    if (match.state !== "in" || match.market) return false;
+    if (match.state !== "in") return false;
     if (match.sport && match.sport !== "football") return false;
     return Boolean(match.betsEventId || match.id.startsWith("bf-"));
-  });
+  }).sort((a, b) => liveOddsRank(a) - liveOddsRank(b) || a.kickoff.localeCompare(b.kickoff));
   if (!targets.length) return matches;
   const books = new Map<string, MarketBook | null>();
   const pending = targets.filter((match) => {
@@ -824,7 +841,7 @@ export async function attachLiveBet365Summaries(matches: Match[], token: string)
       return false;
     }
     return true;
-  });
+  }).slice(0, LIVE_LIST_ODDS_CAP);
   let cursor = 0;
   const started = Date.now();
   const worker = async () => {

@@ -122,8 +122,8 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
     awayYellow: Math.max(a.awayYellow, b.awayYellow),
     homeRed: Math.max(a.homeRed, b.homeRed),
     awayRed: Math.max(a.awayRed, b.awayRed),
-    homeCorners: winner.homeCorners ?? other.homeCorners,
-    awayCorners: winner.awayCorners ?? other.awayCorners,
+    homeCorners: winner.homeCorners ?? other.homeCorners ?? a.homeCorners ?? b.homeCorners,
+    awayCorners: winner.awayCorners ?? other.awayCorners ?? a.awayCorners ?? b.awayCorners,
     clockSeconds: clocked.clockSeconds ?? winner.clockSeconds,
     clockSyncedAt: clocked.clockSyncedAt ?? winner.clockSyncedAt,
     timerRunning: clocked.timerRunning ?? winner.timerRunning,
@@ -243,9 +243,13 @@ async function refresh(token: string): Promise<FastSnapshot> {
       ticks = free.ticks;
     }
     const at = Date.now();
-    ticks = ticks
-      .filter((tick) => tick.state === "in" && !isZombieTick(tick))
-      .map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
+    const collapsed: LiveTick[] = [];
+    for (const tick of ticks.filter((item) => item.state === "in" && !isZombieTick(item))) {
+      const index = collapsed.findIndex((item) => sameMatch(item, tick));
+      if (index < 0) collapsed.push(tick);
+      else collapsed[index] = preferFresher(collapsed[index], tick);
+    }
+    ticks = collapsed.map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
     const snapshot = { at, source, ticks };
     snapshots.set(key, snapshot);
     if (snapshots.size > 40) {

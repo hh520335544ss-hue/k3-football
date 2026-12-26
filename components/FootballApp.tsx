@@ -148,15 +148,36 @@ function buzz() {
   }
 }
 
-function inAlertScope(settings: AppSettings | null, matchId: string, stars: string[]): boolean {
-  if (!settings) return false;
-  if (settings.alertsOnlyStars !== false) return stars.includes(matchId);
+function inAlertScope(settings: AppSettings | null, match: Pick<Match, "id" | "leagueId" | "leagueSlug" | "leagueName" | "leagueNameZh"> | null, stars: string[]): boolean {
+  if (!settings || !match) return false;
+  const mode = settings.alertMode === "mute" ? (settings.alertsOnlyStars ? "stars" : "all") : settings.alertMode;
+  if (mode === "stars") return stars.includes(match.id);
+  if (mode === "major") return isHotMatch(match as Match);
   return true;
 }
 
-function alertsHear(settings: AppSettings | null, matchId: string, stars: string[]): boolean {
+function alertsHear(settings: AppSettings | null, match: Pick<Match, "id" | "leagueId" | "leagueSlug" | "leagueName" | "leagueNameZh"> | null, stars: string[]): boolean {
   if (loadCleanWatchPref()) return false;
-  return inAlertScope(settings, matchId, stars) && settings?.sound !== false;
+  return inAlertScope(settings, match, stars) && settings?.sound !== false;
+}
+
+function liveMinuteReached(match: Match, floor: number): boolean {
+  const raw = `${match.minute || ""} ${match.statusText || ""}`;
+  if (/\bHT\b|中场/.test(raw)) return floor <= 45;
+  const hit = raw.match(/(\d+)(?:\+(\d+))?/);
+  if (!hit) return false;
+  return Number(hit[1]) + Number(hit[2] || 0) >= floor;
+}
+
+function liveCornerTotal(match: Match): number | null {
+  const home = match.corners?.home ?? match.home.corners;
+  const away = match.corners?.away ?? match.away.corners;
+  if (home == null || away == null) return null;
+  return home + away;
+}
+
+function liveRedTotal(match: Match): number {
+  return (match.redCards?.home ?? match.home.red ?? 0) + (match.redCards?.away ?? match.away.red ?? 0);
 }
 
 function eventPopupOn(settings: AppSettings | null, kind: FlashKind): boolean {
@@ -175,7 +196,7 @@ function applyAlertMode(settings: AppSettings, mode: AlertMode): AppSettings {
   return {
     ...settings,
     alertMode: mode,
-    alertsOnlyStars: mode === "stars" ? true : mode === "all" ? false : settings.alertsOnlyStars,
+    alertsOnlyStars: mode === "stars",
     sound: mode !== "mute",
   };
 }
@@ -233,6 +254,7 @@ export function FootballApp() {
   const [insightMode, setInsightMode] = useState<InsightMode>("model");
   const [profilePanel, setProfilePanel] = useState<ProfilePanel>("none");
   const [filter, setFilter] = useState<Filter>("all");
+  const [liveQuick, setLiveQuick] = useState<"all" | "odds" | "late" | "red" | "corners" | "stars">("all");
   const [sport, setSport] = useState<SportId>("football");
   const [gameFilter, setGameFilter] = useState<GameFilter>("all");
   const [groupMode, setGroupMode] = useState(false);
@@ -321,7 +343,7 @@ export function FootballApp() {
   const showEventBanner = useCallback((banner: EventBanner) => {
     const rank = (kind: EventBanner["kind"]) => (kind === "goal" ? 3 : kind === "red" ? 2 : 1);
     setEventBanner((prev) => (prev && rank(prev.kind) > rank(banner.kind) ? prev : banner));
-    if (alertsHear(settingsRef.current, banner.match.id, starsRef.current)) buzz();
+    if (alertsHear(settingsRef.current, banner.match, starsRef.current)) buzz();
     if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
     bannerTimer.current = window.setTimeout(() => setEventBanner(null), banner.kind === "goal" ? 4000 : 4500);
   }, []);
@@ -648,9 +670,6 @@ export function FootballApp() {
           if (!prev || tick.state === "pre") continue;
           const found = liveIndex.current.find((match) => match.id === tick.id || tickMatches(match, tick));
           const matchId = found?.id || tick.id;
-          const scoped = inAlertScope(settings, matchId, starsRef.current);
-          const hear = alertsHear(settings, matchId, starsRef.current);
-          if (!scoped) continue;
           const match = found || {
             id: tick.id,
             sport: "football" as const,
@@ -676,6 +695,9 @@ export function FootballApp() {
             stats: null,
             referenceLine: null,
           };
+          const scoped = inAlertScope(settings, found || null, starsRef.current);
+          const hear = alertsHear(settings, found || null, starsRef.current);
+          if (!scoped) continue;
           const pulse = (kind: FlashKind, side?: "home" | "away") => {
             setFlashIds((prevFlash) => ({ ...prevFlash, [matchId]: kind }));
             if (side) setGoalSides((prevSide) => ({ ...prevSide, [matchId]: side }));
@@ -839,8 +861,8 @@ export function FootballApp() {
       const awayScore = match.away.score ?? 0;
       const key = `${homeScore}-${awayScore}`;
       const prev = prevScores.current[match.id];
-      const watched = inAlertScope(settings, match.id, stars);
-      const hear = alertsHear(settings, match.id, stars);
+      const watched = inAlertScope(settings, match, stars);
+      const hear = alertsHear(settings, match, stars);
       const scored = Boolean(prev && match.state !== "pre" && (homeScore > prev.home || awayScore > prev.away));
       const cancelled = Boolean(prev && match.state !== "pre" && (homeScore < prev.home || awayScore < prev.away));
       if (cancelled && watched) {
@@ -1060,6 +1082,11 @@ export function FootballApp() {
     return matches.filter((match) => {
       if (filter === "all" && match.state === "post") return false;
       if (filter === "live" && match.state !== "in") return false;
+      if (filter === "live" && liveQuick === "odds" && !hasQuotedMarket(listBooks[match.id] ? { ...match, market: listBooks[match.id] } : match, crown[match.id])) return false;
+      if (filter === "live" && liveQuick === "late" && !liveMinuteReached(match, 75)) return false;
+      if (filter === "live" && liveQuick === "red" && liveRedTotal(match) <= 0) return false;
+      if (filter === "live" && liveQuick === "corners" && (liveCornerTotal(match) ?? 0) < 8) return false;
+      if (filter === "live" && liveQuick === "stars" && !stars.includes(match.id)) return false;
       if (filter === "pre" && match.state !== "pre") return false;
       if (filter === "post" && match.state !== "post") return false;
       if (filter === "stars" && !stars.includes(match.id)) return false;
@@ -1096,7 +1123,7 @@ export function FootballApp() {
       }
       return a.kickoff.localeCompare(b.kickoff);
     });
-  }, [matches, tab, stars, filter, leaguePick, leagueNone, oddsOnly, moveOnly, crown, query, sortMode, sport, gameFilter, listBooks]);
+  }, [matches, tab, stars, filter, leaguePick, leagueNone, oddsOnly, moveOnly, crown, query, sortMode, sport, gameFilter, listBooks, liveQuick]);
 
   const toggleStar = useCallback((id: string) => {
     telegramHaptic("light");
@@ -1251,7 +1278,7 @@ export function FootballApp() {
     if (!settings) return;
     unlockAlertAudio();
     setSettings(applyAlertMode(settings, mode));
-    pushToast(mode === "mute" ? "已关闭提示音" : mode === "stars" ? "仅提醒已关注场次" : "提醒全部比赛");
+    pushToast(mode === "mute" ? "已关闭提示音" : mode === "stars" ? "仅提醒已关注场次" : mode === "major" ? "仅提醒主流联赛" : "提醒全部比赛");
     if (mode !== "mute") {
       try { playGoalWhistle(); } catch { /* autoplay may be blocked until a tap */ }
     }
@@ -1577,7 +1604,7 @@ export function FootballApp() {
                     ...settings,
                     sound: on,
                     goalSound: on,
-                    alertMode: on ? (settings.alertsOnlyStars !== false ? "stars" as const : "all" as const) : "mute" as const,
+                    alertMode: (on ? (settings.alertMode === "major" || settings.alertMode === "all" ? settings.alertMode : "stars") : "mute") as AppSettings["alertMode"],
                   };
                   saveSettings(next);
                   setSettings(next);
@@ -1677,6 +1704,34 @@ export function FootballApp() {
                   </button>
                 ))}
               </div>
+            </div>
+          ) : null}
+          {tab === "matches" && filter === "live" ? (
+            <div className="live-quick-pills" role="toolbar" aria-label="滚球快捷筛选">
+              {(() => {
+                const liveRows = matches.filter((match) => match.state === "in");
+                const pills = [
+                  ["all", "全部", liveRows.length],
+                  ["odds", "有盘口", liveRows.filter((match) => hasQuotedMarket(listBooks[match.id] ? { ...match, market: listBooks[match.id] } : match, crown[match.id])).length],
+                  ["late", "75'+绝杀", liveRows.filter((match) => liveMinuteReached(match, 75)).length],
+                  ["red", "有红牌", liveRows.filter((match) => liveRedTotal(match) > 0).length],
+                  ["corners", "大角球≥8", liveRows.filter((match) => (liveCornerTotal(match) ?? 0) >= 8).length],
+                  ["stars", "我的关注", liveRows.filter((match) => stars.includes(match.id)).length],
+                ] as const;
+                return pills.map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={liveQuick === id ? "on" : ""}
+                    onClick={() => {
+                      telegramHaptic("selection");
+                      setLiveQuick(id);
+                    }}
+                  >
+                    {label}<em>{count}</em>
+                  </button>
+                ));
+              })()}
             </div>
           ) : null}
           {sport === "esports" && (
@@ -2110,8 +2165,13 @@ export function FootballApp() {
             <label className="toggle-row"><span>进球提示</span><input type="checkbox" checked={settings.goalPopup !== false} onChange={(e) => setSettings({ ...settings, goalPopup: e.target.checked, goalSound: e.target.checked })} /></label>
             <label className="toggle-row"><span>红牌提示</span><input type="checkbox" checked={settings.redPopup !== false} onChange={(e) => setSettings({ ...settings, redPopup: e.target.checked, redSound: e.target.checked })} /></label>
             <label className="toggle-row"><span>角球提示</span><input type="checkbox" checked={settings.cornerPopup !== false} onChange={(e) => setSettings({ ...settings, cornerPopup: e.target.checked })} /></label>
-            <label className="toggle-row"><span>仅提醒已关注场次</span><input type="checkbox" checked={settings.alertsOnlyStars !== false} onChange={(e) => setMatchAlertMode(e.target.checked ? "stars" : "all")} /></label>
-            <label className="toggle-row"><span>提示音开关</span><input type="checkbox" checked={settings.sound !== false} onChange={(e) => { unlockAlertAudio(); setSettings({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertsOnlyStars !== false ? "stars" : "all") : "mute" }); }} /></label>
+            <div className="alert-scope" role="group" aria-label="提醒范围">
+              <span>提醒范围</span>
+              {([["stars", "仅关注"], ["major", "仅主流"], ["all", "全部"]] as const).map(([id, label]) => (
+                <button key={id} type="button" className={settings.alertMode === id ? "on" : ""} onClick={() => setMatchAlertMode(id)}>{label}</button>
+              ))}
+            </div>
+            <label className="toggle-row"><span>提示音开关</span><input type="checkbox" checked={settings.sound !== false} onChange={(e) => { unlockAlertAudio(); setSettings({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertMode === "mute" ? "stars" : settings.alertMode) : "mute" }); }} /></label>
             <label className="toggle-row"><span>关注场次置顶显示</span><input type="checkbox" checked={settings.pinStars !== false} onChange={(e) => setSettings({ ...settings, pinStars: e.target.checked })} /></label>
             <label className="toggle-row"><span>外层列表显示黄牌</span><input type="checkbox" checked={settings.showYellow !== false} onChange={(e) => setSettings({ ...settings, showYellow: e.target.checked })} /></label>
             <label className="toggle-row"><span>显示联赛排名</span><input type="checkbox" checked={settings.showRank !== false} onChange={(e) => setSettings({ ...settings, showRank: e.target.checked })} /></label>

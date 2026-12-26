@@ -8,7 +8,7 @@ import { reconcileEventSides } from "@/lib/finish";
 import { loadMatchDetail } from "@/lib/espn";
 import { loadLiveScoreDetail } from "@/lib/livescore";
 import { enrichMatchMarket } from "@/lib/market";
-import { rememberMatchSnapshots } from "@/lib/match-snapshot";
+import { findMatchSnapshot, rememberMatchSnapshots } from "@/lib/match-snapshot";
 import type { Match, MatchDetail } from "@/lib/types";
 import { loadSportBoard, loadSportDetail } from "@/lib/multisport";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
@@ -87,9 +87,12 @@ async function finishFootballDetail(
 ): Promise<MatchDetail> {
   const token = betsTokenOf(request, hostedBets);
   const analysisPromise = withBudget(loadMatchAnalysis(loaded), 3500, null);
-  const filled = await withBudget(backfillMatchDetail(loaded, token), 900, loaded);
+  const filled = await withBudget(backfillMatchDetail(loaded, token), 1800, loaded);
+  const snap = findMatchSnapshot(filled);
+  const betsEventId = filled.betsEventId || snap?.betsEventId || (filled.id.startsWith("bf-") ? filled.id.slice(3) : "");
+  if (betsEventId) filled.betsEventId = betsEventId;
   const [enriched, analysis] = await Promise.all([
-    withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 3500, filled),
+    withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 2800, filled),
     analysisPromise,
   ]);
   const merged = reconcileEventSides({
@@ -111,9 +114,11 @@ async function finishFootballDetail(
     commentary,
   });
   const guarded = closeZombieMatch(match);
-  rememberMatchIds([guarded]);
-  rememberMatchSnapshots([guarded]);
-  return guarded;
+  const keptId = guarded.betsEventId || betsEventId || findMatchSnapshot(guarded)?.betsEventId || "";
+  const resolved = keptId ? { ...guarded, betsEventId: keptId } : guarded;
+  rememberMatchIds([resolved]);
+  rememberMatchSnapshots([resolved]);
+  return resolved;
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -161,7 +166,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (/^ls-\d{1,12}$/.test(id) || /^lsb-\d{1,12}$/.test(id) || /^lst-\d{1,12}$/.test(id)) {
     try {
       const match = await loadDetailSwr(detailCacheKey(id, paid), async () => {
-        let loaded = await loadLiveScoreDetail(id);
+        let loaded = await withBudget(loadLiveScoreDetail(id), 4500, null as unknown as MatchDetail);
+        if (!loaded) throw new Error("比赛详情暂时无法读取");
         if (id.startsWith("lsb-") && loaded.state === "in") {
           try {
             const board = await loadSportBoard("basketball", loaded.singaporeDate || formatSingaporeDate(), {});

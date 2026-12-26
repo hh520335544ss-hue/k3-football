@@ -228,8 +228,13 @@ export function ProfileTab({
           <label className="field"><span><input type="checkbox" checked={settings.goalPopup !== false} onChange={(e) => onChange({ ...settings, goalPopup: e.target.checked, goalSound: e.target.checked })} /> 进球提示</span></label>
           <label className="field"><span><input type="checkbox" checked={settings.redPopup !== false} onChange={(e) => onChange({ ...settings, redPopup: e.target.checked, redSound: e.target.checked })} /> 红牌提示</span></label>
           <label className="field"><span><input type="checkbox" checked={settings.cornerPopup !== false} onChange={(e) => onChange({ ...settings, cornerPopup: e.target.checked })} /> 角球提示</span></label>
-          <label className="field"><span><input type="checkbox" checked={settings.alertsOnlyStars !== false} onChange={(e) => onChange({ ...settings, alertsOnlyStars: e.target.checked, alertMode: e.target.checked ? "stars" : "all" })} /> 仅提醒已关注场次</span></label>
-          <label className="field"><span><input type="checkbox" checked={settings.sound} onChange={(e) => onChange({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertsOnlyStars !== false ? "stars" : "all") : "mute" })} /> 提示音开关</span></label>
+          <div className="alert-scope" role="group" aria-label="提醒范围">
+            <span>提醒范围</span>
+            {([["stars", "仅关注"], ["major", "仅主流"], ["all", "全部"]] as const).map(([id, label]) => (
+              <button key={id} type="button" className={settings.alertMode === id ? "on" : ""} onClick={() => onChange({ ...settings, alertMode: id, alertsOnlyStars: id === "stars", sound: settings.sound })}>{label}</button>
+            ))}
+          </div>
+          <label className="field"><span><input type="checkbox" checked={settings.sound} onChange={(e) => onChange({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertMode === "mute" ? "stars" : settings.alertMode) : "mute" })} /> 提示音开关</span></label>
           <label className="field"><span><input type="checkbox" checked={settings.pinStars !== false} onChange={(e) => onChange({ ...settings, pinStars: e.target.checked })} /> 关注场次置顶显示</span></label>
           <label className="field">
             <span>

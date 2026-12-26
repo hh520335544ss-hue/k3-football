@@ -409,7 +409,7 @@ function editDistance(a: string, b: string): number {
 function squadSide(value: string): { women: boolean; youth: string } {
   const youth = value.match(/\bU-?(1[5-9]|2[0-3])\b/i);
   return {
-    women: /\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bfemenino\b|\bfemenil\b|女足|女子|女/i.test(value) || /(^|[\s/_-])w$/i.test(value.trim()),
+    women: /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|女足|女子/i.test(value),
     youth: youth ? youth[1] : "",
   };
 }

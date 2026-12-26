@@ -2,7 +2,7 @@
  * HTML and API: network-first so a republish is not stuck on a stale shell.
  * Versioned caches are wiped on activate. Clients can force skipWaiting.
  */
-const APP_VERSION = "2.5.5";
+const APP_VERSION = "2.5.6";
 const SHELL_CACHE = `lvyin-shell-${APP_VERSION}`;
 const PRECACHE = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png", "/icons/favicon-64.png", "/brand/k3-crown-logo.png"];
 

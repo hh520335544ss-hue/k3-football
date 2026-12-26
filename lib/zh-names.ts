@@ -24,6 +24,17 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "psm makassar": "望加锡",
   "ho chi minh city fc": "胡志明市",
   "ho chi minh city": "胡志明市",
+  "cong an hcmc": "胡志明市",
+  "havant and w": "哈文特沃特卢维尔",
+  "havant waterlooville": "哈文特沃特卢维尔",
+  "havant & waterlooville": "哈文特沃特卢维尔",
+  "cambrian united": "卡姆比里安",
+  "cambrian clydach": "卡姆比里安",
+  "cambrian & clydach": "卡姆比里安",
+  "cardiff mu": "卡迪夫都会大学",
+  "cardiff met university": "卡迪夫都会大学",
+  "dong nai city": "平福",
+  "binh phuoc": "平福",
   "chiangrai united": "清莱联",
   "rayong fc": "罗勇",
   "far rabat": "拉巴特皇家武装",
@@ -378,11 +389,10 @@ function translateLatinRuns(value: string): string {
 
 function squadMarks(name: string): { base: string; women: boolean; youth: string } {
   const youth = name.match(/\bU-?(1[5-9]|2[0-3])\b/i);
-  const women = /\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bfemenino\b|女足|女子|女/i.test(name) || /(^|[\s/_-])w$/i.test(name.trim());
+  const women = /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|女足|女子/i.test(name);
   const base = name
     .replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " ")
-    .replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bfemenino\b/gi, " ")
-    .replace(/(^|[\s/_-])w$/i, " ")
+    .replace(/\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|女足|女子/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   return { base, women, youth: youth ? `U${youth[1]}` : "" };

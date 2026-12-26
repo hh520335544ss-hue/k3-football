@@ -61,6 +61,30 @@ const NAME_ALIAS: Record<string, string> = {
   "manchester city": "manchester city",
   "milton keynes dons": "mk dons",
   "mk dons": "mk dons",
+  "havant and w": "havant waterlooville",
+  "havant w": "havant waterlooville",
+  "havant waterlooville": "havant waterlooville",
+  "cambrian united": "cambrian clydach",
+  "cambrian clydach": "cambrian clydach",
+  "cardiff mu": "cardiff met university",
+  "cardiff met": "cardiff met university",
+  "cardiff met university": "cardiff met university",
+  "cardiff metropolitan": "cardiff met university",
+  "cardiff metropolitan university": "cardiff met university",
+  "cong an hcmc": "ho chi minh city",
+  "cong an ho chi minh": "ho chi minh city",
+  "ho chi minh city": "ho chi minh city",
+  "ho chi minh city fc": "ho chi minh city",
+  "dong nai city": "binh phuoc",
+  "dong nai": "binh phuoc",
+  "binh phuoc": "binh phuoc",
+  "dagenham redbridge": "dagenham redbridge",
+  "dag red": "dagenham redbridge",
+  "dag and red": "dagenham redbridge",
+  "es hamam sousse": "hammam sousse",
+  "es hammam sousse": "hammam sousse",
+  "hamam sousse": "hammam sousse",
+  "hammam sousse": "hammam sousse",
 };
 
 const WOMEN_LEAGUE_IDS = new Set(["18992"]);
@@ -68,12 +92,7 @@ const WOMEN_LEAGUE_IDS = new Set(["18992"]);
 export function isWomenLabel(value: string): boolean {
   const text = (value || "").trim();
   if (!text) return false;
-  if (/women|woman|ladies|femenino|femenil|female|女子|女足/i.test(text)) return true;
-  if (/女/.test(text.replace(/女王/g, ""))) return true;
-  if (/\(\s*w\s*\)/i.test(text)) return true;
-  if (/(^|[\s/_-])w$/i.test(text)) return true;
-  if (/\baus\.w\b/i.test(text)) return true;
-  return false;
+  return /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|女足|女子/i.test(text);
 }
 
 export function fixtureIsWomen(labels: Array<string | null | undefined>): boolean {
@@ -99,8 +118,7 @@ export function stripGenderMarks(value: string): string {
   return (value || "")
     .replace(/\(\s*w\s*\)/gi, " ")
     .replace(/\b(women|woman|ladies|femenino|femenil|female)\b/gi, " ")
-    .replace(/女足|女子|女/g, " ")
-    .replace(/(^|[\s/_-])w$/gi, " ")
+    .replace(/女足|女子/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

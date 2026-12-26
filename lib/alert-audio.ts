@@ -1,4 +1,4 @@
-export type AlertMode = "all" | "stars" | "mute";
+export type AlertMode = "all" | "stars" | "major" | "mute";
 
 const ALERT_MODE_KEY = "lvyin.alertMode";
 
@@ -7,7 +7,7 @@ let audioCtx: AudioContext | null = null;
 export function loadAlertMode(): AlertMode {
   if (typeof window === "undefined") return "stars";
   const raw = window.localStorage.getItem(ALERT_MODE_KEY);
-  if (raw === "all" || raw === "stars" || raw === "mute") return raw;
+  if (raw === "all" || raw === "stars" || raw === "major" || raw === "mute") return raw;
   return "stars";
 }
 

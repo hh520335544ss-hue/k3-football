@@ -187,14 +187,14 @@ export function saveFavoriteLeagues(slugs: string[]): void {
 export function loadSettings(): AppSettings {
   const merged = { ...DEFAULT_SETTINGS, ...read<Partial<AppSettings>>(KEYS.settings, {}) };
   const storedMode = typeof window !== "undefined" ? window.localStorage.getItem(scopedStorageKey(ALERT_MODE_KEY)) : null;
-  if (storedMode === "all" || storedMode === "stars" || storedMode === "mute") {
+  if (storedMode === "all" || storedMode === "stars" || storedMode === "major" || storedMode === "mute") {
     merged.alertMode = storedMode;
-  } else if (merged.alertMode !== "all" && merged.alertMode !== "stars" && merged.alertMode !== "mute") {
+  } else if (merged.alertMode !== "all" && merged.alertMode !== "stars" && merged.alertMode !== "major" && merged.alertMode !== "mute") {
     merged.alertMode = "stars";
   } else if (!storedMode) {
     merged.alertMode = merged.alertMode || "stars";
   }
-  merged.alertsOnlyStars = merged.alertMode === "stars" ? true : merged.alertMode === "all" ? false : merged.alertsOnlyStars;
+  merged.alertsOnlyStars = merged.alertMode === "stars";
   if (merged.cornerPopup == null) merged.cornerPopup = true;
   if (merged.pinStars == null) merged.pinStars = true;
   if (merged.alertMode === "mute") merged.sound = false;
@@ -206,7 +206,7 @@ export function loadSettings(): AppSettings {
 }
 export function saveSettings(settings: AppSettings): void {
   write(KEYS.settings, settings);
-  if (typeof window !== "undefined" && (settings.alertMode === "all" || settings.alertMode === "stars" || settings.alertMode === "mute")) {
+  if (typeof window !== "undefined" && (settings.alertMode === "all" || settings.alertMode === "stars" || settings.alertMode === "major" || settings.alertMode === "mute")) {
     window.localStorage.setItem(scopedStorageKey(ALERT_MODE_KEY), settings.alertMode);
   }
 }

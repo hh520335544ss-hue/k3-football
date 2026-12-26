@@ -112,8 +112,13 @@ export function InsightsTab({
           <label className="toggle-row"><span>进球提示</span><input type="checkbox" checked={settings.goalPopup !== false} onChange={(e) => onSettings({ ...settings, goalPopup: e.target.checked, goalSound: e.target.checked })} /></label>
           <label className="toggle-row"><span>红牌提示</span><input type="checkbox" checked={settings.redPopup !== false} onChange={(e) => onSettings({ ...settings, redPopup: e.target.checked, redSound: e.target.checked })} /></label>
           <label className="toggle-row"><span>角球提示</span><input type="checkbox" checked={settings.cornerPopup !== false} onChange={(e) => onSettings({ ...settings, cornerPopup: e.target.checked })} /></label>
-          <label className="toggle-row"><span>仅提醒已关注场次</span><input type="checkbox" checked={settings.alertsOnlyStars !== false} onChange={(e) => onSettings({ ...settings, alertsOnlyStars: e.target.checked, alertMode: e.target.checked ? "stars" : "all" })} /></label>
-          <label className="toggle-row"><span>提示音开关</span><input type="checkbox" checked={settings.sound !== false} onChange={(e) => { unlockAlertAudio(); onSettings({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertsOnlyStars !== false ? "stars" : "all") : "mute" }); }} /></label>
+          <div className="alert-scope" role="group" aria-label="提醒范围">
+            <span>提醒范围</span>
+            {([["stars", "仅关注"], ["major", "仅主流"], ["all", "全部"]] as const).map(([id, label]) => (
+              <button key={id} type="button" className={settings.alertMode === id ? "on" : ""} onClick={() => onSettings({ ...settings, alertMode: id, alertsOnlyStars: id === "stars" })}>{label}</button>
+            ))}
+          </div>
+          <label className="toggle-row"><span>提示音开关</span><input type="checkbox" checked={settings.sound !== false} onChange={(e) => { unlockAlertAudio(); onSettings({ ...settings, sound: e.target.checked, alertMode: e.target.checked ? (settings.alertMode === "mute" ? "stars" : settings.alertMode) : "mute" }); }} /></label>
         </div>
       ) : null}
 
