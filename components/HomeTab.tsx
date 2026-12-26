@@ -2,6 +2,7 @@
 
 import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
 import { compareHotFirst, compareInstant, dailyHotLabels, heatScore, isHotMatch, pinStarredFirst } from "@/lib/heat";
+import { listMarketText } from "@/components/OddsBoard";
 import { shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeDate, formatSingaporeWeekday } from "@/lib/time";
 import type { Match } from "@/lib/types";
@@ -427,7 +428,7 @@ export function HomeTab({
                 <div className="feed-sub">
                   {sportChannel ? `${scheduleText(match)} · ${match.kickoffTime}` : `${match.singaporeDate} ${match.kickoffTime}`}
                   {finishSubline(match) ? <> · <span className="finish-subline">{finishSubline(match)}</span></> : null}
-                  {match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
+                  {match.state === "in" && listMarketText(match) ? ` · ${listMarketText(match)}` : match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
                   {(!match.sport || match.sport === "football") && bothScored(match) ? " · 双方进球" : ""}
                 </div>
               </div>

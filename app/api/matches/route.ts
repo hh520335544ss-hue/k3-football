@@ -1,11 +1,11 @@
 import { betsCoolingDown } from "@/lib/bets-client";
-import { lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard } from "@/lib/bets-football";
+import { ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "@/lib/bets-football";
 import { loadApiFootball, serverApiFootballKey } from "@/lib/api-football";
 import { loadScoreboard } from "@/lib/espn";
 import { loadLiveScoreBoard, mergeBoards } from "@/lib/livescore";
 import { enrichFootballRanks } from "@/lib/analysis";
 import { enrichFootballStats } from "@/lib/match-stats";
-import { attachEspnOdds, attachMarkets } from "@/lib/market";
+import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets } from "@/lib/market";
 import { loadSportBoard, loadSportBoardNearby } from "@/lib/multisport";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { formatSingaporeDate, isValidYmd } from "@/lib/time";
@@ -41,9 +41,9 @@ async function overlayLiveClocks(matches: import("@/lib/types").Match[], token: 
   if (!matches.some((match) => match.state === "in")) return matches;
   try {
     const snapshot = await getLiveFast(token);
-    return applyLiveTicks(matches, snapshot.ticks);
+    return applyLiveTicks(matches, snapshot.ticks).map(settleLiveMatch);
   } catch {
-    return matches;
+    return matches.map(settleLiveMatch);
   }
 }
 
@@ -207,14 +207,19 @@ async function loadMatches(request: Request) {
     }
     const freeMerged = mergeBoards(liveScoreMatches, espnMatches);
     const merged = betsMatches.length ? mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
-    const localized = merged.map((match) => localizeMatchNames(match));
+    const withInplay = betsMatches.length
+      ? ensureInplayMatches(merged, betsMatches.filter((match) => match.state === "in"))
+      : merged;
+    const localized = withInplay.map((match) => localizeMatchNames(settleLiveMatch(match)));
     const withEspnOdds = await attachEspnOdds(localized, dateParam);
-    const matches = await overlayLiveClocks(await finishFootball(await attachMarkets(withEspnOdds, {
+    const withMarkets = await attachMarkets(withEspnOdds, {
       sport: "football",
       date: dateParam,
       betsToken: personalBets || hostedBets,
       apiFootballKey: personalFootball || hostedFootball,
-    }), tab), betsToken);
+    });
+    const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
+    const matches = await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken);
     rememberMatchIds(matches);
     rememberMatchIds(localized);
     rememberMatchSnapshots(matches);

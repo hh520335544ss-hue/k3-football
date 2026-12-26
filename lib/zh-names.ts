@@ -281,7 +281,7 @@ function hasHan(value: string): boolean {
 }
 
 function stripClubSuffix(value: string): string {
-  const next = value.replace(/足球俱乐部$/u, "").trim();
+  const next = value.replace(/足球俱乐部$/u, "").replace(/俱乐部$/u, "").trim();
   return next || value;
 }
 
@@ -483,5 +483,11 @@ export function shortenLeagueZh(name: string): string {
     .replace(/women|woman|ladies|女子/gi, "女足")
     .replace(/\s+/g, "")
     .trim();
-  return tidy.includes("超级杯") ? tidy.slice(0, 10) : tidy.slice(0, 8);
+  if (tidy.includes("超级杯")) return tidy.length <= 10 ? tidy : tidy.slice(0, 10);
+  const youth = tidy.match(/U\d{2}/);
+  if (!youth) return tidy.length <= 8 ? tidy : tidy.slice(0, 8);
+  if (tidy.length <= 8 && tidy.includes(youth[0])) return tidy;
+  const cup = tidy.includes("杯") ? "杯" : "";
+  const head = tidy.replace(/U\d{2}/g, "").replace(/杯/g, "").replace(/联赛|联/g, "");
+  return `${head.slice(0, Math.max(2, 8 - youth[0].length - cup.length))}${youth[0]}${cup}`;
 }

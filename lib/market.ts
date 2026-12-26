@@ -1,4 +1,4 @@
-import { fetchBetsApi } from "./bets-client";
+import { betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { mapLimit } from "./limit";
 import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
@@ -12,6 +12,9 @@ const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const ODDS_TTL_MS = 4_000;
 const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
+const LIVE_LIST_ODDS_TTL_MS = 25_000;
+const LIVE_LIST_ODDS_BUDGET_MS = 2800;
+const LIVE_LIST_ODDS_CONCURRENCY = 2;
 const BETS_PRE_ODDS_TTL_MS = 5 * 60_000;
 
 function asRecord(value: unknown): Json {
@@ -780,6 +783,64 @@ export async function attachMarkets(
   }
 
   return next;
+}
+
+async function loadBet365ListSummary(eventId: string, token: string): Promise<MarketBook | null> {
+  const cacheKey = `odds:list:bet365:${eventId}:${token.slice(-4)}`;
+  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
+  if (cached) return cached.book;
+  if (betsCoolingDown()) return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+  try {
+    const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
+    const results = asRecord(summary.results);
+    const sourceKey = Object.keys(results).find((key) => canonicalBookSource(key) === "bet365");
+    const book = sourceKey
+      ? bookFromSummary({ results: { bet365: results[sourceKey] } }, "bet365", "football")
+      : null;
+    const slim = book && (book.ahLive || book.ouLive)
+      ? { ...book, cornerOpen: null, cornerLive: null }
+      : null;
+    cacheSet(cacheKey, { book: slim }, LIVE_LIST_ODDS_TTL_MS);
+    return slim;
+  } catch {
+    return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+  }
+}
+
+export async function attachLiveBet365Summaries(matches: Match[], token: string): Promise<Match[]> {
+  if (!token || !matches.length) return matches;
+  const targets = matches.filter((match) => {
+    if (match.state !== "in" || match.market) return false;
+    if (match.sport && match.sport !== "football") return false;
+    return Boolean(match.betsEventId || match.id.startsWith("bf-"));
+  });
+  if (!targets.length) return matches;
+  const books = new Map<string, MarketBook | null>();
+  const pending = targets.filter((match) => {
+    const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+    const cached = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:${eventId}:${token.slice(-4)}`);
+    if (cached) {
+      books.set(match.id, cached.book);
+      return false;
+    }
+    return true;
+  });
+  let cursor = 0;
+  const started = Date.now();
+  const worker = async () => {
+    while (cursor < pending.length && Date.now() - started < LIVE_LIST_ODDS_BUDGET_MS) {
+      const match = pending[cursor];
+      cursor += 1;
+      if (!match) break;
+      const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+      books.set(match.id, await loadBet365ListSummary(eventId, token));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LIVE_LIST_ODDS_CONCURRENCY, pending.length) }, () => worker()));
+  return matches.map((match) => {
+    const book = books.get(match.id);
+    return book ? applyMarket(match, book) : match;
+  });
 }
 
 export async function loadSelectedBook(eventId: string, token: string, sport: SportId, book: OddsBookId, live = false): Promise<MarketBook | null> {

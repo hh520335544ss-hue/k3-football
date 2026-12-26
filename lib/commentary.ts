@@ -1,5 +1,6 @@
 import { localizeEventLine } from "./event-zh";
 import { eventHasNamedPlayer, eventSideOf, unnamedEventLabel } from "./finish";
+import { parseFootballMinute } from "./football-clock";
 import { minuteValue } from "./match-visual";
 import { playerNameZh } from "./player-zh";
 import type { Match, MatchEvent } from "./types";
@@ -33,7 +34,7 @@ function scoringSide(match: Match, event: MatchEvent): "home" | "away" | null {
 }
 
 export function runningScores(match: Match): Array<{ event: MatchEvent; home: number; away: number }> {
-  const ordered = [...match.events].sort((a, b) => minuteValue(a.minute) - minuteValue(b.minute));
+  const ordered = [...match.events].sort((a, b) => chronoMinute(a.minute) - chronoMinute(b.minute));
   let home = 0;
   let away = 0;
   return ordered.map((event) => {
@@ -116,6 +117,17 @@ export function buildLiveCommentary(match: Match): string[] {
     const title = item.title.startsWith(item.minute) ? item.title : `${item.minute} ${item.title}`;
     return `${tag}${team}${title}${score}`.replace(/\s+/g, " ").trim();
   });
+}
+
+export function chronoMinute(raw: string): number {
+  const text = (raw || "").replace(/'/g, "").trim();
+  if (!text || text === "—") return 0;
+  if (text === "HT" || text === "中场") return 45.95;
+  if (text === "完" || text === "FT") return 90.99;
+  const parsed = parseFootballMinute(text);
+  if (!parsed) return minuteValue(text);
+  const stoppage = parsed.extra > 0 || /\+/.test(raw || "");
+  return parsed.base + (stoppage ? 0.5 : 0) + parsed.extra / 100;
 }
 
 function cleanMinute(minute: string): string {
@@ -312,8 +324,9 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
     if (!items.some((row) => row.key === item.key)) items.push(item);
   });
 
-  const secondHalf = match.state === "post" || match.period >= 2 || (!isHalftimeMatch(match) && minuteValue(match.minute || match.statusText) >= 46);
-  const htReady = match.state === "post" || match.period >= 2 || isHalftimeMatch(match) || minuteValue(match.minute || match.statusText) > 45;
+  const clock = parseFootballMinute((match.minute || match.statusText || "").replace(/'/g, ""));
+  const secondHalf = match.state === "post" || match.period >= 2 || (!isHalftimeMatch(match) && (clock?.base ?? 0) >= 46);
+  const htReady = match.state === "post" || match.period >= 2 || isHalftimeMatch(match) || (clock?.base ?? 0) > 45;
   if (match.state === "post" || match.statusText === "完场") {
     items.push({
       key: "ft",
@@ -386,12 +399,12 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
 
   const rank = (item: TimelineItem) => {
     if (item.key === "live") return 2000;
-    if (item.key === "ft") return 1000;
-    if (item.key === "sh") return 46;
-    if (item.key === "ht") return 45.5;
+    if (item.key === "ft") return 90.99;
+    if (item.key === "sh") return 45.97;
+    if (item.key === "ht") return 45.95;
     if (item.key === "ko") return -1;
-    if (item.key.startsWith("delta-")) return minuteValue(cleanMinute(item.minute)) + 0.03;
-    const base = minuteValue(cleanMinute(item.minute));
+    if (item.key.startsWith("delta-")) return chronoMinute(cleanMinute(item.minute)) + 0.03;
+    const base = chronoMinute(cleanMinute(item.minute));
     return item.kind === "note" ? base + 0.01 : base + 0.02;
   };
   return items.sort((a, b) => rank(b) - rank(a));

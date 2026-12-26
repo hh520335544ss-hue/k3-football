@@ -118,10 +118,13 @@ export function mapBetsFootball(row: Json): Match | null {
   const yellow = pair(asRecord(row.stats).yellowcards);
   const red = pair(asRecord(row.stats).redcards);
   const corners = stats?.corners ?? [null, null];
-  const translated = footballLeagueZh(leagueName, str(league.zh_name), str(league.cc));
+  const translated = str(league.id) === "1950" ? "卢旺达超" : footballLeagueZh(leagueName, str(league.zh_name), str(league.cc));
   const tagged = shortLeagueTag(translated, `${leagueName} cc:${str(league.cc)}`);
   const leagueNameZh = /[\u4e00-\u9fff]/.test(tagged) && tagged !== "联赛" ? tagged : translated;
   const clock = minuteOf(row, state);
+  const halftime = clock.minute === "HT" || clock.statusText === "中场" || clock.statusText === "HT";
+  const htHome = num(half.home) ?? (state === "in" && halftime ? homeScore : null);
+  const htAway = num(half.away) ?? (state === "in" && halftime ? awayScore : null);
   const image = (team: Json) => {
     const imageId = str(team.image_id).trim();
     return imageId && !/^(null|undefined|none|0)$/i.test(imageId) ? `https://assets.b365api.com/images/team/m/${imageId}.png` : "";
@@ -168,8 +171,8 @@ export function mapBetsFootball(row: Json): Match | null {
       yellow: yellow[1] ?? 0,
       red: red[1] ?? 0,
     },
-    htHome: num(half.home),
-    htAway: num(half.away),
+    htHome,
+    htAway,
     penaltyHome: num(asRecord(scores.pen || scores.penalty || scores.pso).home),
     penaltyAway: num(asRecord(scores.pen || scores.penalty || scores.pso).away),
     venue: "",
@@ -246,9 +249,11 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
     if (/south/i.test(name)) return "威冠南";
     return "威冠";
   }
+  if (/rwanda/i.test(name) && /national league/i.test(name)) return "卢旺达超";
+  if ((cc === "rw" || cc === "rwa") && /national league/i.test(name)) return "卢旺达超";
   if (/national league north/i.test(name)) return "英议北";
   if (/national league south/i.test(name)) return "英议南";
-  if (/national league/i.test(name) && !/north|south/i.test(name)) return "英议联";
+  if (/national league/i.test(name) && !/north|south/i.test(name) && (cc === "en" || cc === "eng" || /^england\b/i.test(name) || /英格兰/.test(name))) return "英议联";
   if (/southern league|southern premier/i.test(name)) return "英南超";
   if (/senior shield/i.test(name)) return "港银牌";
   if (/mulan/i.test(name)) return "木兰女联";
@@ -295,9 +300,9 @@ function footballLeagueZh(leagueName: string, chinese = "", cc = ""): string {
     const base = leagueNameZh("", leagueName, "football");
     return base && base !== "足球" ? base : leagueName;
   }
-  if (head.includes(level)) return head.slice(0, 8);
+  if (head.includes(level)) return clipLeagueLabel(head);
   const label = `${head}${youth && women ? "女" : ""}${level}`;
-  if (/[\u4e00-\u9fff]/.test(label) && label !== "联赛") return label.slice(0, 8);
+  if (/[\u4e00-\u9fff]/.test(label) && label !== "联赛") return clipLeagueLabel(label);
   const base = leagueNameZh("", leagueName, "football");
   return base && base !== "足球" ? base : leagueName;
 }
@@ -447,6 +452,134 @@ function preferCrest(base: string, extra: string): string {
   return base || extra;
 }
 
+export function clipLeagueLabel(label: string): string {
+  const youth = label.match(/U\d{2}/);
+  if (!youth || label.length <= 8) return label.length <= 8 ? label : label.slice(0, 8);
+  const cup = /杯/.test(label) ? "杯" : "";
+  const head = label.replace(/U\d{2}/, "").replace(/杯/g, "").replace(/联赛|联/g, "");
+  const clipped = `${head.slice(0, Math.max(2, 8 - youth[0].length - cup.length))}${youth[0]}${cup}`;
+  return clipped;
+}
+
+function pickActiveInplay(rows: Match[]): Match | undefined {
+  const live = rows.filter((row) => row.state === "in" && row.statusText !== "待定" && row.minute !== "待定");
+  const betsLive = live.filter((row) => row.id.startsWith("bf-"));
+  const pool = betsLive.length ? betsLive : live;
+  return pool.sort((a, b) => (b.clockSyncedAt || 0) - (a.clockSyncedAt || 0) || Number(b.home.score != null) - Number(a.home.score != null))[0];
+}
+
+function betsActivityRank(match: Match): number {
+  if (match.state === "in") return 4;
+  if (match.state === "post") return 3;
+  if (match.state === "pre") return 2;
+  return match.statusText === "待定" ? 0 : 1;
+}
+
+export function collapseBetsFixtures(matches: Match[]): Match[] {
+  const out: Match[] = [];
+  for (const match of matches) {
+    const index = out.findIndex((item) => item.id === match.id || sameBetsFixture(item, match));
+    if (index < 0) {
+      out.push(match);
+      continue;
+    }
+    const current = out[index];
+    const inplay = pickActiveInplay([current, match]);
+    const preferred = betsActivityRank(match) > betsActivityRank(current) ? match : current;
+    const other = preferred === match ? current : match;
+    const keepLiveScore = preferred.id.startsWith("ls-") || current.id.startsWith("ls-") || match.id.startsWith("ls-");
+    const liveScore = [preferred, current, match].find((row) => row.id.startsWith("ls-"));
+    const primary = keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : preferred);
+    out[index] = {
+      ...primary,
+      id: primary.id,
+      betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || other.betsEventId),
+      state: inplay ? "in" : primary.state,
+      minute: inplay?.minute || primary.minute,
+      statusText: inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || primary.statusText),
+      htHome: primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
+      htAway: primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
+      home: {
+        ...primary.home,
+        logo: preferCrest(primary.home.logo, other.home.logo),
+        nameZh: primary.home.nameZh || other.home.nameZh,
+        score: (inplay && !primary.id.startsWith("ls-") ? inplay.home.score : primary.home.score) ?? other.home.score,
+      },
+      away: {
+        ...primary.away,
+        logo: preferCrest(primary.away.logo, other.away.logo),
+        nameZh: primary.away.nameZh || other.away.nameZh,
+        score: (inplay && !primary.id.startsWith("ls-") ? inplay.away.score : primary.away.score) ?? other.away.score,
+      },
+      market: primary.market || other.market || null,
+      referenceLine: primary.referenceLine || other.referenceLine,
+      hasLiveOdds: Boolean(primary.hasLiveOdds || other.hasLiveOdds || primary.market || other.market),
+    };
+  }
+  return out;
+}
+
+export function settleLiveMatch(match: Match): Match {
+  if (match.state !== "in") return match;
+  const halftime = match.minute === "HT" || match.minute === "中场" || match.statusText === "中场" || match.statusText === "HT";
+  const clock = halftime
+    ? { minute: "HT", statusText: "中场" }
+    : match.minute && /^\d/.test(match.minute)
+      ? { minute: match.minute, statusText: match.minute }
+      : match.statusText && /^\d/.test(match.statusText)
+        ? { minute: match.statusText, statusText: match.statusText }
+        : { minute: match.minute, statusText: match.statusText };
+  const htHome = match.htHome ?? (halftime ? match.home.score : null);
+  const htAway = match.htAway ?? (halftime ? match.away.score : null);
+  if (clock.minute === match.minute && clock.statusText === match.statusText && htHome === match.htHome && htAway === match.htAway) return match;
+  return { ...match, ...clock, htHome, htAway };
+}
+
+export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
+  const next = [...board];
+  for (const live of inplay) {
+    if (live.state !== "in") continue;
+    const eventId = live.betsEventId || live.id.replace(/^bf-/, "");
+    const index = next.findIndex((item) => item.id === live.id || item.betsEventId === eventId || sameBetsFixture(item, live));
+    if (index < 0) {
+      next.push(settleLiveMatch(live));
+      continue;
+    }
+    const current = next[index];
+    const keepLiveScore = current.id.startsWith("ls-");
+    next[index] = settleLiveMatch({
+      ...current,
+      id: keepLiveScore ? current.id : live.id,
+      betsEventId: eventId,
+      state: "in",
+      minute: live.minute || current.minute,
+      statusText: live.minute && /^\d/.test(live.minute) ? live.minute : (live.statusText || current.statusText),
+      clockSeconds: live.clockSeconds ?? current.clockSeconds,
+      clockSyncedAt: live.clockSyncedAt ?? current.clockSyncedAt,
+      timerRunning: live.timerRunning ?? current.timerRunning,
+      period: live.period || current.period,
+      htHome: current.htHome ?? live.htHome,
+      htAway: current.htAway ?? live.htAway,
+      home: {
+        ...current.home,
+        score: live.home.score ?? current.home.score,
+        logo: preferCrest(current.home.logo, live.home.logo),
+        nameZh: current.home.nameZh || live.home.nameZh,
+      },
+      away: {
+        ...current.away,
+        score: live.away.score ?? current.away.score,
+        logo: preferCrest(current.away.logo, live.away.logo),
+        nameZh: current.away.nameZh || live.away.nameZh,
+      },
+      leagueName: current.leagueName || live.leagueName,
+      leagueNameZh: current.leagueNameZh || live.leagueNameZh,
+      hasLiveOdds: Boolean(current.hasLiveOdds || live.hasLiveOdds),
+    });
+  }
+  return collapseBetsFixtures(next).map(settleLiveMatch);
+}
+
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
   const kickA = Date.parse(base.kickoff);
@@ -461,9 +594,10 @@ function sameBetsFixture(base: Match, bets: Match): boolean {
 export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive = false): Match[] {
   const used = new Set<string>();
   const merged = base.map((match) => {
-    const hit = bets.find((item) => !used.has(item.id) && sameBetsFixture(match, item));
+    const hits = bets.filter((item) => !used.has(item.id) && sameBetsFixture(match, item));
+    const hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
     if (!hit) return match;
-    used.add(hit.id);
+    for (const item of hits) used.add(item.id);
     const swapped = sideClose(match, hit.away.name, hit.home.name) && !sideClose(match, hit.home.name, hit.away.name);
     const live = hit.state === "in" || match.state === "in";
     const keepStopped = match.state === "other" && /中断|腰斩|暂停|已取消|延期/.test(match.statusText || "");
@@ -472,9 +606,11 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
     const keepCupScore = match.finishKind === "aet" || match.finishKind === "ap" || /加时完|点球完/.test(match.statusText || "");
     const homeScore = swapped ? hit.away.score : hit.home.score;
     const awayScore = swapped ? hit.home.score : hit.away.score;
+    const inplayHit = hits.find((item) => item.state === "in" && item.statusText !== "待定") || (hit.state === "in" ? hit : null);
     return {
       ...match,
-      betsEventId: hit.betsEventId || hit.id.replace(/^bf-/, ""),
+      id: match.id.startsWith("ls-") ? match.id : (inplayHit?.id || match.id),
+      betsEventId: inplayHit?.betsEventId || inplayHit?.id.replace(/^bf-/, "") || hit.betsEventId || hit.id.replace(/^bf-/, ""),
       state: keepStopped ? match.state : live ? "in" : hit.state === "post" || match.state === "post" ? (match.state === "in" ? match.state : hit.state === "post" ? "post" : match.state) : match.state,
       statusText: keepBaseLive ? match.statusText : hit.state === "in" ? hit.statusText || match.statusText : match.statusText,
       minute: keepBaseLive ? match.minute : hit.state === "in" ? hit.minute || match.minute : match.minute,
@@ -512,35 +648,42 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       continue;
     }
     const current = deduped[index];
-    const richness = (row: Match) => (row.id.startsWith("ls-") ? 4 : 0)
+    const richness = (row: Match) => (row.state === "in" ? 20 : row.statusText === "待定" || row.state === "other" ? -10 : 0)
+      + (row.id.startsWith("ls-") ? 4 : 0)
       + (row.home.logo ? 1 : 0)
       + (row.away.logo ? 1 : 0)
       + (row.market || row.referenceLine || row.hasLiveOdds ? 3 : 0);
     const keep = richness(match) > richness(current) ? match : current;
     const drop = keep === match ? current : match;
+    const inplay = pickActiveInplay([keep, drop]);
     const betsSide = keep.id.startsWith("bf-") ? keep : drop.id.startsWith("bf-") ? drop : null;
-    const liveSide = keep.id.startsWith("bf-") ? drop : keep;
+    const liveSide = keep.id.startsWith("ls-") ? keep : inplay && inplay.id.startsWith("bf-") ? inplay : keep.id.startsWith("bf-") ? drop : keep;
+    const primary = liveSide.id.startsWith("ls-") ? liveSide : (inplay && inplay.id.startsWith("bf-") ? inplay : liveSide);
     deduped[index] = {
-      ...liveSide,
-      betsEventId: liveSide.betsEventId || betsSide?.betsEventId || (betsSide ? betsSide.id.replace(/^bf-/, "") : liveSide.betsEventId),
+      ...primary,
+      id: primary.id,
+      betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || betsSide?.betsEventId),
+      state: inplay ? "in" : primary.state,
+      minute: inplay?.minute || primary.minute,
+      statusText: inplay?.statusText || primary.statusText,
       home: {
         ...liveSide.home,
         nameZh: liveSide.home.nameZh || drop.home.nameZh,
         logo: preferCrest(liveSide.home.logo, drop.home.logo),
-        score: liveSide.home.score ?? drop.home.score,
+        score: (inplay && !primary.id.startsWith("ls-") ? inplay.home.score : primary.home.score) ?? drop.home.score,
       },
       away: {
         ...liveSide.away,
         nameZh: liveSide.away.nameZh || drop.away.nameZh,
         logo: preferCrest(liveSide.away.logo, drop.away.logo),
-        score: liveSide.away.score ?? drop.away.score,
+        score: (inplay && !primary.id.startsWith("ls-") ? inplay.away.score : primary.away.score) ?? drop.away.score,
       },
       hasLiveOdds: Boolean(liveSide.hasLiveOdds || drop.hasLiveOdds || liveSide.market || drop.market || liveSide.referenceLine || drop.referenceLine),
       market: liveSide.market || drop.market || null,
       referenceLine: liveSide.referenceLine || drop.referenceLine,
     };
   }
-  return deduped.sort((a, b) => {
+  return collapseBetsFixtures(deduped).map(settleLiveMatch).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);
@@ -814,7 +957,7 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
   for (const match of [...ended, ...upcoming, ...live]) {
     if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (date === today && match.state === "in")) merged.set(match.id, match);
   }
-  const board = [...merged.values()].sort((a, b) => {
+  const board = collapseBetsFixtures([...merged.values()]).map(settleLiveMatch).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);

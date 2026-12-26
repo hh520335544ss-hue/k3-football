@@ -532,6 +532,7 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   if (countryMatches(country, /英格兰|england/i) && /isthmian/i.test(league)) return /north|北/i.test(league) ? "英依联北" : "英依联";
   if (/national league north|非职业联赛北部/i.test(`${country} ${league}`)) return "英议北";
   if (/national league south|非职业联赛南部/i.test(`${country} ${league}`)) return "英议南";
+  if (/national league/i.test(league) && countryMatches(country, /卢旺达|rwanda/i)) return "卢旺达超";
   if (/national league/i.test(league) && countryMatches(country, /英格兰|england/i)) return "英议联";
   if (/southern league|southern premier/i.test(league)) return "英南超";
   if (/senior shield|高级组银/i.test(`${country} ${league}`)) return "港银牌";

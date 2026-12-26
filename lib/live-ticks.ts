@@ -28,6 +28,7 @@ function tickNameHit(left: string, right: string): boolean {
 
 export function tickMatches(match: Match, tick: LiveTick): boolean {
   if (tick.id === match.id) return true;
+  if (match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`)) return true;
   const home = [match.home.name, match.home.nameZh];
   const away = [match.away.name, match.away.nameZh];
   return home.some((name) => tickNameHit(name, tick.homeName))
@@ -39,6 +40,13 @@ function minuteRank(raw: string): number {
   const match = raw.match(/(\d+)(?:\+(\d+))?/);
   if (!match) return 0;
   return Number(match[1]) * 100 + Number(match[2] || 0);
+}
+
+function unifiedStatus(minute: string, statusText: string): string {
+  if (minute === "HT" || statusText === "中场" || statusText === "HT") return "中场";
+  if (minute && /^\d/.test(minute)) return minute;
+  if (statusText && /^\d/.test(statusText)) return statusText;
+  return statusText || minute;
 }
 
 function fresherMinute(match: Match, tick: LiveTick): string {
@@ -53,7 +61,7 @@ function sameTickView(match: Match, tick: LiveTick): boolean {
   const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
   const nextState = tick.state === "in" || match.state === "in" ? "in" : tick.state;
   const nextMinute = fresherMinute(match, tick);
-  const nextStatus = extra ? match.statusText : (tick.statusText || match.statusText);
+  const nextStatus = extra ? match.statusText : unifiedStatus(nextMinute, tick.statusText || match.statusText);
   const nextHomeScore = tick.homeScore ?? match.home.score;
   const nextAwayScore = tick.awayScore ?? match.away.score;
   const nextHomeCorners = tick.homeCorners ?? match.home.corners;
@@ -75,7 +83,8 @@ function sameTickView(match: Match, tick: LiveTick): boolean {
     && nextCorners
     && match.clockSeconds === (tick.clockSeconds ?? match.clockSeconds)
     && match.timerRunning === (tick.timerRunning ?? match.timerRunning)
-    && match.clockSyncedAt === (tick.clockSyncedAt ?? match.clockSyncedAt);
+    && match.clockSyncedAt === (tick.clockSyncedAt ?? match.clockSyncedAt)
+    && !((nextMinute === "HT" || nextStatus === "中场") && (match.htHome == null || match.htAway == null));
 }
 
 export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
@@ -88,21 +97,29 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     changed = true;
     const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");
     const nextState: Match["state"] = tick.state === "in" || match.state === "in" ? "in" : tick.state;
+    const minute = fresherMinute(match, tick);
+    const statusText = extra ? match.statusText : unifiedStatus(minute, tick.statusText || match.statusText);
+    const halftime = minute === "HT" || statusText === "中场" || statusText === "HT";
+    const homeScore = tick.homeScore ?? match.home.score;
+    const awayScore = tick.awayScore ?? match.away.score;
     return {
       ...match,
+      betsEventId: match.betsEventId || (tick.id.startsWith("bf-") ? tick.id.replace(/^bf-/, "") : match.betsEventId),
       state: nextState,
-      minute: fresherMinute(match, tick),
-      statusText: extra ? match.statusText : (tick.statusText || match.statusText),
+      minute: halftime ? "HT" : minute,
+      statusText: halftime ? "中场" : statusText,
+      htHome: match.htHome ?? (halftime ? homeScore : null),
+      htAway: match.htAway ?? (halftime ? awayScore : null),
       home: {
         ...match.home,
-        score: tick.homeScore ?? match.home.score,
+        score: homeScore,
         yellow: tick.homeYellow,
         red: tick.homeRed,
         corners: tick.homeCorners ?? match.home.corners,
       },
       away: {
         ...match.away,
-        score: tick.awayScore ?? match.away.score,
+        score: awayScore,
         yellow: tick.awayYellow,
         red: tick.awayRed,
         corners: tick.awayCorners ?? match.away.corners,

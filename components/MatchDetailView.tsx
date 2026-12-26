@@ -125,6 +125,7 @@ export function MatchDetailView({
   const showDanmaku = danmaku && !cleanWatch;
   const otherWatched = watchedLive.filter((item) => item.id !== match.id);
   const showWatchBar = watchedLive.length >= 1 && otherWatched.length >= 1;
+  const watchMatches = [...otherWatched, ...watchedLive.filter((item) => item.id === match.id)].slice(0, 5);
 
   useEffect(() => {
     setDanmaku(loadDanmakuPref());
@@ -332,7 +333,7 @@ export function MatchDetailView({
 
       {showWatchBar ? (
         <LiveWatchBar
-          matches={watchedLive}
+          matches={watchMatches}
           currentId={match.id}
           flashIds={flashIds}
           collapsed={watchCollapsed}
@@ -705,37 +706,57 @@ function LiveWatchBar({
     }
     return undefined;
   }, [matches]);
+  const shown = matches.slice(0, 5);
+  const goalNow = shown.some((item) => flashIds[item.id] === "goal");
   return (
     <section className={`live-watch-bar${collapsed ? " collapsed" : ""}`} aria-label="多场直播盯盘">
-      <div className="live-watch-head">
-        <b>盯盘 {matches.length}</b>
-        <button type="button" onClick={onToggle} aria-expanded={!collapsed}>{collapsed ? "展开" : "收起"}</button>
-      </div>
-      {collapsed ? null : (
-        <div className="live-watch-list">
-          {matches.map((item) => {
-            const flash = flashIds[item.id] === "goal";
-            const rawMinute = item.minute || item.statusText || "进行中";
-            const minute = /^\d/.test(rawMinute) ? `${rawMinute.replace(/'/g, "")}'` : rawMinute;
-            const odds = watchOddsText(item, oddsFormat);
-            const move = oddsFlash[item.id];
-            return (
-              <button
-                type="button"
-                key={item.id}
-                className={`live-watch-chip${item.id === currentId ? " on" : ""}${flash ? " goal" : ""}${move ? ` odds-${move}` : ""}`}
-                onClick={() => onOpen(item)}
-              >
-                <span className="live-watch-teams">{item.home.nameZh} {boardScoreText(item)} {item.away.nameZh}</span>
-                <em>{minute}{flash ? " 进球" : ""}</em>
-                {odds ? <i className={`live-watch-odds${move ? ` ${move}` : ""}`}>{odds}</i> : <i className="live-watch-odds muted">暂无滚球盘</i>}
-              </button>
-            );
-          })}
-        </div>
+      {collapsed ? (
+        <button type="button" className="live-watch-pill" onClick={onToggle} aria-expanded={false}>
+          {goalNow ? <i className="live-watch-dot" aria-hidden="true" /> : null}
+          <b>盯盘 {shown.length}</b>
+          <span>展开</span>
+        </button>
+      ) : (
+        <>
+          <div className="live-watch-head">
+            <b>盯盘 {shown.length}</b>
+            <button type="button" onClick={onToggle} aria-expanded={true}>收起</button>
+          </div>
+          <div className="live-watch-list">
+            {shown.map((item) => {
+              const flash = flashIds[item.id] === "goal";
+              const rawMinute = item.minute || item.statusText || "进行中";
+              const minute = rawMinute === "HT" || rawMinute === "中场" ? "中场" : /^\d/.test(rawMinute) ? `${rawMinute.replace(/'/g, "")}'` : rawMinute;
+              const odds = watchOddsText(item, oddsFormat);
+              const move = oddsFlash[item.id];
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`live-watch-chip${item.id === currentId ? " on" : ""}${flash ? " goal" : ""}${move ? ` odds-${move}` : ""}`}
+                  onClick={() => onOpen(item)}
+                >
+                  <span className="live-watch-teams">
+                    {flash ? <i className="live-watch-dot" aria-hidden="true" /> : null}
+                    <b>{compactTeam(item.home.nameZh)}</b>
+                    <strong>{boardScoreText(item)}</strong>
+                    <b>{compactTeam(item.away.nameZh)}</b>
+                  </span>
+                  <em>{minute}{flash ? " 进球" : ""}</em>
+                  {odds ? <i className={`live-watch-odds${move ? ` ${move}` : ""}`}>{odds}</i> : null}
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
     </section>
   );
+}
+
+function compactTeam(name: string): string {
+  const tidy = (name || "").replace(/足球俱乐部$|俱乐部$/u, "").trim();
+  return tidy.length > 3 ? tidy.slice(0, 3) : tidy;
 }
 
 function SubstitutionTimeline({ match }: { match: MatchDetail }) {

@@ -2750,7 +2750,12 @@ function mergeBoardKeepingFreshTicks(
     return {
       ...match,
       minute: liveMinute >= boardMinute ? (current.minute || match.minute) : match.minute,
-      statusText: liveMinute >= boardMinute ? (current.statusText || match.statusText) : match.statusText,
+      statusText: (() => {
+        const minute = liveMinute >= boardMinute ? (current.minute || match.minute) : match.minute;
+        if (minute === "HT" || current.statusText === "中场" || match.statusText === "中场") return "中场";
+        if (minute && /^\d/.test(minute)) return minute;
+        return liveMinute >= boardMinute ? (current.statusText || match.statusText) : match.statusText;
+      })(),
       clockSeconds: current.clockSeconds ?? match.clockSeconds,
       clockSyncedAt: current.clockSyncedAt ?? match.clockSyncedAt,
       timerRunning: current.timerRunning ?? match.timerRunning,

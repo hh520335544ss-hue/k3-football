@@ -682,7 +682,7 @@ const DISPLAY_ZH: Record<string, string> = {
 };
 
 function stripClubSuffix(name: string): string {
-  const next = name.replace(/足球俱乐部$/u, "").trim();
+  const next = name.replace(/足球俱乐部$/u, "").replace(/俱乐部$/u, "").trim();
   return next || name;
 }
 

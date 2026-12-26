@@ -20,9 +20,19 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
     if (/西班牙|ACB|Liga Endesa|西篮甲|西赛/i.test(blob)) return "西篮甲";
   }
 
+  if (/rwanda|卢旺达/i.test(blob) && /national league|卢旺达超|英议联/i.test(blob)) return "卢旺达超";
+  if (/algeria|阿尔及/i.test(blob) && /u-?20/i.test(blob)) return /cup|杯/i.test(blob) ? "阿尔及U20杯" : "阿尔及U20";
+  if (/saudi|沙特/i.test(blob) && /u-?21/i.test(blob)) return /cup|杯/i.test(blob) ? "沙特U21杯" : "沙特U21";
   if (/national league north|非职业联赛北部|英议北/i.test(blob)) return "英议北";
   if (/national league south|非职业联赛南部|英议南/i.test(blob)) return "英议南";
-  if (/national league|英议联/i.test(blob) && !/north|south|北部|南部/i.test(blob)) return "英议联";
+  if (/national league/i.test(blob) && !/north|south|北部|南部/i.test(blob) && /england|英格兰|english|\bcc:en\b|\bcc:eng\b/i.test(blob)) return "英议联";
+  if (zh === "英议联" && /england|英格兰|english national league/i.test(blob)) return "英议联";
+  if (/苏格兰甲|scottish league one|scotland.*league one/i.test(blob)) return "苏甲";
+  if (/北爱尔兰冠军联|北爱尔兰冠|northern ireland.*championship|nifl championship/i.test(blob)) return "北爱冠";
+  if (/英格兰北部超|northern premier/i.test(blob)) return "英北超";
+  if (/埃塞俄比亚超|ethiopia.*premier|ethiopian premier/i.test(blob)) return "埃塞超";
+  if (/塞内加尔超|senegal.*premier|ligue 1.*senegal|senegal.*ligue 1/i.test(blob)) return "塞内超";
+  if (/刚果甲|congo.*ligue 1|ligue 1.*congo/i.test(blob)) return "刚果超";
   if (/southern league|southern premier|英南超/i.test(blob)) return "英南超";
   if (/senior shield|高级组银|港银牌/i.test(blob)) return "港银牌";
   if (/mulan|木兰/i.test(blob)) return "木兰女联";
@@ -33,6 +43,12 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
     if (/cup|杯/i.test(blob)) return "越南杯";
     if (/v-?league\s*2|league 2|甲/i.test(blob)) return "越南甲";
     if (/v-?league|越南超|越南-$/i.test(blob) || zh === "越南-" || zh === "越南") return "越南超";
+  }
+
+  const youth = blob.match(/U-?(1[5-9]|2[0-3])/i);
+  if (youth && /U\d?$/.test(zh) && !zh.includes(`U${youth[1]}`)) {
+    const restored = `${zh.replace(/U\d?$/, "")}U${youth[1]}${/杯/.test(zh) || /cup/i.test(blob) ? "杯" : ""}`;
+    return restored;
   }
 
   const cleaned = zh.replace(/[-–—]+$/g, "").trim();
