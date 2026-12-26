@@ -1,5 +1,5 @@
 const DROP = new Set([
-  "fc", "cf", "afc", "sc", "ac", "club", "the", "sporting", "royal",
+  "fc", "cf", "afc", "sc", "ac", "club", "sport", "de", "the", "sporting", "royal",
   "kv", "kvc", "ksv", "sk", "sv", "fk", "if", "bk", "as", "ss", "us", "rc", "cd", "ud", "sd",
 ]);
 

@@ -272,7 +272,7 @@ export function MatchDetailView({
 
   const openEventPlayer = (event: MatchEvent) => {
     if (!eventHasNamedPlayer(event)) return;
-    const home = event.teamId !== match.away.id;
+    const home = event.teamId === match.home.id || (event.teamId !== match.away.id && /主队/.test(event.player || ""));
     const side: "home" | "away" = home ? "home" : "away";
     const roster = [...(detail.lineups?.home || []), ...(detail.lineups?.away || [])];
     const hit = roster.find((player) => playerHit(player, event));
@@ -793,7 +793,7 @@ function MomentumChart({ match, momentum }: { match: Match; momentum: ReturnType
   const played = momentumEndMinute(match);
   const end = Math.max(90, currentMinute(match), played);
   const ticks = [0, 15, 30, 45, 60, 75, 90].filter((tick) => tick <= end);
-  const homeEvents = match.events.filter((event) => event.teamId !== match.away.id);
+  const homeEvents = match.events.filter((event) => event.teamId === match.home.id);
   const awayEvents = match.events.filter((event) => event.teamId === match.away.id);
   return (
     <section className="momentum">

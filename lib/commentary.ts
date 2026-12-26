@@ -1,5 +1,5 @@
 import { localizeEventLine } from "./event-zh";
-import { eventHasNamedPlayer, unnamedEventLabel } from "./finish";
+import { eventHasNamedPlayer, eventSideOf, unnamedEventLabel } from "./finish";
 import { minuteValue } from "./match-visual";
 import { playerNameZh } from "./player-zh";
 import type { Match, MatchEvent } from "./types";
@@ -16,20 +16,18 @@ export interface TimelineItem {
   home: boolean;
 }
 
-function sideOf(match: Match, event: MatchEvent): { name: string; tag: "主" | "客" | ""; home: boolean } {
-  if (!event.teamId) return { name: "比赛", tag: "", home: true };
-  const home = event.teamId !== match.away.id;
-  return {
-    name: home ? match.home.nameZh : match.away.nameZh,
-    tag: home ? "主" : "客",
-    home,
-  };
+function sideOf(match: Match, event: MatchEvent): { name: string; tag: "主" | "客" | ""; home: boolean | null } {
+  const side = eventSideOf(event, match.home.id, match.away.id);
+  if (side === "away") return { name: match.away.nameZh, tag: "客", home: false };
+  if (side === "home") return { name: match.home.nameZh, tag: "主", home: true };
+  return { name: "双方", tag: "", home: null };
 }
 
 function scoringSide(match: Match, event: MatchEvent): "home" | "away" | null {
   if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return null;
-  if (!event.teamId) return null;
-  const home = event.teamId !== match.away.id;
+  const side = sideOf(match, event);
+  if (side.home == null) return null;
+  const home = side.home;
   if (event.type === "own-goal") return home ? "away" : "home";
   return home ? "home" : "away";
 }
@@ -53,7 +51,13 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const player = named ? playerNameZh(event.player) : "";
   const unnamedGoal = unnamedEventLabel(side.home, event.type === "own-goal" ? "own-goal" : "goal");
   const minute = event.minute || "—";
-  const score = `${homeScore}-${awayScore}`;
+  const shownHome = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
+    ? (homeScore + awayScore > 0 ? homeScore : (match.home.score ?? 0))
+    : homeScore;
+  const shownAway = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
+    ? (homeScore + awayScore > 0 ? awayScore : (match.away.score ?? 0))
+    : awayScore;
+  const score = `${shownHome}-${shownAway}`;
   if (event.type === "goal") {
     const assist = event.assist ? `（助攻：${playerNameZh(event.assist)}）` : "";
     return `${minute} 【进球】${who}${player ? `${player} 进球` : unnamedGoal}${assist}，当前比分 ${score}`;
@@ -226,6 +230,8 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       const kind = event.type === "penalty" ? "点球" : event.type === "own-goal" ? "乌龙" : "进球";
       const assist = event.assist ? playerNameZh(event.assist) : "";
       const unnamed = unnamedEventLabel(side.home, "goal");
+      const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
+      const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
       const goalTitle = event.type === "goal" && assist
         ? `${player && player !== unnamed ? `${player} ` : ""}进球（助攻：${assist}）`
         : (player && player !== unnamed ? `${player} ${kind}` : unnamed);
@@ -237,8 +243,8 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
         teamTag: side.tag,
         title: goalTitle,
         detail: "",
-        score,
-        home: side.home,
+        score: `${goalHome}-${goalAway}`,
+        home: side.home !== false,
       });
       continue;
     }
@@ -252,7 +258,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
         title: player ? `${player} ${event.type === "red" ? "红牌" : "黄牌"}` : unnamedEventLabel(side.home, event.type),
         detail: "",
         score: "",
-        home: side.home,
+        home: side.home !== false,
       });
       continue;
     }
@@ -268,7 +274,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
         title: "换人",
         detail: `换上 ${onName || "球员"}${offName ? `　换下 ${offName}` : ""}`,
         score: "",
-        home: side.home,
+        home: side.home !== false,
       });
       continue;
     }
@@ -281,7 +287,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       title: /VAR|视频助理/.test(event.text || "") ? `视频助理裁判 · ${event.text || "判罚复核"}` : (event.text || "比赛事件"),
       detail: player,
       score: "",
-      home: side.home,
+      home: side.home !== false,
     });
   }
 

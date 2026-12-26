@@ -1,3 +1,4 @@
+import { polishLeagueName } from "./league-polish";
 import { isEnglandPremier } from "./zh-names";
 
 export interface LeagueMeta {
@@ -116,13 +117,14 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
 ];
 
 export function shortLeagueTag(nameZh: string, name = ""): string {
-  const zh = (nameZh || "").trim();
+  const polished = polishLeagueName(nameZh, name);
+  const zh = (polished || nameZh || "").trim();
   if (zh === "FIBA欧洲杯") return "FIBA欧杯";
   const grouped = zh.match(/^(篮冠联|欧协杯|FIBA欧洲杯|利比亚超)\s*([A-H]组)$/);
   if (grouped) return grouped[1] === "FIBA欧洲杯" ? `FIBA ${grouped[2]}` : grouped[1] === "利比亚超" ? `利比亚${grouped[2]}` : `${grouped[1].replace("联", "").replace("杯", "")}${grouped[2]}`;
   if (zh === "菲篮杯季后赛") return "菲篮杯";
   if (zh === "英依联北") return "英依联北";
-  if (zh && /[\u4e00-\u9fff]/.test(zh) && zh.length <= 6 && zh === nameZh && !/[A-Za-z]{3,}/.test(zh)) {
+  if (zh && /[\u4e00-\u9fff]/.test(zh) && zh.length <= 8 && !/[A-Za-z]{3,}/.test(zh) && !/[-–—]$/.test(zh)) {
     if (zh === "俱乐部友谊赛" || zh === "国际友谊赛") return "友谊赛";
     return zh;
   }
@@ -138,7 +140,7 @@ export function shortLeagueTag(nameZh: string, name = ""): string {
   for (const [pattern, tag] of SHORT_TAGS) {
     if (pattern.test(blob)) return tag;
   }
-  if (zh && /[\u4e00-\u9fff]/.test(zh)) return zh.replace(/\s*·\s*/g, "").replace(/[A-Za-z]{3,}/g, "").slice(0, 6) || "联赛";
+  if (zh && /[\u4e00-\u9fff]/.test(zh)) return zh.replace(/\s*·\s*/g, "").replace(/[A-Za-z]{3,}/g, "").replace(/[-–—]+$/g, "") || "联赛";
   for (const [pattern, tag] of SHORT_TAGS) {
     if (pattern.test(name)) return tag;
   }

@@ -1,9 +1,9 @@
 import type { Match, MatchEvent } from "./types";
 
-const UNNAMED_LABEL = /^(主队|客队)(进球|黄牌|红牌|换人|事件)$/;
+const UNNAMED_LABEL = /^(主队|客队|双方)(进球|黄牌|红牌|换人|事件)$/;
 
-export function unnamedEventLabel(home: boolean, type: MatchEvent["type"]): string {
-  const side = home ? "主队" : "客队";
+export function unnamedEventLabel(home: boolean | null, type: MatchEvent["type"]): string {
+  const side = home == null ? "双方" : home ? "主队" : "客队";
   if (type === "goal" || type === "penalty" || type === "own-goal") return `${side}进球`;
   if (type === "yellow") return `${side}黄牌`;
   if (type === "red") return `${side}红牌`;
@@ -27,24 +27,83 @@ export function eventHasNamedPlayer(event: MatchEvent): boolean {
   return true;
 }
 
+export function eventSideOf(event: MatchEvent, homeId: string, awayId: string): "home" | "away" | "unknown" {
+  if (awayId && event.teamId === awayId) return "away";
+  if (homeId && event.teamId === homeId) return "home";
+  const player = (event.player || "").trim();
+  const unnamed = Boolean(event.unnamed) || UNNAMED_LABEL.test(player);
+  const blob = unnamed ? `${event.text || ""}` : `${player} ${event.playerOn || ""} ${event.text || ""}`;
+  if (/\(away\)|\[away\]|客队/i.test(blob) && !/\(home\)|\[home\]|主队/i.test(blob)) return "away";
+  if (/\(home\)|\[home\]|主队/i.test(blob) && !/\(away\)|\[away\]|客队/i.test(blob)) return "home";
+  return "unknown";
+}
+
 export function eventIsAway(event: MatchEvent, homeId: string, awayId: string): boolean {
-  if (awayId && event.teamId === awayId) return true;
-  if (homeId && event.teamId === homeId) return false;
-  const blob = `${event.player || ""} ${event.playerOn || ""} ${event.text || ""}`;
-  if (/客队/.test(blob)) return true;
-  if (/主队/.test(blob)) return false;
-  return false;
+  return eventSideOf(event, homeId, awayId) === "away";
 }
 
 export function normalizeUnnamedEvent(event: MatchEvent, homeId: string, awayId: string): MatchEvent {
   if (eventHasNamedPlayer(event)) return event;
-  const label = unnamedEventLabel(!eventIsAway(event, homeId, awayId), event.type);
+  const side = eventSideOf(event, homeId, awayId);
+  const label = unnamedEventLabel(side === "unknown" ? null : side === "home", event.type);
   return {
     ...event,
     player: label,
     playerOn: event.type === "sub" ? label : event.playerOn,
     playerId: "0",
     unnamed: true,
+  };
+}
+
+function cardCount(match: { yellowCards?: { home: number; away: number } | null; redCards?: { home: number; away: number } | null; home: { yellow?: number; red?: number }; away: { yellow?: number; red?: number } }, kind: "yellow" | "red"): [number, number] {
+  if (kind === "yellow") return [match.yellowCards?.home ?? match.home.yellow ?? 0, match.yellowCards?.away ?? match.away.yellow ?? 0];
+  return [match.redCards?.home ?? match.home.red ?? 0, match.redCards?.away ?? match.away.red ?? 0];
+}
+
+export function reconcileEventSides<T extends {
+  home: { id: string; score?: number | null; yellow?: number; red?: number };
+  away: { id: string; score?: number | null; yellow?: number; red?: number };
+  events: MatchEvent[];
+  yellowCards?: { home: number; away: number } | null;
+  redCards?: { home: number; away: number } | null;
+}>(match: T): T {
+  const homeId = match.home.id;
+  const awayId = match.away.id;
+  const events = match.events.map((event) => ({ ...event }));
+  const assign = (event: MatchEvent, side: "home" | "away") => {
+    event.teamId = side === "away" ? awayId : homeId;
+  };
+  for (const event of events) {
+    const side = eventSideOf(event, homeId, awayId);
+    if (side !== "unknown") assign(event, side);
+  }
+  const exclusive = (kind: "yellow" | "red") => {
+    const [home, away] = cardCount(match, kind);
+    if (home > 0 && away === 0) return "home" as const;
+    if (away > 0 && home === 0) return "away" as const;
+    return null;
+  };
+  for (const kind of ["yellow", "red"] as const) {
+    const side = exclusive(kind);
+    if (!side) continue;
+    for (const event of events) {
+      if (event.type === kind && eventSideOf(event, homeId, awayId) === "unknown") assign(event, side);
+    }
+  }
+  const homeScore = match.home.score ?? 0;
+  const awayScore = match.away.score ?? 0;
+  const scoring = events.filter((event) => event.type === "goal" || event.type === "penalty" || event.scoring);
+  if (!events.some((event) => event.type === "own-goal")) {
+    const goalSide = homeScore > 0 && awayScore === 0 ? "home" : awayScore > 0 && homeScore === 0 ? "away" : null;
+    if (goalSide) {
+      for (const event of scoring) {
+        if (event.type !== "own-goal" && eventSideOf(event, homeId, awayId) === "unknown") assign(event, goalSide);
+      }
+    }
+  }
+  return {
+    ...match,
+    events: events.map((event) => normalizeUnnamedEvent(event, homeId, awayId)),
   };
 }
 

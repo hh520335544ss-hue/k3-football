@@ -781,7 +781,7 @@ img { display: block; }
     overflow: hidden;
   }
 }
-.side .team-crest-wrap { width: 16px; height: 16px; box-shadow: none; background: #152033; }
+.side .team-crest-wrap { width: 16px; height: 16px; box-shadow: none; background: transparent; }
 .feed-score .team-crest-wrap { width: 22px; height: 22px; flex: none; }
 .rank {
   color: var(--faint);

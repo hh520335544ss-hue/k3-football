@@ -182,19 +182,27 @@ function ConfidenceBar({ book }: { book: MarketBook | null }) {
   );
 }
 
+function handicapSummary(line: number): string {
+  const label = ahBoardLabel(line).replace(/^受/, "");
+  if (line > 0) return `受 ${label}`;
+  return `让 ${label}`;
+}
+
 export function listMarketText(match: Match, crown?: CrownTrack): string {
   if (crown && (crown.ahLine || crown.ouLine)) {
     const ah = crown.ahLine ? parseCrownLine(crown.ahLine) : null;
     const ouRaw = crown.ouLine.trim();
     const ou = ouRaw ? parseCrownLine(/^[大小]/.test(ouRaw) ? ouRaw : `大${ouRaw}`) : null;
-    const ahText = ah ? (crown.ahLine.startsWith("受") || crown.ahLine.startsWith("+") ? `+${formatLineNumber(ah.value)}` : ah.value === 0 ? "0" : `-${formatLineNumber(ah.value)}`) : "";
-    const ouText = ou ? formatLineNumber(ou.value) : "";
-    return [ahText, ouText].filter(Boolean).join("  ");
+    const ahText = ah
+      ? (crown.ahLine.startsWith("受") || crown.ahLine.startsWith("+") ? `受 ${ahBoardLabel(Math.abs(ah.value))}` : handicapSummary(ah.value === 0 ? 0 : -Math.abs(ah.value)))
+      : "";
+    const ouText = ou ? `大 ${formatLineNumber(ou.value)}` : "";
+    return [ahText, ouText].filter(Boolean).join(" · ");
   }
   const ah = match.market?.ahLive?.line ?? match.referenceLine?.handicap;
   const ou = match.market?.ouLive?.line ?? match.referenceLine?.overUnder;
   if (ah == null && ou == null) return "";
-  return [ah == null ? "" : signedLine(ah), ou == null ? "" : formatLineNumber(ou)].filter(Boolean).join("  ");
+  return [ah == null ? "" : handicapSummary(ah), ou == null ? "" : `大 ${formatLineNumber(ou)}`].filter(Boolean).join(" · ");
 }
 
 function QuoteCells({

@@ -2277,6 +2277,14 @@ function sameMatchView(left: Match, right: Match): boolean {
     && left.away.nameZh === right.away.nameZh
     && left.home.logo === right.home.logo
     && left.away.logo === right.away.logo
+    && left.corners?.home === right.corners?.home
+    && left.corners?.away === right.corners?.away
+    && left.yellowCards?.home === right.yellowCards?.home
+    && left.yellowCards?.away === right.yellowCards?.away
+    && left.redCards?.home === right.redCards?.home
+    && left.redCards?.away === right.redCards?.away
+    && left.referenceLine?.handicap === right.referenceLine?.handicap
+    && left.referenceLine?.overUnder === right.referenceLine?.overUnder
     && left.leagueNameZh === right.leagueNameZh
     && left.kickoffTime === right.kickoffTime
     && left.period === right.period
@@ -2375,8 +2383,8 @@ const MatchRow = memo(function MatchRow({
     : "";
   const cupLine = finishSubline(match);
   const meta = [
-    !upcoming && match.htHome != null && match.htAway != null ? `半${match.htHome}-${match.htAway}` : "",
-    !upcoming && cornersKnown ? `角${cornerHome}-${cornerAway}` : "",
+    !upcoming && match.htHome != null && match.htAway != null ? `半场 ${match.htHome}-${match.htAway}` : "",
+    !upcoming && cornersKnown ? `角 ${cornerHome}-${cornerAway}` : "",
     periodMeta,
   ].filter(Boolean).join("   ");
   return (
@@ -2403,9 +2411,9 @@ const MatchRow = memo(function MatchRow({
         </div>
         <div className="line-teams">
           <div className="side home">
-            <CardBadges team={match.home} side="home" showYellow={showYellow} />
+            <CardBadges team={match.home} side="home" showYellow={showYellow} yellow={match.yellowCards?.home ?? match.home.yellow} red={match.redCards?.home ?? match.home.red} />
             <span className="nm">{match.home.nameZh}</span>
-            <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={16} />
+            <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={16} eager />
           </div>
           <div className={`score ${scoreClass} ${flash === "goal" ? "goal" : ""}`}>
             {upcoming ? boardScoreText(match) : (
@@ -2418,9 +2426,9 @@ const MatchRow = memo(function MatchRow({
             {flash ? <em className={`goal-pill ${flash}`}>{flash === "goal" ? "进球!" : flash === "red" ? "红牌" : "角球"}</em> : null}
           </div>
           <div className="side away">
-            <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={16} />
+            <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={16} eager />
             <span className="nm">{match.away.nameZh}</span>
-            <CardBadges team={match.away} side="away" showYellow={showYellow} />
+            <CardBadges team={match.away} side="away" showYellow={showYellow} yellow={match.yellowCards?.away ?? match.away.yellow} red={match.redCards?.away ?? match.away.red} />
           </div>
         </div>
         <div className="line-meta">
@@ -2468,10 +2476,12 @@ const MatchRow = memo(function MatchRow({
   );
 }, sameMatchRow);
 
-function CardBadges({ team, side, showYellow = true }: { team: Match["home"]; side: "home" | "away"; showYellow?: boolean }) {
-  const yellow = showYellow && team.yellow > 0 ? <span className="badge-card y">{team.yellow}</span> : null;
-  const red = team.red > 0 ? <span className="badge-card r">{team.red}</span> : null;
-  return side === "home" ? <>{yellow}{red}</> : <>{red}{yellow}</>;
+function CardBadges({ team, side, showYellow = true, yellow, red }: { team: Match["home"]; side: "home" | "away"; showYellow?: boolean; yellow?: number; red?: number }) {
+  const yellowCount = yellow ?? team.yellow ?? 0;
+  const redCount = red ?? team.red ?? 0;
+  const yellowBadge = showYellow && yellowCount > 0 ? <span className="badge-card y">{yellowCount}</span> : null;
+  const redBadge = redCount > 0 ? <span className="badge-card r">{redCount}</span> : null;
+  return side === "home" ? <>{yellowBadge}{redBadge}</> : <>{redBadge}{yellowBadge}</>;
 }
 
 function InstallGuide({ onClose }: { onClose: () => void }) {

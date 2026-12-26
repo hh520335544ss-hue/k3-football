@@ -436,6 +436,19 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   const blob = `${country} ${league}`;
   if (sport === "basketball") {
     if (/nba|美职篮/i.test(blob)) return "美职篮";
+    if (/ABA League|亚得里亚/i.test(blob)) return "亚海联";
+    if (countryMatches(country, /哈萨克斯坦|kazakhstan/i)) return "哈萨克篮";
+    if (countryMatches(country, /大不列颠|英国|britain|england/i) || /\bSLB\b/i.test(league)) return "英篮超";
+    if (countryMatches(country, /奥地利|austria/i)) return "奥篮超";
+    if (countryMatches(country, /立陶宛|lithuania/i) || /\bLKL\b/i.test(league)) return "立陶甲";
+    if (countryMatches(country, /芬兰|finland/i) || /Korisliiga/i.test(league)) return "芬篮甲";
+    if (countryMatches(country, /日本|japan/i) || /B\.?\s*League/i.test(league)) return "日篮B1";
+    if (countryMatches(country, /土耳其|turkey/i) || /\bBSL\b/i.test(league)) return "土篮超";
+    if (countryMatches(country, /德国|germany/i) || /\bBBL\b/i.test(league)) return "德篮甲";
+    if (countryMatches(country, /意大利|italy/i) && /serie a2/i.test(league)) return "意篮乙";
+    if (countryMatches(country, /意大利|italy/i) && /serie a|意甲/i.test(league)) return "意篮甲";
+    if (/Primera FEB/i.test(league)) return "西篮乙";
+    if (countryMatches(country, /西班牙|spain/i) && /acb|endesa|primera/i.test(league)) return "西篮甲";
     if (/ncaa|ncaab|美大学/i.test(blob)) return "美大学";
     if (/bnxt/i.test(blob)) return "比荷联";
     if (countryMatches(country, /匈牙利|hungary/i) && /nbi/i.test(league)) return "匈篮甲";
@@ -517,6 +530,16 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   if (countryMatches(country, /布基纳|burkina/i) && /ligue 1/i.test(league)) return "布基纳超";
   if (countryMatches(country, /突尼斯|tunisia/i) && /ligue i|ligue 1/i.test(league)) return "突尼斯超";
   if (countryMatches(country, /英格兰|england/i) && /isthmian/i.test(league)) return /north|北/i.test(league) ? "英依联北" : "英依联";
+  if (/national league north|非职业联赛北部/i.test(`${country} ${league}`)) return "英议北";
+  if (/national league south|非职业联赛南部/i.test(`${country} ${league}`)) return "英议南";
+  if (/national league/i.test(league) && countryMatches(country, /英格兰|england/i)) return "英议联";
+  if (/southern league|southern premier/i.test(league)) return "英南超";
+  if (/senior shield|高级组银/i.test(`${country} ${league}`)) return "港银牌";
+  if (/mulan|木兰/i.test(`${country} ${league}`)) return "木兰女联";
+  if (/u-?19/i.test(league) && countryMatches(country, /土耳其|turkey/i)) return "土U19";
+  if (countryMatches(country, /越南|vietnam/i) && /cup|杯/i.test(league)) return "越南杯";
+  if (countryMatches(country, /越南|vietnam/i) && /v-?league\s*2|league 2/i.test(league)) return "越南甲";
+  if (countryMatches(country, /越南|vietnam/i) && /v-?league|league/i.test(league)) return "越南超";
   if (countryMatches(country, /南非|south africa/i)) return "南非超";
 
   const short = countryShort(country);

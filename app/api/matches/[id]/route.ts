@@ -4,6 +4,7 @@ import { loadBetsFootballDetail } from "@/lib/bets-football";
 import { loadApiFootballDetail, serverApiFootballKey } from "@/lib/api-football";
 import { backfillMatchDetail, detailFromSnapshot } from "@/lib/detail-fallback";
 import { localizeEventLines } from "@/lib/event-zh";
+import { reconcileEventSides } from "@/lib/finish";
 import { loadMatchDetail } from "@/lib/espn";
 import { loadLiveScoreDetail } from "@/lib/livescore";
 import { enrichMatchMarket } from "@/lib/market";
@@ -36,14 +37,16 @@ async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDe
     analysis: detail.analysis,
   };
   if (match.sport && match.sport !== "football") return base;
+  const reconciled = reconcileEventSides({ ...match, events: match.events || [] });
   try {
-    const analysis = await loadMatchAnalysis(match);
-    const ranked = applyAnalysisRanks(match, analysis);
-    const commentary = (detail.commentary && detail.commentary.length > 8)
-      ? localizeEventLines(detail.commentary)
-      : buildLiveCommentary({ ...match, events: match.events });
+    const analysis = await loadMatchAnalysis(reconciled);
+    const ranked = applyAnalysisRanks(reconciled, analysis);
+    const commentary = reconciled.events.length
+      ? buildLiveCommentary({ ...reconciled, events: reconciled.events })
+      : (detail.commentary && detail.commentary.length ? localizeEventLines(detail.commentary) : buildLiveCommentary(reconciled));
     return {
       ...base,
+      ...reconciled,
       ...ranked,
       analysis,
       commentary,
@@ -51,8 +54,9 @@ async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDe
   } catch {
     return {
       ...base,
+      ...reconciled,
       analysis: null,
-      commentary: (detail.commentary && detail.commentary.length) ? localizeEventLines(detail.commentary) : buildLiveCommentary(match),
+      commentary: reconciled.events.length ? buildLiveCommentary(reconciled) : ((detail.commentary && detail.commentary.length) ? localizeEventLines(detail.commentary) : buildLiveCommentary(reconciled)),
     };
   }
 }
@@ -86,18 +90,18 @@ async function finishFootballDetail(
     withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 3500, filled),
     analysisPromise,
   ]);
-  const merged = {
+  const merged = reconcileEventSides({
     ...filled,
     ...enriched,
     events: filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
     stats: filled.stats || enriched.stats,
     lineups: filled.lineups,
     commentary: filled.commentary,
-  } as MatchDetail;
+  }) as MatchDetail;
   const ranked = applyAnalysisRanks(merged, analysis);
-  const commentary = (merged.commentary && merged.commentary.length > 8)
-    ? localizeEventLines(merged.commentary)
-    : buildLiveCommentary({ ...merged, events: merged.events });
+  const commentary = merged.events.length
+    ? buildLiveCommentary({ ...merged, events: merged.events })
+    : (merged.commentary && merged.commentary.length ? localizeEventLines(merged.commentary) : buildLiveCommentary({ ...merged, events: merged.events }));
   const match = localizeMatchNames({
     ...merged,
     ...ranked,

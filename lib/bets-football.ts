@@ -6,6 +6,7 @@ import { teamNameZh } from "./teams-zh";
 import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
 import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
 import { betsDisplayClock } from "./football-clock";
+import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
 type Json = Record<string, unknown>;
@@ -245,7 +246,15 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
     if (/south/i.test(name)) return "威冠南";
     return "威冠";
   }
-  if (/southern premier/i.test(name)) return "英南超";
+  if (/national league north/i.test(name)) return "英议北";
+  if (/national league south/i.test(name)) return "英议南";
+  if (/national league/i.test(name) && !/north|south/i.test(name)) return "英议联";
+  if (/southern league|southern premier/i.test(name)) return "英南超";
+  if (/senior shield/i.test(name)) return "港银牌";
+  if (/mulan/i.test(name)) return "木兰女联";
+  if (/u-?19/i.test(name) && /turk/i.test(`${name} ${cc}`)) return "土U19";
+  if (/v-?league\s*2/i.test(name)) return "越南甲";
+  if (/v-?league/i.test(name)) return "越南超";
   if (/northern premier/i.test(name)) return "英北超";
   if (/isthmian/i.test(name)) return "英依联";
   const england = !wales && (cc === "en" || /^england\b/i.test(name));
@@ -315,6 +324,13 @@ const TEAM_ALIAS: Record<string, string> = {
   rsberkane: "rsberkane",
   rsbberkane: "rsberkane",
   berkane: "rsberkane",
+  manutd: "manchesterunited",
+  manchesterunited: "manchesterunited",
+  nottmforest: "nottinghamforest",
+  nottinghamforest: "nottinghamforest",
+  husaagadir: "hassaniaagadir",
+  hassaniaagadir: "hassaniaagadir",
+  hassania: "hassaniaagadir",
   widadtemara: "widadtemara",
   wydadtemara: "widadtemara",
   bneireineh: "bneireineh",
@@ -338,10 +354,22 @@ function normTeam(value: string): string {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(fc|cf|afc|sc|club|the|united|city|town|athletic)\b/g, " ")
-    .replace(/(足球俱乐部|联队|联|队)$/g, "")
+    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football)\b/g, " ")
+    .replace(/(足球俱乐部)$/g, "")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   return TEAM_ALIAS[raw] || raw;
+}
+
+function foldedLeftTokens(value: string): string[] {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football)\b/g, " ")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length >= 3);
 }
 
 function foldTeam(value: string): string {
@@ -384,9 +412,19 @@ function namesClose(a: string, b: string): boolean {
   if (!left || !right || left.length < 2 || right.length < 2) return false;
   if (left === "女足" || right === "女足" || left === "足球女足" || right === "足球女足") return false;
   if (left === right) return true;
+  if (/hassania|husa|哈[萨撒]尼亚/i.test(`${a} ${b}`) && /hassania|husa|哈[萨撒]尼亚/i.test(a) && /hassania|husa|哈[萨撒]尼亚/i.test(b)) return true;
   const zhLeft = teamNameZh(a);
   const zhRight = teamNameZh(b);
-  if (zhLeft && zhRight && /[\u4e00-\u9fff]/.test(zhLeft) && zhLeft === zhRight) return true;
+  if (zhLeft && zhRight && /[\u4e00-\u9fff]/.test(zhLeft) && /[\u4e00-\u9fff]/.test(zhRight) && zhLeft === zhRight) return true;
+  const tokensLeft = foldedLeftTokens(a);
+  const tokensRight = foldedLeftTokens(b);
+  if (tokensLeft.length && tokensRight.length) {
+    const shorter = tokensLeft.length <= tokensRight.length ? tokensLeft : tokensRight;
+    const longer = tokensLeft.length <= tokensRight.length ? tokensRight : tokensLeft;
+    const generic = new Set(["united", "city", "town", "athletic", "rangers", "sporting", "real", "union", "club"]);
+    const distinctive = shorter.filter((token) => token.length >= 4 && !generic.has(token));
+    if (distinctive.length && distinctive.every((token) => longer.some((item) => item === token || item.includes(token) || token.includes(item)))) return true;
+  }
   const cjk = /[\u4e00-\u9fff]/.test(left) || /[\u4e00-\u9fff]/.test(right);
   const min = cjk ? 2 : 4;
   if (left.length >= min && right.length >= min && (left.includes(right) || right.includes(left))) return true;
@@ -410,9 +448,10 @@ function preferCrest(base: string, extra: string): string {
 }
 
 function sameBetsFixture(base: Match, bets: Match): boolean {
+  if (base.sport && bets.sport && base.sport !== bets.sport) return false;
   const kickA = Date.parse(base.kickoff);
   const kickB = Date.parse(bets.kickoff);
-  if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 6 * 60 * 60 * 1000) return false;
+  if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 10 * 60 * 1000) return false;
   return sideClose(base, bets.home.name, bets.away.name)
     || sideClose(base, bets.away.name, bets.home.name)
     || sideClose(base, bets.home.nameZh, bets.away.nameZh)
@@ -473,29 +512,33 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       continue;
     }
     const current = deduped[index];
-    const betsSide = current.id.startsWith("bf-") ? current : match.id.startsWith("bf-") ? match : null;
-    const liveSide = current.id.startsWith("bf-") ? match : current;
-    if (betsSide && !liveSide.id.startsWith("bf-")) {
-      deduped[index] = {
-        ...liveSide,
-        betsEventId: betsSide.betsEventId || betsSide.id.replace(/^bf-/, ""),
-        home: {
-          ...liveSide.home,
-          nameZh: liveSide.home.nameZh || betsSide.home.nameZh,
-          logo: preferCrest(liveSide.home.logo, betsSide.home.logo),
-          score: liveSide.home.score ?? betsSide.home.score,
-        },
-        away: {
-          ...liveSide.away,
-          nameZh: liveSide.away.nameZh || betsSide.away.nameZh,
-          logo: preferCrest(liveSide.away.logo, betsSide.away.logo),
-          score: liveSide.away.score ?? betsSide.away.score,
-        },
-        hasLiveOdds: Boolean(liveSide.hasLiveOdds || betsSide.hasLiveOdds || liveSide.market || betsSide.market || liveSide.referenceLine || betsSide.referenceLine),
-        market: liveSide.market || betsSide.market || null,
-        referenceLine: liveSide.referenceLine || betsSide.referenceLine,
-      };
-    }
+    const richness = (row: Match) => (row.id.startsWith("ls-") ? 4 : 0)
+      + (row.home.logo ? 1 : 0)
+      + (row.away.logo ? 1 : 0)
+      + (row.market || row.referenceLine || row.hasLiveOdds ? 3 : 0);
+    const keep = richness(match) > richness(current) ? match : current;
+    const drop = keep === match ? current : match;
+    const betsSide = keep.id.startsWith("bf-") ? keep : drop.id.startsWith("bf-") ? drop : null;
+    const liveSide = keep.id.startsWith("bf-") ? drop : keep;
+    deduped[index] = {
+      ...liveSide,
+      betsEventId: liveSide.betsEventId || betsSide?.betsEventId || (betsSide ? betsSide.id.replace(/^bf-/, "") : liveSide.betsEventId),
+      home: {
+        ...liveSide.home,
+        nameZh: liveSide.home.nameZh || drop.home.nameZh,
+        logo: preferCrest(liveSide.home.logo, drop.home.logo),
+        score: liveSide.home.score ?? drop.home.score,
+      },
+      away: {
+        ...liveSide.away,
+        nameZh: liveSide.away.nameZh || drop.away.nameZh,
+        logo: preferCrest(liveSide.away.logo, drop.away.logo),
+        score: liveSide.away.score ?? drop.away.score,
+      },
+      hasLiveOdds: Boolean(liveSide.hasLiveOdds || drop.hasLiveOdds || liveSide.market || drop.market || liveSide.referenceLine || drop.referenceLine),
+      market: liveSide.market || drop.market || null,
+      referenceLine: liveSide.referenceLine || drop.referenceLine,
+    };
   }
   return deduped.sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
@@ -803,10 +846,13 @@ function lineupSide(raw: unknown): { formation: string; players: LineupPlayer[] 
 }
 
 function eventMentions(text: string, names: string[]): boolean {
-  const blob = text.toLowerCase();
+  const blob = text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   return names.some((name) => {
-    const needle = name.trim().toLowerCase();
-    return needle.length >= 2 && blob.includes(needle);
+    const needle = name.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "").replace(/(fc|足球俱乐部)$/g, "");
+    if (needle.length < 2) return false;
+    if (blob.includes(needle)) return true;
+    if (needle.length >= 4 && blob.includes(needle.slice(0, Math.max(4, needle.length - 2)))) return true;
+    return false;
   });
 }
 
@@ -829,13 +875,22 @@ function eventsFromView(row: Json, homeId: string, awayId: string, homeNames: st
     const teamHint = str(item.team || item.home_away);
     const mentionedHome = eventMentions(text, homeNames);
     const mentionedAway = eventMentions(text, awayNames);
-    const hintedAway = teamHint === "away" || teamHint === "2" || num(item.team) === 2;
-    const hintedHome = teamHint === "home" || teamHint === "1" || num(item.team) === 1;
-    const away = mentionedAway && !mentionedHome ? true : mentionedHome && !mentionedAway ? false : hintedAway ? true : hintedHome ? false : false;
-    const sideKnown = (mentionedAway && !mentionedHome) || (mentionedHome && !mentionedAway) || hintedAway || hintedHome;
+    const hintedAway = teamHint === "away" || teamHint === "2" || num(item.team) === 2 || /\(away\)|\[away\]|客队/i.test(text);
+    const hintedHome = teamHint === "home" || teamHint === "1" || num(item.team) === 1 || /\(home\)|\[home\]|主队/i.test(text);
+    const side: "home" | "away" | "" = mentionedAway && !mentionedHome
+      ? "away"
+      : mentionedHome && !mentionedAway
+        ? "home"
+        : hintedAway && !hintedHome
+          ? "away"
+          : hintedHome && !hintedAway
+            ? "home"
+            : "";
+    const away = side === "away";
+    const sideKnown = side !== "";
     const named = str(item.player || item.player_name);
     const unnamed = !named;
-    const player = named || (sideKnown ? `${away ? "客队" : "主队"}${type === "yellow" ? "黄牌" : type === "red" ? "红牌" : type === "sub" ? "换人" : "进球"}` : "");
+    const player = named || (sideKnown ? `${away ? "客队" : "主队"}${type === "yellow" ? "黄牌" : type === "red" ? "红牌" : type === "sub" ? "换人" : "进球"}` : `双方${type === "yellow" ? "黄牌" : type === "red" ? "红牌" : type === "sub" ? "换人" : "进球"}`);
     const sub = text.match(/(.+?)\s+(?:replaces|换下|for)\s+(.+)/i);
     out.push({
       minute: minuteNum ? `${minuteNum.replace(/'/g, "")}'` : "",
@@ -908,22 +963,13 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
     [match.home.name, match.home.nameZh, str(asRecord(row.home).zh_name), str(asRecord(zhRow.home).name)],
     [match.away.name, match.away.nameZh, str(asRecord(row.away).zh_name), str(asRecord(zhRow.away).name)],
   );
-  const commentarySource = asArray(row.zh_events).length ? asArray(row.zh_events) : asArray(row.events);
-  const detail: MatchDetail = {
+  const reconciled = reconcileEventSides({
     ...match,
     events: events.length ? events : match.events,
-    commentary: commentarySource.map((item) => {
-      const text = str(asRecord(item).text);
-      return text
-        .replaceAll(match.home.name, match.home.nameZh)
-        .replaceAll(match.away.name, match.away.nameZh);
-    }).filter(Boolean).map((line) => line
-      .replace(/\bYellow Card\b/gi, "黄牌")
-      .replace(/\bRed Card\b/gi, "红牌")
-      .replace(/\bSubstitution\b/gi, "换人")
-      .replace(/\bPenalty\b/gi, "点球")
-      .replace(/\bOwn Goal\b/gi, "乌龙")
-      .replace(/\bGoal\b/gi, "进球")),
+  });
+  const detail: MatchDetail = {
+    ...reconciled,
+    commentary: [],
     lineups,
   };
   cacheSet(cacheKey, detail, match.state === "in" ? DETAIL_LIVE_TTL_MS : DETAIL_PRE_TTL_MS);

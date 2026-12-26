@@ -1,4 +1,5 @@
 import { toSimplifiedZh } from "./event-zh";
+import { polishLeagueName } from "./league-polish";
 import { teamNameZh } from "./teams-zh";
 
 const TEAM_ZH_RAW: Record<string, string> = {
@@ -452,16 +453,17 @@ export function isEnglandPremier(blob: string): boolean {
   return /england|english|英格兰|\bcc:en\b|\bcc:gb\b/i.test(blob);
 }
 
-export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; home: { name: string; nameZh: string }; away: { name: string; nameZh: string } }>(match: T): T {
+export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; sport?: string; home: { name: string; nameZh: string }; away: { name: string; nameZh: string } }>(match: T): T {
   const homeZh = localizeTeamName(match.home.name, match.home.nameZh);
   const awayZh = localizeTeamName(match.away.name, match.away.nameZh);
   const rawLeague = match.leagueNameZh === "阿曼1" || /oman 1st division/i.test(match.leagueName) ? "阿曼甲" : match.leagueNameZh;
   const leagueZh = /[\u4e00-\u9fff]/.test(rawLeague) && !/[A-Za-z]{3,}/.test(rawLeague)
     ? rawLeague
     : shortenLeagueZh(rawLeague) || rawLeague;
+  const polished = polishLeagueName(/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh, `${match.leagueName} ${match.leagueNameZh}`, match.sport || "");
   return {
     ...match,
-    leagueNameZh: tidyChinese((/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
+    leagueNameZh: tidyChinese(polished.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
     home: { ...match.home, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))) },
     away: { ...match.away, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))) },
   };
