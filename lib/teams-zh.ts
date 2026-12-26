@@ -410,6 +410,22 @@ const DISPLAY_ZH: Record<string, string> = {
   "基菲西亚AE": "基菲西亚",
   "拉夫桑詹Mes": "拉夫桑詹铜业",
   "柔佛DT足球俱乐部": "柔佛",
+  "克魯": "克鲁",
+  "克鲁": "克鲁",
+  "布里頓費里兰萨维尔": "布里顿费里",
+  "布里顿费里兰萨维尔": "布里顿费里",
+  "利明頓": "利明顿",
+  "全网络": "新圣徒",
+  "波罗夫": "斯蒂文尼奇",
+  "阿伊尔布斯乌克布罗乌格赫托恩": "空客",
+  "西悉尼流浪者足球俱乐部": "西悉尼流浪者",
+  "普拉楚普足球俱乐部": "巴蜀",
+  "杰帕拉足球俱乐部": "杰帕拉",
+  "马卡萨足球俱乐部": "望加锡",
+  "胡志明市足球俱乐部": "胡志明市",
+  "清莱联足球俱乐部": "清莱联",
+  "荣宫足球俱乐部": "罗勇",
+  "拉巴特皇家武装力量足球俱乐部": "拉巴特皇家武装",
   "水晶宫U21": "水晶宫U21",
   "水晶宫青年队": "水晶宫U21",
   "波图足球会B队": "波尔图二队",
@@ -638,14 +654,46 @@ const DISPLAY_ZH: Record<string, string> = {
   "Avenir de La Marsa": "马尔萨",
   "ES Hammam Sousse": "哈马姆苏斯",
   "ES Hamam Sousse": "哈马姆苏斯",
+  "Crewe Alexandra": "克鲁",
+  Crewe: "克鲁",
+  "Briton Ferry": "布里顿费里",
+  "Briton Ferry Llansawel": "布里顿费里",
+  Leamington: "利明顿",
+  "Leamington FC": "利明顿",
+  "The New Saints": "新圣徒",
+  "The New Saints FC": "新圣徒",
+  TNS: "新圣徒",
+  Stevenage: "斯蒂文尼奇",
+  "Stevenage FC": "斯蒂文尼奇",
+  "Airbus UK Broughton": "空客",
+  "Airbus UK": "空客",
+  "Western Sydney Wanderers": "西悉尼流浪者",
+  "Western Sydney Wanderers FC": "西悉尼流浪者",
+  "Prachuap FC": "巴蜀",
+  Prachuap: "巴蜀",
+  "Persijap Jepara": "杰帕拉",
+  "PSM Makassar": "望加锡",
+  "Ho Chi Minh City FC": "胡志明市",
+  "Ho Chi Minh City": "胡志明市",
+  "Chiangrai United": "清莱联",
+  "Rayong FC": "罗勇",
+  Rayong: "罗勇",
+  "FAR Rabat": "拉巴特皇家武装",
 };
+
+function stripClubSuffix(name: string): string {
+  const next = name.replace(/足球俱乐部$/u, "").trim();
+  return next || name;
+}
 
 export function teamNameZh(name: string): string {
   if (!name) return "";
-  if (DISPLAY_ZH[name]) return DISPLAY_ZH[name];
-  if (/[\u4e00-\u9fff]/.test(name)) return DISPLAY_ZH[name] || name;
-  if (TEAMS[name]) return DISPLAY_ZH[TEAMS[name]] || TEAMS[name];
+  const simplified = name.replace(/魯/g, "鲁").replace(/頓/g, "顿").replace(/費/g, "费");
+  const mappedDisplay = DISPLAY_ZH[name] || DISPLAY_ZH[simplified] || DISPLAY_ZH[stripClubSuffix(name)] || DISPLAY_ZH[stripClubSuffix(simplified)];
+  if (mappedDisplay) return stripClubSuffix(mappedDisplay);
+  if (/[\u4e00-\u9fff]/.test(simplified)) return stripClubSuffix(simplified);
+  if (TEAMS[name]) return stripClubSuffix(DISPLAY_ZH[TEAMS[name]] || TEAMS[name]);
   const stripped = name.replace(/\s+(FC|CF|AFC|SC|FK|W)$/i, "").trim();
   const mapped = TEAMS[stripped] || TEAM_INDEX.get(name.toLowerCase()) || TEAM_INDEX.get(stripped.toLowerCase()) || name;
-  return DISPLAY_ZH[mapped] || mapped;
+  return stripClubSuffix(DISPLAY_ZH[mapped] || mapped);
 }

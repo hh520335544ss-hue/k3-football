@@ -12,6 +12,7 @@ const KEYS = {
 
 export const CLEAN_WATCH_KEY = "lvyin-clean-watch";
 export const SPEED_MODE_KEY = "k3-speed-mode";
+export const WAKE_LOCK_KEY = "k3-wake-lock";
 const ALERT_MODE_KEY = "lvyin.alertMode";
 
 const TELEGRAM_ISOLATED = new Set([
@@ -23,6 +24,7 @@ const TELEGRAM_ISOLATED = new Set([
   ALERT_MODE_KEY,
   CLEAN_WATCH_KEY,
   SPEED_MODE_KEY,
+  WAKE_LOCK_KEY,
 ]);
 
 function isEmptyStored(raw: string | null): boolean {
@@ -69,6 +71,20 @@ export function loadSpeedModePref(): boolean {
 export function saveSpeedModePref(on: boolean): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(scopedStorageKey(SPEED_MODE_KEY), on ? "1" : "0");
+}
+
+export function loadWakeLockPref(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(scopedStorageKey(WAKE_LOCK_KEY)) === "1";
+}
+
+export function saveWakeLockPref(on: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(scopedStorageKey(WAKE_LOCK_KEY), on ? "1" : "0");
+}
+
+export function wakeLockSupported(): boolean {
+  return typeof navigator !== "undefined" && Boolean((navigator as Navigator & { wakeLock?: unknown }).wakeLock);
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

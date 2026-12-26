@@ -15,7 +15,7 @@ import { safeFetchJson } from "@/lib/safe-fetch";
 import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
-import { formatLineNumber, formatOdds } from "@/lib/odds";
+import { deVigMoneyline, formatLineNumber, formatOdds } from "@/lib/odds";
 import { playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
@@ -39,7 +39,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
-import { loadCleanWatchPref, loadSpeedModePref, saveCleanWatchPref, saveSpeedModePref } from "@/lib/storage";
+import { loadCleanWatchPref, loadSpeedModePref, loadWakeLockPref, saveCleanWatchPref, saveSpeedModePref, saveWakeLockPref, wakeLockSupported } from "@/lib/storage";
 import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
 
 const GiftStage = dynamic(() => import("@/components/GiftStage").then((mod) => mod.GiftStage), { ssr: false });
@@ -104,6 +104,8 @@ export function MatchDetailView({
   const [danmaku, setDanmaku] = useState(true);
   const [cleanWatch, setCleanWatch] = useState(() => (typeof window === "undefined" ? false : loadCleanWatchPref()));
   const [speedMode, setSpeedMode] = useState(false);
+  const [wakeSupported, setWakeSupported] = useState(false);
+  const [keepScreen, setKeepScreen] = useState(false);
   const [watchCollapsed, setWatchCollapsed] = useState(false);
   const [picked, setPicked] = useState<LineupPlayer | null>(null);
   const [pickedSide, setPickedSide] = useState<"home" | "away" | null>(null);
@@ -128,11 +130,44 @@ export function MatchDetailView({
     setDanmaku(loadDanmakuPref());
     setCleanWatch(loadCleanWatchPref());
     setSpeedMode(loadSpeedModePref());
+    setWakeSupported(wakeLockSupported());
+    setKeepScreen(loadWakeLockPref());
     setWatchCollapsed(loadWatchBarCollapsed());
     const onToggle = (event: Event) => setDanmaku(Boolean((event as CustomEvent).detail));
     window.addEventListener("lvyin-danmaku", onToggle);
     return () => window.removeEventListener("lvyin-danmaku", onToggle);
   }, []);
+
+  useEffect(() => {
+    if (!keepScreen || !wakeSupported) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    let stopped = false;
+    const requestLock = async () => {
+      try {
+        const wakeLock = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+        if (!wakeLock) return;
+        const next = await wakeLock.request("screen");
+        if (stopped) {
+          void next.release().catch(() => undefined);
+          return;
+        }
+        if (lock && lock !== next) void lock.release().catch(() => undefined);
+        lock = next;
+      } catch {
+        /* unsupported or denied: stay silent */
+      }
+    };
+    void requestLock();
+    const onVisible = () => {
+      if (!stopped && document.visibilityState === "visible") void requestLock();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock?.release().catch(() => undefined);
+    };
+  }, [keepScreen, wakeSupported]);
 
   useEffect(() => {
     let cancelled = false;
@@ -261,6 +296,13 @@ export function MatchDetailView({
         danmaku={showDanmaku}
         cleanWatch={cleanWatch}
         speedMode={speedMode}
+        wakeSupported={wakeSupported}
+        keepScreen={keepScreen}
+        onKeepScreen={() => {
+          const next = !keepScreen;
+          setKeepScreen(next);
+          saveWakeLockPref(next);
+        }}
         messages={chatMessages}
         giftBanner={cleanWatch || speedMode ? null : giftBanner}
         onClose={onClose}
@@ -343,7 +385,10 @@ export function MatchDetailView({
 
       {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
       {tab === "odds" && (
-        <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
+        <>
+          <ImpliedProbBar match={match} />
+          <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
+        </>
       )}
       {tab === "chat" && <ChatRoom match={match} onMessages={setChatMessages} />}
       {tab === "model" && <ModelBoard match={match} analysis={detail.analysis} />}
@@ -479,6 +524,8 @@ function PitchHeader({
   danmaku,
   cleanWatch,
   speedMode,
+  wakeSupported,
+  keepScreen,
   messages,
   giftBanner,
   onClose,
@@ -487,6 +534,7 @@ function PitchHeader({
   onDanmaku,
   onCleanWatch,
   onSpeedMode,
+  onKeepScreen,
 }: {
   match: Match;
   starred: boolean;
@@ -495,6 +543,8 @@ function PitchHeader({
   danmaku: boolean;
   cleanWatch: boolean;
   speedMode: boolean;
+  wakeSupported: boolean;
+  keepScreen: boolean;
   messages: ChatMessage[];
   giftBanner: ChatMessage | null;
   onClose: () => void;
@@ -503,6 +553,7 @@ function PitchHeader({
   onDanmaku: () => void;
   onCleanWatch: () => void;
   onSpeedMode: () => void;
+  onKeepScreen: () => void;
 }) {
   const live = match.state === "in";
   const ticking = useTickingMinute(match);
@@ -550,6 +601,9 @@ function PitchHeader({
           <div className="pitch-tools">
             <button className={`pitch-icon clean-btn ${speedMode ? "on" : ""}`} onClick={onSpeedMode} aria-label="极速模式" aria-pressed={speedMode}>速</button>
             <button className={`pitch-icon clean-btn ${cleanWatch ? "on" : ""}`} onClick={onCleanWatch} aria-label="纯净盯盘" aria-pressed={cleanWatch}>净</button>
+            {wakeSupported ? (
+              <button type="button" className={`pitch-wake ${keepScreen ? "on" : ""}`} onClick={onKeepScreen} aria-label="防息屏" aria-pressed={keepScreen}>防息屏</button>
+            ) : null}
             <button className={`pitch-icon ${starred ? "on" : ""}`} onClick={onStar} aria-label={starred ? "已关注" : "关注"}>{starred ? "★" : "☆"}</button>
             <button className="pitch-icon pulse" onClick={onAlert} aria-label="提醒"><i /></button>
           </div>
@@ -578,6 +632,9 @@ function PitchHeader({
           <div className="pitch-tools">
             <button className={`pitch-icon clean-btn ${speedMode ? "on" : ""}`} onClick={onSpeedMode} aria-label="极速模式" aria-pressed={speedMode}>速</button>
             <button className={`pitch-icon clean-btn ${cleanWatch ? "on" : ""}`} onClick={onCleanWatch} aria-label="纯净盯盘" aria-pressed={cleanWatch}>净</button>
+            {wakeSupported ? (
+              <button type="button" className={`pitch-wake ${keepScreen ? "on" : ""}`} onClick={onKeepScreen} aria-label="防息屏" aria-pressed={keepScreen}>防息屏</button>
+            ) : null}
             <button className={`pitch-icon danmaku-btn ${danmaku ? "on" : ""}`} onClick={onDanmaku} aria-label="弹幕">弹</button>
             <button className={`pitch-icon ${starred ? "on" : ""}`} onClick={onStar} aria-label={starred ? "已关注" : "关注"}>{starred ? "★" : "☆"}</button>
             <button className="pitch-icon pulse" onClick={onAlert} aria-label="提醒"><i /></button>
@@ -1422,6 +1479,35 @@ function WatchAlertDrawer({ matchId }: { matchId: string }) {
   );
 }
 
+function scoredRecent(form: TeamForm | null | undefined): HistoryMatch[] {
+  return (form?.matches || []).filter((row) => Number.isFinite(row.homeScore) && Number.isFinite(row.awayScore)).slice(0, 6);
+}
+
+function recentOuHit(form: TeamForm | null | undefined) {
+  const played = scoredRecent(form);
+  if (!played.length) return null;
+  const over = played.filter((row) => row.homeScore + row.awayScore > 2.5).length;
+  const under = played.length - over;
+  const pct = (count: number) => Math.round((count / played.length) * 100);
+  return { n: played.length, over, under, overPct: pct(over), underPct: pct(under) };
+}
+
+function ImpliedProbBar({ match }: { match: Match }) {
+  const ml = match.market?.mlLive;
+  const probs = deVigMoneyline(ml?.homeEu, ml?.drawEu, ml?.awayEu);
+  if (!probs) return null;
+  return (
+    <div className="implied-prob" aria-label={`主胜 ${probs.homePct}% · 平局 ${probs.drawPct}% · 客胜 ${probs.awayPct}%`}>
+      <div className="implied-prob-bar" aria-hidden="true">
+        <i className="home" style={{ width: `${probs.homePct}%` }} />
+        <i className="draw" style={{ width: `${probs.drawPct}%` }} />
+        <i className="away" style={{ width: `${probs.awayPct}%` }} />
+      </div>
+      <p>主胜 {probs.homePct}% · 平局 {probs.drawPct}% · 客胜 {probs.awayPct}%</p>
+    </div>
+  );
+}
+
 function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {
   const halves = match.stats?.halves;
   const hasHalves = Boolean(halves?.first || halves?.second);
@@ -1434,10 +1520,13 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
   const stats = liveStatRows(statsMatch);
   const homeSix = lastSixStats(analysis?.formHome);
   const awaySix = lastSixStats(analysis?.formAway);
+  const ouHome = recentOuHit(analysis?.formHome);
+  const ouAway = recentOuHit(analysis?.formAway);
   const h2hRows = (analysis?.h2h || []).filter((row) => h2hScope === "all" || sameVenueH2h(row, match));
   const h2hSummary = summarizeVisibleH2h(h2hRows, match);
   return (
     <div className="analysis-board">
+      <ImpliedProbBar match={match} />
       <div className="analysis-crests">
         <span><TeamCrest logo={match.home.logo} name={match.home.nameZh} size={40} /><b>{match.home.nameZh}</b></span>
         <span><TeamCrest logo={match.away.logo} name={match.away.nameZh} size={40} /><b>{match.away.nameZh}</b></span>
@@ -1465,7 +1554,15 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
       <section>
         <h3>近期战绩</h3>
         {analysis?.formHome || analysis?.formAway ? (
-          <FormBoard homeName={match.home.nameZh} awayName={match.away.nameZh} home={analysis?.formHome || null} away={analysis?.formAway || null} />
+          <>
+            <FormBoard homeName={match.home.nameZh} awayName={match.away.nameZh} home={analysis?.formHome || null} away={analysis?.formAway || null} />
+            {ouHome || ouAway ? (
+              <div className="ou-hit">
+                {ouHome ? <p><b>{match.home.nameZh}</b> 近{ouHome.n}场大球 {ouHome.over}/{ouHome.n} ({ouHome.overPct}%) · 小球 {ouHome.under}/{ouHome.n} ({ouHome.underPct}%)</p> : null}
+                {ouAway ? <p><b>{match.away.nameZh}</b> 近{ouAway.n}场大球 {ouAway.over}/{ouAway.n} ({ouAway.overPct}%) · 小球 {ouAway.under}/{ouAway.n} ({ouAway.underPct}%)</p> : null}
+              </div>
+            ) : null}
+          </>
         ) : (
           <p className="empty-detail">暂无近期战绩</p>
         )}

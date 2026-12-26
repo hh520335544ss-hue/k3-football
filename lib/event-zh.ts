@@ -125,6 +125,7 @@ const TRAD: Record<string, string> = {
   負: "负",
   場: "场",
   館: "馆",
+  魯: "鲁",
   頓: "顿",
   費: "费",
   裡: "里",
@@ -132,5 +133,5 @@ const TRAD: Record<string, string> = {
 };
 
 export function toSimplifiedZh(value: string): string {
-  return String(value || "").replace(/[奧亞國際隊聯賽盃與後東門馬爾羅華萬寶臺灣藍鯨讚櫻蓮陽進擊體會員長開關電視報導為這個來時間點數據實現發經過還從當將對於無並麼樣條種業產區縣鄉鎮島龍鳳雲風飛車軍運動勝負場館頓費裡裏]/g, (ch) => TRAD[ch] || ch);
+  return String(value || "").replace(/[奧亞國際隊聯賽盃與後東門馬爾羅華萬寶臺灣藍鯨讚櫻蓮陽進擊體會員長開關電視報導為這個來時間點數據實現發經過還從當將對於無並麼樣條種業產區縣鄉鎮島龍鳳雲風飛車軍運動勝負場館魯頓費裡裏]/g, (ch) => TRAD[ch] || ch);
 }

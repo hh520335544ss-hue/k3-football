@@ -60,6 +60,23 @@ export interface ImpliedConfidence {
   payoutPct: number;
 }
 
+export function deVigMoneyline(homeEu: number | null | undefined, drawEu: number | null | undefined, awayEu: number | null | undefined): { homePct: number; drawPct: number; awayPct: number } | null {
+  if (homeEu == null || drawEu == null || awayEu == null) return null;
+  if (![homeEu, drawEu, awayEu].every((value) => Number.isFinite(value) && value > 1)) return null;
+  const raw = [1 / homeEu, 1 / drawEu, 1 / awayEu];
+  const sum = raw[0] + raw[1] + raw[2];
+  if (!(sum > 0)) return null;
+  const exact = raw.map((value) => (value / sum) * 100);
+  const floors = exact.map((value) => Math.floor(value));
+  let remain = 100 - floors.reduce((total, value) => total + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, frac: value - floors[index] }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  const rounded = [...floors];
+  for (let i = 0; i < remain; i += 1) rounded[order[i].index] += 1;
+  return { homePct: rounded[0], drawPct: rounded[1], awayPct: rounded[2] };
+}
+
 export function impliedConfidence(homeEu: number | null | undefined, drawEu: number | null | undefined, awayEu: number | null | undefined): ImpliedConfidence | null {
   const home = homeEu == null ? null : impliedProbability(homeEu);
   const away = awayEu == null ? null : impliedProbability(awayEu);

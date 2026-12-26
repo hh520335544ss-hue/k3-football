@@ -2,6 +2,30 @@ import { toSimplifiedZh } from "./event-zh";
 import { teamNameZh } from "./teams-zh";
 
 const TEAM_ZH_RAW: Record<string, string> = {
+  "crewe alexandra": "克鲁",
+  crewe: "克鲁",
+  "briton ferry": "布里顿费里",
+  "briton ferry llansawel": "布里顿费里",
+  leamington: "利明顿",
+  "leamington fc": "利明顿",
+  "the new saints": "新圣徒",
+  tns: "新圣徒",
+  "the new saints fc": "新圣徒",
+  stevenage: "斯蒂文尼奇",
+  "stevenage fc": "斯蒂文尼奇",
+  "airbus uk broughton": "空客",
+  "airbus uk": "空客",
+  "western sydney wanderers": "西悉尼流浪者",
+  "western sydney wanderers fc": "西悉尼流浪者",
+  "prachuap fc": "巴蜀",
+  prachuap: "巴蜀",
+  "persijap jepara": "杰帕拉",
+  "psm makassar": "望加锡",
+  "ho chi minh city fc": "胡志明市",
+  "ho chi minh city": "胡志明市",
+  "chiangrai united": "清莱联",
+  "rayong fc": "罗勇",
+  "far rabat": "拉巴特皇家武装",
   "taichung cherry blossoms": "台中樱花",
   "taichung cherry blossoms fc": "台中樱花",
   "taipei xiongzan": "台北熊赞",
@@ -255,8 +279,13 @@ function hasHan(value: string): boolean {
   return /[\u4e00-\u9fff]/.test(value);
 }
 
+function stripClubSuffix(value: string): string {
+  const next = value.replace(/足球俱乐部$/u, "").trim();
+  return next || value;
+}
+
 function tidyChinese(value: string): string {
-  return toSimplifiedZh(value)
+  return stripClubSuffix(toSimplifiedZh(value))
     .replace(/(\d+)\s*岁以下/g, "U$1")
     .replace(/\(女\)|女子/g, "女足")
     .replace(/奧/g, "奥")
@@ -433,8 +462,8 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   return {
     ...match,
     leagueNameZh: tidyChinese((/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
-    home: { ...match.home, nameZh: toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh)) },
-    away: { ...match.away, nameZh: toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh)) },
+    home: { ...match.home, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))) },
+    away: { ...match.away, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))) },
   };
 }
 
