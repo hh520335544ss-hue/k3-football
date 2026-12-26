@@ -9,6 +9,12 @@ const ALIAS: Record<string, string> = {
   truidense: "truiden",
   louviere: "louviere",
   gilloise: "gilloise",
+  sheff: "sheffield",
+  utd: "united",
+  nottm: "nottingham",
+  man: "manchester",
+  wba: "west brom",
+  wolves: "wolverhampton",
 };
 
 const NAME_ALIAS: Record<string, string> = {
@@ -36,9 +42,23 @@ const NAME_ALIAS: Record<string, string> = {
   "union st gilloise": "union st gilloise",
   "union saint gilloise": "union st gilloise",
   "union sg": "union st gilloise",
-  "wolverhampton wanderers": "wolves",
-  wolverhampton: "wolves",
-  wolves: "wolves",
+  "wolverhampton wanderers": "wolverhampton",
+  wolverhampton: "wolverhampton",
+  wolves: "wolverhampton",
+  wba: "west brom",
+  "west brom": "west brom",
+  "west bromwich": "west brom",
+  "west bromwich albion": "west brom",
+  "sheff utd": "sheffield united",
+  "sheffield utd": "sheffield united",
+  "sheffield united": "sheffield united",
+  "nottm forest": "nottingham forest",
+  "nottingham forest": "nottingham forest",
+  "man utd": "manchester united",
+  "man united": "manchester united",
+  "manchester united": "manchester united",
+  "man city": "manchester city",
+  "manchester city": "manchester city",
   "milton keynes dons": "mk dons",
   "mk dons": "mk dons",
 };
@@ -49,7 +69,7 @@ export function isWomenLabel(value: string): boolean {
   const text = (value || "").trim();
   if (!text) return false;
   if (/women|woman|ladies|femenino|femenil|female|女子|女足/i.test(text)) return true;
-  if (/女/.test(text)) return true;
+  if (/女/.test(text.replace(/女王/g, ""))) return true;
   if (/\(\s*w\s*\)/i.test(text)) return true;
   if (/(^|[\s/_-])w$/i.test(text)) return true;
   if (/\baus\.w\b/i.test(text)) return true;
@@ -99,7 +119,7 @@ export function normalizeTeamName(value: string): string {
 export function teamTokens(value: string): string[] {
   return normalizeTeamName(value)
     .split(/\s+/)
-    .map((token) => ALIAS[token] || token)
+    .flatMap((token) => (ALIAS[token] || token).split(/\s+/))
     .filter((token) => token && !DROP.has(token) && token !== "w");
 }
 

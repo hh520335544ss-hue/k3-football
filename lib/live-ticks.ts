@@ -1,3 +1,4 @@
+import { teamNamesMatch } from "./fixture-match";
 import type { LiveTick, Match } from "./types";
 
 const TICK_ALIAS: Record<string, string> = {
@@ -23,7 +24,8 @@ function tickNameHit(left: string, right: string): boolean {
   const b = tickName(right);
   if (!a || !b || a.length < 2 || b.length < 2) return false;
   if (a === b) return true;
-  return a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a));
+  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+  return teamNamesMatch(left, right);
 }
 
 export function tickMatches(match: Match, tick: LiveTick): boolean {

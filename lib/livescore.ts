@@ -1510,6 +1510,7 @@ async function loadLiveScoreLineups(eid: string): Promise<{ lineups: MatchDetail
         photo: playerPhoto(player) || undefined,
         id: str(player.Pid || player.Aid) || undefined,
         aid: str(player.Aid || player.Pid) || undefined,
+        captain: player.Cp === 1 || player.Cp === "1" || player.Cap === 1 || player.captain === true,
       };
     }).filter((player) => player.name);
     return { formation, players };

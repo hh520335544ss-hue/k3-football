@@ -18,6 +18,7 @@ import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { detailCacheKey, loadDetailSwr, withBudget } from "@/lib/detail-swr";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
+import { closeZombieMatch } from "@/lib/live-guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -71,7 +72,8 @@ async function overlayDetailClock(match: MatchDetail, token: string): Promise<Ma
   try {
     const snapshot = await getLiveFast(token);
     const [next] = applyLiveTicks([match], snapshot.ticks);
-    return next ? { ...match, ...next } : match;
+    const merged = next ? { ...match, ...next } : match;
+    return closeZombieMatch(merged);
   } catch {
     return match;
   }
@@ -108,9 +110,10 @@ async function finishFootballDetail(
     analysis,
     commentary,
   });
-  rememberMatchIds([match]);
-  rememberMatchSnapshots([match]);
-  return match;
+  const guarded = closeZombieMatch(match);
+  rememberMatchIds([guarded]);
+  rememberMatchSnapshots([guarded]);
+  return guarded;
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -134,7 +137,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
-      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      if (fallback) return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
     }
   }
@@ -150,7 +153,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, token);
-      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      if (fallback) return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
     }
   }
@@ -188,7 +191,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return liveJson({ ok: true, match: liveMatch, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
-      if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+      if (fallback) return liveJson({ ok: true, match: id.startsWith("ls-") ? closeZombieMatch(fallback) : fallback, fetchedAt: new Date().toISOString() });
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
     }
   }
@@ -219,7 +222,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
   } catch {
     const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
-    if (fallback) return liveJson({ ok: true, match: fallback, fetchedAt: new Date().toISOString() });
+    if (fallback) return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
     return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
   }
 }

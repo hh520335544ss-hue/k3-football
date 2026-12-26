@@ -232,6 +232,7 @@ export interface LineupPlayer {
   subMinute?: string;
   id?: string;
   aid?: string;
+  captain?: boolean;
 }
 
 export interface ChatMessage {

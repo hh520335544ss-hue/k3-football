@@ -1,0 +1,73 @@
+import { parseFootballMinute } from "./football-clock";
+import { formatSingaporeDate } from "./time";
+import type { LiveTick, Match } from "./types";
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export function stoppageExtra(raw: string | undefined): number {
+  const parsed = parseFootballMinute((raw || "").replace(/'/g, ""));
+  if (!parsed) return 0;
+  if (parsed.base !== 45 && parsed.base !== 90 && parsed.base !== 105 && parsed.base !== 120) return parsed.extra;
+  return parsed.extra;
+}
+
+export function isImpossibleHalf(match: Pick<Match, "htHome" | "htAway" | "home" | "away">): boolean {
+  const home = match.home.score;
+  const away = match.away.score;
+  if (match.htHome != null && home != null && match.htHome > home) return true;
+  if (match.htAway != null && away != null && match.htAway > away) return true;
+  return false;
+}
+
+export function sanitizeHalfScore<T extends Pick<Match, "htHome" | "htAway" | "home" | "away">>(match: T): T {
+  if (!isImpossibleHalf(match)) return match;
+  return { ...match, htHome: null, htAway: null };
+}
+
+export function isZombieLive(match: Pick<Match, "state" | "minute" | "statusText" | "kickoff" | "timerRunning">, now = Date.now()): boolean {
+  if (match.state !== "in") return false;
+  const extra = Math.max(stoppageExtra(match.minute), stoppageExtra(match.statusText));
+  if (extra > 30) return true;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick)) return false;
+  const age = now - kick;
+  if (age > 4 * HOUR_MS) return true;
+  if (age > 3 * HOUR_MS && match.timerRunning === false) return true;
+  return false;
+}
+
+export function closeZombieMatch<T extends Match>(match: T): T {
+  const cleaned = sanitizeHalfScore(match);
+  if (!isZombieLive(cleaned)) return cleaned;
+  return {
+    ...cleaned,
+    state: "post",
+    statusText: "完场",
+    minute: "",
+    timerRunning: false,
+    clockSeconds: null,
+  };
+}
+
+export function demoteZombieMatch<T extends Match>(match: T, today = formatSingaporeDate()): T | null {
+  const closed = closeZombieMatch(match);
+  if (closed.state === "in") return closed;
+  if (match.state === "in" && closed.singaporeDate && closed.singaporeDate < today) return null;
+  return closed;
+}
+
+export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
+  const next: T[] = [];
+  for (const match of matches) {
+    const guarded = demoteZombieMatch(match, today);
+    if (!guarded) continue;
+    if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
+    next.push(guarded);
+  }
+  return next;
+}
+
+export function isZombieTick(tick: Pick<LiveTick, "state" | "minute" | "statusText">): boolean {
+  if (tick.state !== "in") return false;
+  return Math.max(stoppageExtra(tick.minute), stoppageExtra(tick.statusText)) > 30;
+}

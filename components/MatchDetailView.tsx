@@ -249,8 +249,6 @@ export function MatchDetailView({
   }, [match.id, match.home.nameZh, match.away.nameZh, match.home.score, match.away.score, match.penaltyHome, match.penaltyAway, cleanWatch, goalPopup, soundOn]);
 
   const openPlayer = (player: LineupPlayer, side: "home" | "away") => {
-    const pid = player.id || player.aid || "";
-    if (!pid || pid === "0") return;
     if (!player.name || /^(主队|客队)/.test(player.name)) return;
     telegramHaptic("light");
     setPicked(player);
@@ -642,8 +640,8 @@ function PitchHeader({
           </div>
         </div>
         <div className="pitch-strip">
-          <span><i className="mark yellow" />{match.yellowCards?.home ?? match.home.yellow}<i className="mark red" />{match.redCards?.home ?? match.home.red}<CornerFlagMark />{homeCorners ?? "—"}</span>
-          <span><CornerFlagMark />{awayCorners ?? "—"}<i className="mark red" />{match.redCards?.away ?? match.away.red}<i className="mark yellow" />{match.yellowCards?.away ?? match.away.yellow}</span>
+          <span><i className="mark yellow" /><b className="pitch-count">{match.yellowCards?.home ?? match.home.yellow ?? 0}</b><i className="mark red" /><b className="pitch-count">{match.redCards?.home ?? match.home.red ?? 0}</b><CornerFlagMark /><b className="pitch-count">{homeCorners ?? "—"}</b></span>
+          <span><CornerFlagMark /><b className="pitch-count">{awayCorners ?? "—"}</b><i className="mark red" /><b className="pitch-count">{match.redCards?.away ?? match.away.red ?? 0}</b><i className="mark yellow" /><b className="pitch-count">{match.yellowCards?.away ?? match.away.yellow ?? 0}</b></span>
         </div>
       </div>
       )}
@@ -1171,6 +1169,16 @@ function playerMarks(player: LineupPlayer, events: MatchEvent[]): string[] {
   return [...new Set(marks)].slice(0, 5);
 }
 
+function playerRole(position: string): string {
+  const raw = (position || "").trim();
+  if (!raw) return "";
+  if (/门将|守门|goalkeeper|\bgk\b|^g$/i.test(raw)) return "门将";
+  if (/后卫|defender|\bdf\b|^d$/i.test(raw)) return "后卫";
+  if (/中场|midfield|\bmf\b|^m$/i.test(raw)) return "中场";
+  if (/前锋|前锋|forward|striker|\bfw\b|^f$/i.test(raw)) return "前锋";
+  return raw;
+}
+
 function playerEventLines(player: LineupPlayer, events: MatchEvent[]): string[] {
   const lines: string[] = [];
   for (const event of events) {
@@ -1291,6 +1299,7 @@ function LineupPanel({ match, onOpenPlayer }: { match: MatchDetail; onOpenPlayer
                   className="xi-slot"
                   style={{ left: `${point.x}%`, top: `${point.y}%` }}
                   onClick={() => openPlayer(player, side)}
+                  aria-label={`${playerNameZh(player.name)} 详情`}
                 >
                   <PlayerAvatar player={player} side={side} marks={playerMarks(player, teamEvents(match.events, side === "home" ? match.home.id : match.away.id))} />
                 </button>
@@ -1373,9 +1382,9 @@ function PlayerSheet({
         <div className="player-sheet-hero">
           {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : <span className="player-sheet-photo fallback">{player.jersey || "·"}</span>}
           <div>
-            <strong>{playerNameZh(player.name)}</strong>
+            <strong>{playerNameZh(player.name)}{player.captain ? <i className="player-captain">队长</i> : null}</strong>
             {playerNameZh(player.name) !== player.name ? <em>{player.name}</em> : null}
-            <p>{[player.jersey ? `${player.jersey} 号` : "", player.position, player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
+            <p>{[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
           </div>
         </div>
         <div className="player-sheet-team">
@@ -1384,7 +1393,7 @@ function PlayerSheet({
         </div>
         <div className="player-sheet-events">
           <b>本场事件</b>
-          {lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>本场暂无该球员事件记录</p>}
+          {lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>本场暂无事件记录</p>}
         </div>
       </div>
     </div>

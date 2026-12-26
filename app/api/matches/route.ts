@@ -16,6 +16,7 @@ import { rememberMatchSnapshots } from "@/lib/match-snapshot";
 import { withBoardCache } from "@/lib/board-response-cache";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
+import { guardFootballBoard } from "@/lib/live-guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -219,7 +220,8 @@ async function loadMatches(request: Request) {
       apiFootballKey: personalFootball || hostedFootball,
     });
     const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
-    const matches = await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken);
+    const guarded = guardFootballBoard(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken), dateParam);
+    const matches = guarded;
     rememberMatchIds(matches);
     rememberMatchIds(localized);
     rememberMatchSnapshots(matches);
@@ -251,7 +253,7 @@ async function loadMatches(request: Request) {
       try {
         const today = formatSingaporeDate();
         const board = await loadScoreboard(dateParam, dateParam === today);
-        const matches = await overlayLiveClocks(await finishFootball(board.matches, tab), hostedBets);
+        const matches = guardFootballBoard(await overlayLiveClocks(await finishFootball(board.matches, tab), hostedBets), dateParam);
         rememberMatchIds(matches);
         rememberMatchSnapshots(matches);
         const warning = board.warning;

@@ -1,4 +1,6 @@
 import { loadBetsInplay } from "./bets-football";
+import { teamNamesMatch } from "./fixture-match";
+import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
 import type { LiveTick, Match } from "./types";
 
@@ -94,7 +96,8 @@ function namesAlign(a: string, b: string): boolean {
   const left = LIVE_ALIAS[leftRaw] || leftRaw;
   const right = LIVE_ALIAS[rightRaw] || rightRaw;
   if (!left || !right || left.length < 2 || right.length < 2) return false;
-  return left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)));
+  if (left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)))) return true;
+  return teamNamesMatch(a, b);
 }
 
 function sameMatch(a: LiveTick, b: LiveTick): boolean {
@@ -183,7 +186,9 @@ async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[] }> {
   ]);
   const ticks: LiveTick[] = [];
   if (liveScore.status === "fulfilled") {
-    for (const match of liveScore.value) ticks.push(tickFromMatch(match));
+    for (const match of liveScore.value) {
+      if (match.state === "in" && !isZombieLive(match)) ticks.push(tickFromMatch(match));
+    }
   }
   if (espn.status === "fulfilled") {
     for (const tick of espn.value) {
@@ -209,7 +214,7 @@ async function refresh(token: string): Promise<FastSnapshot> {
     if (token) {
       try {
         const live = await loadBetsInplay(token);
-        const betsTicks = live.filter((match) => match.state === "in").map(tickFromMatch);
+        const betsTicks = live.filter((match) => match.state === "in" && !isZombieLive(match)).map(tickFromMatch);
         let freeTicks: LiveTick[] = [];
         try {
           freeTicks = (await loadFreeTicks()).ticks;
@@ -238,7 +243,9 @@ async function refresh(token: string): Promise<FastSnapshot> {
       ticks = free.ticks;
     }
     const at = Date.now();
-    ticks = ticks.map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
+    ticks = ticks
+      .filter((tick) => tick.state === "in" && !isZombieTick(tick))
+      .map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
     const snapshot = { at, source, ticks };
     snapshots.set(key, snapshot);
     if (snapshots.size > 40) {

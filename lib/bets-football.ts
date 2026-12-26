@@ -6,6 +6,8 @@ import { teamNameZh } from "./teams-zh";
 import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
 import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
 import { betsDisplayClock } from "./football-clock";
+import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
+import { kickoffWithinHours, teamNamesMatch } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -123,13 +125,16 @@ export function mapBetsFootball(row: Json): Match | null {
   const leagueNameZh = /[\u4e00-\u9fff]/.test(tagged) && tagged !== "联赛" ? tagged : translated;
   const clock = minuteOf(row, state);
   const halftime = clock.minute === "HT" || clock.statusText === "中场" || clock.statusText === "HT";
-  const htHome = num(half.home) ?? (state === "in" && halftime ? homeScore : null);
-  const htAway = num(half.away) ?? (state === "in" && halftime ? awayScore : null);
+  const rawHtHome = num(half.home) ?? (state === "in" && halftime ? homeScore : null);
+  const rawHtAway = num(half.away) ?? (state === "in" && halftime ? awayScore : null);
+  const halfOk = !((rawHtHome != null && homeScore != null && rawHtHome > homeScore) || (rawHtAway != null && awayScore != null && rawHtAway > awayScore));
+  const htHome = halfOk ? rawHtHome : null;
+  const htAway = halfOk ? rawHtAway : null;
   const image = (team: Json) => {
     const imageId = str(team.image_id).trim();
     return imageId && !/^(null|undefined|none|0)$/i.test(imageId) ? `https://assets.b365api.com/images/team/m/${imageId}.png` : "";
   };
-  return {
+  const mapped: Match = {
     id: `bf-${id}`,
     sport: "football",
     leagueId: str(league.id) || leagueName,
@@ -185,6 +190,7 @@ export function mapBetsFootball(row: Json): Match | null {
     betsEventId: id,
     hasLiveOdds: Boolean(str(row.bet365_id) || row.odds),
   };
+  return closeZombieMatch(sanitizeHalfScore(mapped));
 }
 
 const COUNTRY_BITS: Array<[RegExp, string]> = [
@@ -580,15 +586,27 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
   return collapseBetsFixtures(next).map(settleLiveMatch);
 }
 
+function namesAlignLoose(left: string, right: string): boolean {
+  return namesClose(left, right) || teamNamesMatch(left, right);
+}
+
+function sideCloseLoose(match: Match, home: string, away: string): boolean {
+  const homeNames = [match.home.name, match.home.nameZh];
+  const awayNames = [match.away.name, match.away.nameZh];
+  return homeNames.some((name) => namesAlignLoose(name, home)) && awayNames.some((name) => namesAlignLoose(name, away));
+}
+
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
   const kickA = Date.parse(base.kickoff);
   const kickB = Date.parse(bets.kickoff);
-  if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 10 * 60 * 1000) return false;
-  return sideClose(base, bets.home.name, bets.away.name)
-    || sideClose(base, bets.away.name, bets.home.name)
-    || sideClose(base, bets.home.nameZh, bets.away.nameZh)
-    || sideClose(base, bets.away.nameZh, bets.home.nameZh);
+  const sameDay = Boolean(base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate);
+  const closeKick = kickoffWithinHours(base.kickoff, bets.kickoff, 6);
+  if (Number.isFinite(kickA) && Number.isFinite(kickB) && !closeKick && !sameDay) return false;
+  return sideCloseLoose(base, bets.home.name, bets.away.name)
+    || sideCloseLoose(base, bets.away.name, bets.home.name)
+    || sideCloseLoose(base, bets.home.nameZh, bets.away.nameZh)
+    || sideCloseLoose(base, bets.away.nameZh, bets.home.nameZh);
 }
 
 export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive = false): Match[] {
@@ -598,7 +616,7 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
     const hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
     if (!hit) return match;
     for (const item of hits) used.add(item.id);
-    const swapped = sideClose(match, hit.away.name, hit.home.name) && !sideClose(match, hit.home.name, hit.away.name);
+    const swapped = sideCloseLoose(match, hit.away.name, hit.home.name) && !sideCloseLoose(match, hit.home.name, hit.away.name);
     const live = hit.state === "in" || match.state === "in";
     const keepStopped = match.state === "other" && /中断|腰斩|暂停|已取消|延期/.test(match.statusText || "");
     const keepExtra = match.state === "in" && (match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || ""));
@@ -942,7 +960,9 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
     loadDay("upcoming", date, token),
     loadDay("ended", date, token),
   ]);
-  const live = liveResult.status === "fulfilled" ? liveResult.value : previous.filter((match) => match.state === "in");
+  const live = (liveResult.status === "fulfilled" ? liveResult.value : previous.filter((match) => match.state === "in"))
+    .map((match) => closeZombieMatch(match))
+    .filter((match) => match.state === "in" || match.singaporeDate === date);
   const upcoming = upcomingResult.status === "fulfilled" && upcomingResult.value.length
     ? upcomingResult.value
     : previous.filter((match) => match.state === "pre");
@@ -980,6 +1000,8 @@ function lineupSide(raw: unknown): { formation: string; players: LineupPlayer[] 
       position: str(row.pos || row.position),
       fp: str(row.fp || row.Fp) || undefined,
       photo: imageId ? `https://assets.b365api.com/images/player/m/${imageId}.png` : undefined,
+      id: str(player.id || row.id || row.player_id) || undefined,
+      captain: Boolean(row.captain || row.is_captain || player.captain || row.cc === "1" || row.cc === 1),
     };
   }).filter((player) => player.name);
   return {
