@@ -8,7 +8,8 @@ import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
 import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
 import { betsDisplayClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
-import { gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
+import { fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -422,9 +423,10 @@ function squadSide(value: string): { women: boolean; youth: string } {
 function namesClose(a: string, b: string): boolean {
   const squadA = squadSide(a);
   const squadB = squadSide(b);
-  if (squadA.women !== squadB.women || squadA.youth !== squadB.youth) return false;
-  const left = normTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
-  const right = normTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  if (squadA.youth !== squadB.youth) return false;
+  if (aliasTeamsMatch(a, b)) return true;
+  const left = normTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  const right = normTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   if (!left || !right || left.length < 2 || right.length < 2) return false;
   if (left === "女足" || right === "女足" || left === "足球女足" || right === "足球女足") return false;
   if (left === right) return true;
@@ -444,8 +446,8 @@ function namesClose(a: string, b: string): boolean {
   const cjk = /[\u4e00-\u9fff]/.test(left) || /[\u4e00-\u9fff]/.test(right);
   const min = cjk ? 2 : 4;
   if (left.length >= min && right.length >= min && (left.includes(right) || right.includes(left))) return true;
-  const foldedLeft = foldTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
-  const foldedRight = foldTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  const foldedLeft = foldTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  const foldedRight = foldTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   if (foldedLeft && foldedRight && foldedLeft === foldedRight) return true;
   if (foldedLeft.length >= 4 && foldedRight.length >= 4 && (foldedLeft.includes(foldedRight) || foldedRight.includes(foldedLeft))) return true;
   const max = Math.max(foldedLeft.length, foldedRight.length);
@@ -472,11 +474,29 @@ export function clipLeagueLabel(label: string): string {
   return clipped;
 }
 
+function kickoffAgeMs(match: Match, now = Date.now()): number {
+  const kick = Date.parse(match.kickoff || "");
+  return Number.isFinite(kick) ? now - kick : 0;
+}
+
+function liveStillTrusted(live: Match | undefined, kickoff: string, now = Date.now()): boolean {
+  if (!live || live.state !== "in") return false;
+  const kick = Date.parse(kickoff || live.kickoff || "");
+  const age = Number.isFinite(kick) ? now - kick : 0;
+  if (age > 150 * 60_000) return false;
+  if (age > 115 * 60_000 && (live.clockSyncedAt == null || now - live.clockSyncedAt > 90_000)) return false;
+  return true;
+}
+
 function pickActiveInplay(rows: Match[]): Match | undefined {
+  const finished = rows.find((row) => row.state === "post");
   const live = rows.filter((row) => row.state === "in" && row.statusText !== "待定" && row.minute !== "待定");
   const betsLive = live.filter((row) => row.id.startsWith("bf-"));
   const pool = betsLive.length ? betsLive : live;
-  return pool.sort((a, b) => (b.clockSyncedAt || 0) - (a.clockSyncedAt || 0) || Number(b.home.score != null) - Number(a.home.score != null))[0];
+  const picked = pool.sort((a, b) => (b.clockSyncedAt || 0) - (a.clockSyncedAt || 0) || Number(b.home.score != null) - Number(a.home.score != null))[0];
+  if (finished && !liveStillTrusted(picked, finished.kickoff || picked?.kickoff || "")) return undefined;
+  if (picked && kickoffAgeMs(picked) < -20 * 60_000) return undefined;
+  return picked;
 }
 
 function betsActivityRank(match: Match): number {
@@ -486,46 +506,106 @@ function betsActivityRank(match: Match): number {
   return match.statusText === "待定" ? 0 : 1;
 }
 
+function sideAlias(match: Match, side: "home" | "away"): string {
+  const team = match[side];
+  return mappedAliasKey(team.nameZh) || mappedAliasKey(team.name) || aliasTeamKey(team.nameZh) || aliasTeamKey(team.name) || "";
+}
+
+function pairAlias(match: Match): string {
+  const home = sideAlias(match, "home");
+  const away = sideAlias(match, "away");
+  if (!home || !away) return "";
+  return [home, away].sort().join("|");
+}
+
+function maybeSameFixture(left: Match, right: Match): boolean {
+  if (left.id === right.id) return true;
+  if (left.betsEventId && right.betsEventId && left.betsEventId === right.betsEventId) return true;
+  if (left.singaporeDate && right.singaporeDate && left.singaporeDate !== right.singaporeDate && !kickoffWithinHours(left.kickoff, right.kickoff, 6)) return false;
+  const leftPair = pairAlias(left);
+  const rightPair = pairAlias(right);
+  if (leftPair && leftPair === rightPair && gendersAgree(matchGenderLabels(left), matchGenderLabels(right))) return true;
+  return sameBetsFixture(left, right);
+}
+
 export function collapseBetsFixtures(matches: Match[]): Match[] {
   const out: Match[] = [];
+  const indexById = new Map<string, number>();
+  const indexByPair = new Map<string, number>();
+  const indexBySide = new Map<string, number[]>();
+  const remember = (row: Match, at: number) => {
+    indexById.set(row.id, at);
+    if (row.betsEventId) indexById.set(`bf-${row.betsEventId}`, at);
+    const pair = pairAlias(row);
+    const women = fixtureIsWomen(matchGenderLabels(row)) ? "w" : "m";
+    if (pair) indexByPair.set(`${row.singaporeDate}|${women}|${pair}`, at);
+    for (const side of [sideAlias(row, "home"), sideAlias(row, "away")]) {
+      if (!side) continue;
+      const key = `${row.singaporeDate}|${women}|${side}`;
+      const list = indexBySide.get(key) || [];
+      if (!list.includes(at)) list.push(at);
+      indexBySide.set(key, list);
+    }
+  };
   for (const match of matches) {
-    const index = out.findIndex((item) => item.id === match.id || sameBetsFixture(item, match));
-    if (index < 0) {
+    const pair = pairAlias(match);
+    const women = fixtureIsWomen(matchGenderLabels(match)) ? "w" : "m";
+    let index = indexById.get(match.id);
+    if (index == null && match.betsEventId) index = indexById.get(`bf-${match.betsEventId}`);
+    if (index == null && pair) index = indexByPair.get(`${match.singaporeDate}|${women}|${pair}`);
+    if (index == null) {
+      const candidates = new Set<number>();
+      for (const side of [sideAlias(match, "home"), sideAlias(match, "away")]) {
+        for (const at of indexBySide.get(`${match.singaporeDate}|${women}|${side}`) || []) candidates.add(at);
+      }
+      for (const at of candidates) {
+        if (maybeSameFixture(out[at], match)) {
+          index = at;
+          break;
+        }
+      }
+    }
+    if (index == null) {
+      remember(match, out.length);
       out.push(match);
       continue;
     }
     const current = out[index];
     const inplay = pickActiveInplay([current, match]);
+    const finished = [current, match].find((row) => row.state === "post");
     const preferred = betsActivityRank(match) > betsActivityRank(current) ? match : current;
     const other = preferred === match ? current : match;
     const keepLiveScore = preferred.id.startsWith("ls-") || current.id.startsWith("ls-") || match.id.startsWith("ls-");
     const liveScore = [preferred, current, match].find((row) => row.id.startsWith("ls-"));
-    const primary = keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : preferred);
+    const primary = keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : (finished || preferred));
+    const settled = inplay ? inplay : (finished || primary);
     out[index] = {
       ...primary,
       id: primary.id,
-      betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || other.betsEventId),
-      state: inplay ? "in" : primary.state,
-      minute: inplay?.minute || primary.minute,
-      statusText: inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || primary.statusText),
-      htHome: primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
-      htAway: primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
+      betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || other.betsEventId || finished?.betsEventId),
+      state: inplay ? "in" : settled.state,
+      minute: inplay?.minute || settled.minute,
+      statusText: inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || settled.statusText),
+      htHome: settled.htHome ?? primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
+      htAway: settled.htAway ?? primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
       home: {
         ...primary.home,
         logo: preferCrest(primary.home.logo, other.home.logo),
         nameZh: primary.home.nameZh || other.home.nameZh,
-        score: (inplay && !primary.id.startsWith("ls-") ? inplay.home.score : primary.home.score) ?? other.home.score,
+        score: (inplay ? inplay.home.score : settled.home.score) ?? primary.home.score ?? other.home.score,
       },
       away: {
         ...primary.away,
         logo: preferCrest(primary.away.logo, other.away.logo),
         nameZh: primary.away.nameZh || other.away.nameZh,
-        score: (inplay && !primary.id.startsWith("ls-") ? inplay.away.score : primary.away.score) ?? other.away.score,
+        score: (inplay ? inplay.away.score : settled.away.score) ?? primary.away.score ?? other.away.score,
       },
       market: primary.market || other.market || null,
       referenceLine: primary.referenceLine || other.referenceLine,
       hasLiveOdds: Boolean(primary.hasLiveOdds || other.hasLiveOdds || primary.market || other.market),
     };
+    remember(out[index], index);
+    remember(match, index);
   }
   return out;
 }
@@ -551,12 +631,13 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
   for (const live of inplay) {
     if (live.state !== "in") continue;
     const eventId = live.betsEventId || live.id.replace(/^bf-/, "");
-    const index = next.findIndex((item) => item.id === live.id || item.betsEventId === eventId || sameBetsFixture(item, live));
+    const index = next.findIndex((item) => item.id === live.id || item.betsEventId === eventId || maybeSameFixture(item, live));
     if (index < 0) {
       next.push(settleLiveMatch(live));
       continue;
     }
     const current = next[index];
+    if (current.state === "post") continue;
     const keepLiveScore = current.id.startsWith("ls-");
     next[index] = settleLiveMatch({
       ...current,
@@ -588,11 +669,11 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
       hasLiveOdds: Boolean(current.hasLiveOdds || live.hasLiveOdds),
     });
   }
-  return collapseBetsFixtures(next).map(settleLiveMatch);
+  return next.map(settleLiveMatch);
 }
 
 function namesAlignLoose(left: string, right: string): boolean {
-  return namesClose(left, right) || teamNamesMatch(left, right);
+  return aliasTeamsMatch(left, right) || namesClose(left, right) || teamNamesMatch(left, right, true);
 }
 
 function sideCloseLoose(match: Match, home: string, away: string): boolean {
@@ -623,7 +704,9 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
     if (!hit) return match;
     for (const item of hits) used.add(item.id);
     const swapped = sideCloseLoose(match, hit.away.name, hit.home.name) && !sideCloseLoose(match, hit.home.name, hit.away.name);
-    const live = hit.state === "in" || match.state === "in";
+    const liveHit = hit.state === "in" || match.state === "in";
+    const finished = match.state === "post" || hit.state === "post";
+    const live = liveHit && !(finished && !liveStillTrusted(hit.state === "in" ? hit : match, match.kickoff || hit.kickoff));
     const keepStopped = match.state === "other" && /中断|腰斩|暂停|已取消|延期/.test(match.statusText || "");
     const keepExtra = match.state === "in" && (match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || ""));
     const keepBaseLive = (preferBaseLive && match.state === "in") || keepStopped || keepExtra;
@@ -635,9 +718,9 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       ...match,
       id: match.id.startsWith("ls-") ? match.id : (inplayHit?.id || match.id),
       betsEventId: inplayHit?.betsEventId || inplayHit?.id.replace(/^bf-/, "") || hit.betsEventId || hit.id.replace(/^bf-/, ""),
-      state: keepStopped ? match.state : live ? "in" : hit.state === "post" || match.state === "post" ? (match.state === "in" ? match.state : hit.state === "post" ? "post" : match.state) : match.state,
-      statusText: keepBaseLive ? match.statusText : hit.state === "in" ? hit.statusText || match.statusText : match.statusText,
-      minute: keepBaseLive ? match.minute : hit.state === "in" ? hit.minute || match.minute : match.minute,
+      state: keepStopped ? match.state : live ? "in" : finished ? "post" : match.state,
+      statusText: keepBaseLive ? match.statusText : live && hit.state === "in" ? hit.statusText || match.statusText : finished ? (match.state === "post" ? match.statusText : hit.statusText || "完场") : match.statusText,
+      minute: keepBaseLive ? match.minute : live && hit.state === "in" ? hit.minute || match.minute : finished ? "" : match.minute,
       clockSeconds: keepBaseLive ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
       clockSyncedAt: keepBaseLive ? match.clockSyncedAt : hit.state === "in" ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
       timerRunning: keepBaseLive ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,

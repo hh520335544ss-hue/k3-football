@@ -33,7 +33,15 @@ export function isZombieLive(match: Pick<Match, "state" | "minute" | "statusText
   const age = now - kick;
   if (age > 4 * HOUR_MS) return true;
   if (age > 3 * HOUR_MS && match.timerRunning === false) return true;
+  if (age > 150 * 60_000 && match.timerRunning === false && /完场|FT|结束/.test(`${match.statusText || ""} ${match.minute || ""}`)) return true;
   return false;
+}
+
+export function demoteFutureLive<T extends Match>(match: T, now = Date.now()): T {
+  if (match.state !== "in") return match;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick) || kick - now < 20 * 60_000) return match;
+  return { ...match, state: "pre", statusText: "未开", minute: "", timerRunning: false, clockSeconds: null };
 }
 
 export function closeZombieMatch<T extends Match>(match: T): T {
@@ -56,10 +64,17 @@ export function demoteZombieMatch<T extends Match>(match: T, today = formatSinga
   return closed;
 }
 
+export function settleOverduePre<T extends Match>(match: T, now = Date.now()): T {
+  if (match.state !== "pre") return match;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick) || now - kick < 25 * 60_000) return match;
+  return { ...match, state: "other", statusText: "待定", minute: "" };
+}
+
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = demoteZombieMatch(match, today);
+    const guarded = settleOverduePre(demoteFutureLive(demoteZombieMatch(match, today) || match), Date.now());
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     next.push(guarded);

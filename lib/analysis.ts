@@ -4,6 +4,8 @@ import { shortLeagueTag } from "./leagues";
 import { leagueNameZh, loadLiveScoreBoard } from "./livescore";
 import { loadStandings } from "./standings";
 import { teamNameZh } from "./teams-zh";
+import { localizeTeamName } from "./zh-names";
+import { loadBetsHistory } from "./bets-history";
 import type { HistoryMatch, Match, MatchAnalysis, StandingCompare, TeamForm } from "./types";
 
 const HOST = "https://prod-public-api.livescore.com/v1/api/app";
@@ -227,8 +229,8 @@ function parseStageEvents(payload: Json | null, competition: string): StageEvent
         awayId: str(away.ID),
         homeName,
         awayName,
-        homeZh: teamNameZh(/[\u4e00-\u9fff]/.test(str(home.Nm)) ? str(home.Nm) : homeName),
-        awayZh: teamNameZh(/[\u4e00-\u9fff]/.test(str(away.Nm)) ? str(away.Nm) : awayName),
+        homeZh: localizeTeamName(homeName, /[\u4e00-\u9fff]/.test(str(home.Nm)) ? str(home.Nm) : ""),
+        awayZh: localizeTeamName(awayName, /[\u4e00-\u9fff]/.test(str(away.Nm)) ? str(away.Nm) : ""),
         homeScore,
         awayScore,
         htHome: num(event.Trh1),
@@ -239,18 +241,20 @@ function parseStageEvents(payload: Json | null, competition: string): StageEvent
   return out;
 }
 
-async function loadStage(ccd: string, scd: string, competition: string): Promise<{ events: StageEvent[]; table: TableRow[] }> {
+async function loadStage(ccd: string, scd: string, competition: string): Promise<{ events: StageEvent[]; table: TableRow[]; failed?: boolean }> {
   if (!/^[a-z0-9-]{2,40}$/i.test(ccd) || !/^[a-z0-9-]{2,60}$/i.test(scd)) return { events: [], table: [] };
   const cacheKey = `ls:stage:${ccd}:${scd}`;
   const cached = cacheGet<{ events: StageEvent[]; table: TableRow[] }>(cacheKey);
   if (cached) return cached;
-  const payload = await fetchJson(`${HOST}/stage/soccer/${ccd}/${scd}/8?countryCode=SG&locale=zh`, 3500);
-  const stage = asRecord(asArray(payload?.Stages)[0]);
+  const url = `${HOST}/stage/soccer/${ccd}/${scd}/8?countryCode=SG&locale=zh`;
+  const payload = await fetchJson(url, 4500) || await fetchJson(url, 4500);
+  if (!payload) return { events: [], table: [], failed: true };
+  const stage = asRecord(asArray(payload.Stages)[0]);
   const parsed = {
     events: parseStageEvents(payload, competition),
-    table: overallRows(payload ? { Stages: [stage] } : null),
+    table: overallRows({ Stages: [stage] }),
   };
-  cacheSet(cacheKey, parsed, parsed.events.length || parsed.table.length ? STAGE_TTL_MS : 3 * 60_000);
+  cacheSet(cacheKey, parsed, parsed.events.length || parsed.table.length ? STAGE_TTL_MS : 60_000);
   return parsed;
 }
 
@@ -492,7 +496,7 @@ function espnForm(summary: Json, match: Match): { home: TeamForm | null; away: T
       const awayScore = num(event.awayTeamScore);
       if (homeScore == null || awayScore == null) continue;
       const atHome = str(event.atVs) !== "@";
-      const opponentZh = teamNameZh(opponent);
+      const opponentZh = localizeTeamName(opponent);
       const scored = atHome ? homeScore : awayScore;
       const conceded = atHome ? awayScore : homeScore;
       const resultRaw = str(event.gameResult).toUpperCase();
@@ -539,8 +543,8 @@ function espnH2h(summary: Json, match: Match): HistoryMatch[] {
     rows.push({
       date: espnDate(str(event.date)),
       competition: competitionZh(str(event.competitionName) || match.leagueNameZh),
-      homeZh: teamNameZh(homeName),
-      awayZh: teamNameZh(awayName),
+      homeZh: localizeTeamName(homeName),
+      awayZh: localizeTeamName(awayName),
       homeScore,
       awayScore,
     });
@@ -632,9 +636,9 @@ async function resolveAnalysisMatch(match: Match): Promise<Match> {
   }
 }
 
-export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
+export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<MatchAnalysis> {
   const source = await resolveAnalysisMatch(match);
-  const cacheKey = `analysis:v5:${source.id}:${source.home.id}:${source.away.id}`;
+  const cacheKey = `analysis:v7:${source.id}:${source.home.id}:${source.away.id}:${betsToken ? "paid" : "free"}`;
   const cached = cacheGet<MatchAnalysis>(cacheKey);
   if (cached) return cached;
 
@@ -657,7 +661,7 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
   const domestic = ccd ? DOMESTIC_STAGE[ccd] : undefined;
   const [tableLoaded, currentStage, domesticTable, domesticStage] = await Promise.all([
     compId ? loadLiveScoreTable(compId) : Promise.resolve([] as TableRow[]),
-    ccd && scd ? loadStage(ccd, scd, "") : Promise.resolve({ events: [] as StageEvent[], table: [] as TableRow[] }),
+    ccd && scd ? loadStage(ccd, scd, "") : Promise.resolve({ events: [] as StageEvent[], table: [] as TableRow[], failed: Boolean(ccd || scd) }),
     domestic?.compId ? loadLiveScoreTable(domestic.compId) : Promise.resolve([] as TableRow[]),
     domestic && ccd ? loadStage(ccd, domestic.scd, "") : Promise.resolve({ events: [] as StageEvent[], table: [] as TableRow[] }),
   ]);
@@ -723,6 +727,14 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
     if ((espnRecent.away?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = espnRecent.away;
   }
   if (!standings && standingHit) standings = standingHit;
+  if (betsToken && (h2h.length < 2 || (formHome?.matches.length || 0) < 5 || (formAway?.matches.length || 0) < 5)) {
+    const betsHistory = await loadBetsHistory(match, betsToken);
+    if (betsHistory) {
+      if (betsHistory.h2h.length > h2h.length) h2h = betsHistory.h2h;
+      if ((betsHistory.formHome?.matches.length || 0) > (formHome?.matches.length || 0)) formHome = betsHistory.formHome;
+      if ((betsHistory.formAway?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = betsHistory.formAway;
+    }
+  }
 
   const analysis: MatchAnalysis = {
     standings,
@@ -731,7 +743,10 @@ export async function loadMatchAnalysis(match: Match): Promise<MatchAnalysis> {
     formHome,
     formAway,
   };
-  cacheSet(cacheKey, analysis, ANALYSIS_TTL_MS);
+  const thin = !h2h.length && !(formHome?.matches.length) && !(formAway?.matches.length);
+  const stageMissing = /^ls-\d+$/.test(match.id) && (!ccd || !scd || Boolean(currentStage.failed));
+  if (thin && stageMissing) throw new Error("analysis stage unavailable");
+  if (!thin || events.length) cacheSet(cacheKey, analysis, ANALYSIS_TTL_MS);
   return analysis;
 }
 

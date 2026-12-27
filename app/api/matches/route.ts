@@ -1,6 +1,6 @@
 import { loadApiFootball, serverApiFootballKey } from "@/lib/api-football";
 import { loadScoreboard } from "@/lib/espn";
-import { loadAutoFootballBoard } from "@/lib/football-board";
+import { loadAutoFootballBoard, loadFastFootballBoard } from "@/lib/football-board";
 import { settleLiveMatch } from "@/lib/bets-football";
 import { attachMarkets } from "@/lib/market";
 import { loadSportBoard, loadSportBoardNearby } from "@/lib/multisport";
@@ -82,7 +82,8 @@ async function overlayCachedBoard(response: Response, betsToken: string): Promis
     const liveBoard = await overlayTodayLive(payload, betsToken, today);
     const headers = new Headers(response.headers);
     headers.delete("content-length");
-    return Response.json(liveBoard, { status: 200, headers });
+    // Final gate: a cached body whose fetchedAt is > 60 s old must leave marked stale: true.
+    return Response.json(withoutStaleLive(liveBoard), { status: 200, headers });
   } catch {
     return response;
   }
@@ -117,10 +118,12 @@ async function loadMatches(request: Request) {
   const personalSports = headerKey(request, "x-api-sports-key");
   const personalPanda = headerKey(request, "x-pandascore-key");
   const personalBets = headerKey(request, "x-betsapi-token");
-  const hostedFootball = await hostedPaidKey(request, serverApiFootballKey());
-  const hostedSports = await hostedPaidKey(request, process.env.API_SPORTS_KEY?.trim() || serverApiFootballKey());
-  const hostedPanda = await hostedPaidKey(request, process.env.PANDASCORE_API_KEY);
-  const hostedBets = await hostedPaidKey(request, process.env.BETSAPI_TOKEN);
+  const [hostedFootball, hostedSports, hostedPanda, hostedBets] = await Promise.all([
+    hostedPaidKey(request, serverApiFootballKey()),
+    hostedPaidKey(request, process.env.API_SPORTS_KEY?.trim() || serverApiFootballKey()),
+    hostedPaidKey(request, process.env.PANDASCORE_API_KEY),
+    hostedPaidKey(request, process.env.BETSAPI_TOKEN),
+  ]);
 
   try {
     if (sportParam !== "football") {
@@ -231,10 +234,10 @@ async function loadMatches(request: Request) {
       betsToken,
       footballKey: personalFootball || hostedFootball,
       fetchedAt,
-    }));
+    }), () => loadFastFootballBoard(dateParam));
     const marked = withoutStaleLive(payload);
     const liveBoard = dateParam === today ? await overlayTodayLive(marked, betsToken, dateParam) : marked;
-    return liveJson(liveBoard);
+    return liveJson(withoutStaleLive(liveBoard));
   } catch (error) {
     if (sportParam === "football" && provider !== "espn" && hostedFootball) {
       try {

@@ -1,16 +1,15 @@
 import { enrichFootballRanks } from "./analysis";
 import { serverApiFootballKey } from "./api-football";
 import { betsCoolingDown } from "./bets-client";
-import { ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "./bets-football";
+import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "./bets-football";
 import { loadScoreboard } from "./espn";
-import { getLiveFast } from "./live-fast";
+import { getLiveFast, peekLiveFast } from "./live-fast";
 import { guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
 import { rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
-import { overlayTodayLive } from "./live-overlay";
 import { rememberMatchIds } from "./paid-access";
 import { formatSingaporeDate } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
@@ -28,7 +27,9 @@ async function finishFootball(matches: Match[], tab: string) {
 async function overlayLiveClocks(matches: Match[], token: string) {
   if (!matches.some((match) => match.state === "in")) return matches;
   try {
-    const snapshot = await getLiveFast(token);
+    void getLiveFast(token).catch(() => undefined);
+    const snapshot = peekLiveFast(token);
+    if (!snapshot || snapshot.stale) return matches.map(settleLiveMatch);
     return applyLiveTicks(matches, snapshot.ticks).map(settleLiveMatch);
   } catch {
     return matches.map(settleLiveMatch);
@@ -76,19 +77,8 @@ export async function loadAutoFootballBoard(options: {
     apiFootballKey: footballKey,
   });
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
-  const guarded = guardFootballBoard(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken), dateParam);
-  const overlaid = dateParam === today ? (await overlayTodayLive({
-    ok: true,
-    source: "betsapi",
-    sourceLabel: "",
-    date: dateParam,
-    timezone: "Asia/Singapore",
-    fetchedAt: new Date().toISOString(),
-    cached: false,
-    liveCount: 0,
-    matches: guarded,
-    sport: "football",
-  }, betsToken, dateParam)).matches : guarded;
+  const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
+  const overlaid = guarded;
   scheduleMarketBackfill(overlaid, betsToken);
   rememberMatchIds(overlaid);
   rememberMatchIds(localized);
@@ -113,6 +103,41 @@ export async function loadAutoFootballBoard(options: {
     liveCount: overlaid.filter((match) => match.state === "in").length,
     matches: overlaid,
     warning,
+    sport: "football",
+  };
+}
+
+export async function loadFastFootballBoard(date: string): Promise<ScoreboardPayload> {
+  const includeLive = date === formatSingaporeDate();
+  let liveScoreMatches: Match[] = [];
+  try {
+    liveScoreMatches = await loadLiveScoreBoard("soccer", date, includeLive, true);
+  } catch {
+    liveScoreMatches = [];
+  }
+  let espnMatches: Match[] = [];
+  if (!liveScoreMatches.length) {
+    try {
+      espnMatches = (await loadScoreboard(date, includeLive)).matches;
+    } catch {
+      espnMatches = [];
+    }
+  }
+  const merged = guardFootballBoard(
+    collapseBetsFixtures(mergeBoards(liveScoreMatches, espnMatches).map((match) => localizeMatchNames(match))),
+    date,
+  );
+  if (!merged.length) throw new Error("live source unreachable");
+  return {
+    ok: true,
+    source: liveScoreMatches.length ? "livescore" : "espn",
+    sourceLabel: liveScoreMatches.length ? "免费公开源 · 全球足球" : "免费公开源 · 主流联赛",
+    date,
+    timezone: "Asia/Singapore",
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+    liveCount: merged.filter((match) => match.state === "in").length,
+    matches: merged,
     sport: "football",
   };
 }

@@ -847,36 +847,59 @@ function sortMatches(matches: Match[]): Match[] {
   });
 }
 
-export async function loadLiveScoreBoard(sport: LiveSport, date: string, includeLive: boolean): Promise<Match[]> {
+export async function loadLiveScoreBoard(sport: LiveSport, date: string, includeLive: boolean, quick = false): Promise<Match[]> {
   const ymd = date.replaceAll("-", "");
   const sportId: SportId = sport === "basketball" ? "basketball" : sport === "tennis" ? "tennis" : "football";
   const dayUrl = `${HOST}/date/${sport}/${ymd}/8?countryCode=SG&locale=${LOCALE}`;
   const liveUrl = `${HOST}/live/${sport}/8?countryCode=SG&locale=${LOCALE}`;
-  const day = await cachedJson(`ls:date:${LOCALE}:${sport}:${ymd}`, dayUrl, includeLive ? LIVE_DAY_TTL_MS : DAY_TTL_MS);
-  const merged = new Map<string, Match>();
-  for (const match of flattenStages(day, sportId)) merged.set(match.id, match);
-  if (includeLive) {
-    try {
-      const live = await cachedJson(`ls:live:${LOCALE}:${sport}`, liveUrl, LIVE_TTL_MS);
-      for (const match of flattenStages(live, sportId)) {
-        const previous = merged.get(match.id);
-        merged.set(match.id, previous ? overlayLiveScore(previous, match) : match);
-      }
-    } catch {
-      /* daily board still usable without the live overlay */
-    }
-  }
-  if (sport === "soccer") {
-    try {
-      const tomorrow = shiftSingaporeDate(date, 1).replaceAll("-", "");
-      const nextDay = await cachedJson(`ls:date:${LOCALE}:${sport}:${tomorrow}`, `${HOST}/date/${sport}/${tomorrow}/8?countryCode=SG&locale=${LOCALE}`, DAY_TTL_MS);
-      for (const match of flattenStages(nextDay, sportId)) {
-        if (match.state === "pre" && inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !merged.has(match.id)) {
-          merged.set(match.id, match);
+  const tomorrow = sport === "soccer" ? shiftSingaporeDate(date, 1).replaceAll("-", "") : "";
+  const dayPromise = cachedJson(`ls:date:${LOCALE}:${sport}:${ymd}`, dayUrl, includeLive ? LIVE_DAY_TTL_MS : DAY_TTL_MS);
+  const livePromise = includeLive ? cachedJson(`ls:live:${LOCALE}:${sport}`, liveUrl, LIVE_TTL_MS) : Promise.resolve(null);
+  const nextPromise = tomorrow ? cachedJson(`ls:date:${LOCALE}:${sport}:${tomorrow}`, `${HOST}/date/${sport}/${tomorrow}/8?countryCode=SG&locale=${LOCALE}`, DAY_TTL_MS) : Promise.resolve(null);
+  if (quick) {
+    const day = await dayPromise;
+    const mergedQuick = new Map<string, Match>();
+    for (const match of flattenStages(day, sportId)) mergedQuick.set(match.id, match);
+    const extras = await Promise.race([
+      Promise.allSettled([livePromise, nextPromise]),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
+    ]);
+    if (extras) {
+      const [liveResult, nextResult] = extras;
+      if (includeLive && liveResult.status === "fulfilled" && liveResult.value) {
+        for (const match of flattenStages(liveResult.value, sportId)) {
+          const previous = mergedQuick.get(match.id);
+          mergedQuick.set(match.id, previous ? overlayLiveScore(previous, match) : match);
         }
       }
-    } catch {
-      /* today's board still usable without the overnight page */
+      if (nextResult.status === "fulfilled" && nextResult.value) {
+        for (const match of flattenStages(nextResult.value, sportId)) {
+          if (match.state === "pre" && inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !mergedQuick.has(match.id)) {
+            mergedQuick.set(match.id, match);
+          }
+        }
+      }
+    }
+    return sortMatches(
+      [...mergedQuick.values()].filter((match) => inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (includeLive && match.state === "in")),
+    );
+  }
+  const [dayResult, liveResult, nextResult] = await Promise.allSettled([dayPromise, livePromise, nextPromise]);
+  if (dayResult.status === "rejected") throw dayResult.reason;
+  const day = dayResult.value;
+  const merged = new Map<string, Match>();
+  for (const match of flattenStages(day, sportId)) merged.set(match.id, match);
+  if (includeLive && liveResult.status === "fulfilled" && liveResult.value) {
+    for (const match of flattenStages(liveResult.value, sportId)) {
+      const previous = merged.get(match.id);
+      merged.set(match.id, previous ? overlayLiveScore(previous, match) : match);
+    }
+  }
+  if (sport === "soccer" && nextResult.status === "fulfilled" && nextResult.value) {
+    for (const match of flattenStages(nextResult.value, sportId)) {
+      if (match.state === "pre" && inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !merged.has(match.id)) {
+        merged.set(match.id, match);
+      }
     }
   }
   return sortMatches(
@@ -1596,7 +1619,7 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
   const stage = asRecord(scoreboard.Stg);
   const detailSport: SportId = basketball ? "basketball" : tennis ? "tennis" : "football";
   let match = mapEvent(
-    { Cnm: str(stage.Cnm || stage.Csnm), Snm: str(stage.Snm || stage.CompN) },
+    { ...stage, Cnm: str(stage.Cnm || stage.Csnm), Snm: str(stage.Snm || stage.CompN) },
     { ...scoreboard, Esd: scoreboard.Esd || info.Esd },
     detailSport,
     "utc",

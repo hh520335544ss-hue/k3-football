@@ -10,6 +10,8 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/mali\s*premiere\s*division|malipremieredivision/i, "马里甲"],
   [/sierra\s*leone\s*premier\s*league|sierraleonepremierleague/i, "塞拉利昂超"],
   [/ivory\s*coast\s*ligue\s*2|ivorycoastligue2/i, "科特迪瓦乙"],
+  [/emperor'?s?\s*cup|japan\s*fa\s*cup|日本足总杯|天皇杯/i, "天皇杯"],
+  [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
 ];
 
 export function canonicalLeagueLabel(blob: string): string | null {

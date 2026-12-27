@@ -1594,7 +1594,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
             ) : null}
           </>
         ) : (
-          <p className="empty-detail">暂无近期战绩</p>
+          <p className="empty-detail">暂无数据</p>
         )}
       </section>
 
@@ -1612,7 +1612,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
         {h2hRows.length && h2hSummary ? (
           <H2hCard match={match} rows={h2hRows} summary={h2hSummary} />
         ) : (
-          <p className="empty-detail">{h2hScope === "venue" ? "暂无同主客交锋记录" : "暂无历史交锋记录"}</p>
+          <p className="empty-detail">暂无数据</p>
         )}
       </section>
 
@@ -1837,6 +1837,12 @@ function H2hCard({
         <i className="draw" style={{ width: `${(summary.draws / total) * 100}%` }} />
         <i className="away" style={{ width: `${(summary.awayWins / total) * 100}%` }} />
       </div>
+      <span className="form-blocks" aria-label="历史交锋胜平负">
+        {rows.slice(0, 10).map((row, index) => {
+          const badge = h2hBadge(row, match);
+          return <i key={`h2h-block-${row.date}-${index}`} className={`form-block ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>;
+        })}
+      </span>
       <div className="h2h-metrics">
         <span><b>{summary.avgGoals}</b>场均进球</span>
         <span><b>{rateText(summary.over25 ?? Math.round((summary.over25Rate / 100) * played), played)}</b>大2.5球率</span>
@@ -1874,12 +1880,18 @@ function formGoals(form: TeamForm): { scored: number; conceded: number } {
 }
 
 function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
-  if (!form?.matches.length) return <div className="form-side"><strong>{title}</strong><p className="empty-detail">暂无近期战绩</p></div>;
+  if (!form?.matches.length) return <div className="form-side"><strong>{title}</strong><p className="empty-detail">暂无数据</p></div>;
   const played = form.matches.length;
   const goals = formGoals(form);
   return (
     <div className="form-side">
       <strong>{title}</strong>
+      <span className="form-blocks" aria-label={`${title} 近${Math.min(10, played)}场胜平负`}>
+        {form.matches.slice(0, 10).map((row, index) => {
+          const result = row.result || form.results[index] || "平";
+          return <i key={`${title}-block-${row.date}-${index}`} className={`form-block ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>;
+        })}
+      </span>
       <span className="form-capsules">
         {form.results.slice(0, 10).map((result, index) => <i key={`${title}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
       </span>

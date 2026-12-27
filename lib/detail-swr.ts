@@ -23,6 +23,13 @@ function staleFor(state: string | undefined): number {
   return 3 * 60_000;
 }
 
+function analysisReady(value: MatchDetail): boolean {
+  const analysis = value.analysis;
+  if (!analysis) return false;
+  const formCount = (analysis.formHome?.matches.length || 0) + (analysis.formAway?.matches.length || 0);
+  return formCount > 0 || (analysis.h2h?.length || 0) > 0;
+}
+
 function remember(key: string, value: MatchDetail): void {
   const now = Date.now();
   store.delete(key);
@@ -45,12 +52,12 @@ export function detailCacheKey(id: string, paid: boolean): string {
 export async function loadDetailSwr(key: string, loader: () => Promise<MatchDetail>): Promise<MatchDetail> {
   const now = Date.now();
   const hit = store.get(key);
-  if (hit && now < hit.freshUntil) return hit.value;
-  if (hit && now < hit.staleUntil) {
+  if (hit && now < hit.freshUntil && analysisReady(hit.value)) return hit.value;
+  if (hit && now < hit.staleUntil && analysisReady(hit.value)) {
     if (!hit.inflight) {
       hit.inflight = loader()
         .then((value) => {
-          remember(key, value);
+          if (analysisReady(value)) remember(key, value);
           return value;
         })
         .catch(() => hit.value)
@@ -65,7 +72,7 @@ export async function loadDetailSwr(key: string, loader: () => Promise<MatchDeta
   const waiting = pending.get(key);
   if (waiting) return waiting;
   const inflight = loader().then((value) => {
-    remember(key, value);
+    if (analysisReady(value)) remember(key, value);
     return value;
   });
   if (hit) hit.inflight = inflight;

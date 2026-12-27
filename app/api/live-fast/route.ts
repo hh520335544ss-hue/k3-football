@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     const snapshot = await getLiveFast(await tokenFrom(request));
     const fetchedAt = new Date(snapshot.at).toISOString();
     const stale = Boolean(snapshot.stale) || !isFreshLiveStamp(fetchedAt);
-    const ticks = stale ? [] : freshLiveTicks(snapshot.ticks, fetchedAt);
+    const ticks = freshLiveTicks(snapshot.ticks, fetchedAt);
     rememberMatchIds(ticks);
     return Response.json(
       {

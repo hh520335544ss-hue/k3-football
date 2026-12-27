@@ -1,6 +1,6 @@
 // Stale-while-revalidate cache for whole /api/matches JSON responses.
 // Fresh (< FRESH_MS): serve cached. Stale (< STALE_MS): serve cached and refresh in background.
-import { LIVE_MAX_AGE_MS, withoutStaleLive } from "./live-fresh";
+import { BOARD_MAX_AGE_MS, LIVE_MAX_AGE_MS, stampAgeMs, withoutStaleLive } from "./live-fresh";
 import type { ScoreboardPayload } from "./types";
 
 type Entry = { at: number; status: number; body: string; refreshing?: boolean };
@@ -15,13 +15,24 @@ const g = globalThis as unknown as { boardResponseCache?: Map<string, Entry>; bo
 const store = (g.boardResponseCache ??= new Map<string, Entry>());
 const inflight = (g.boardResponseInflight ??= new Map<string, Promise<Response>>());
 
-// A cached body older than LIVE_MAX_AGE_MS must not replay hours-old "in" matches:
-// drop untrusted live rows (and mark stale) the same way /api/matches does for its own cache.
-function guardBody(body: string, age: number): string {
-  if (age <= LIVE_MAX_AGE_MS) return body;
+function bodyFetchedAge(body: string, entryAge: number): number {
+  try {
+    const parsed = JSON.parse(body) as ScoreboardPayload;
+    if (parsed?.fetchedAt) return stampAgeMs(parsed.fetchedAt);
+  } catch {
+    /* fall back to entry age */
+  }
+  return entryAge;
+}
+
+// Re-evaluate staleness against the underlying fetchedAt at serve time, so a replayed body
+// whose data is older than the 60 s board cap is never returned as stale: false.
+function guardBody(body: string, age: number, todayBoard = false): string {
   try {
     const parsed = JSON.parse(body) as ScoreboardPayload;
     if (!parsed || !Array.isArray(parsed.matches)) return body;
+    if (todayBoard) return JSON.stringify(withoutStaleLive(parsed));
+    if (age <= LIVE_MAX_AGE_MS) return body;
     return JSON.stringify(withoutStaleLive(parsed));
   } catch {
     return body;
@@ -41,7 +52,15 @@ function reply(body: string, status: number, state: string): Response {
 
 async function compute(key: string, loader: () => Promise<Response>): Promise<Response> {
   const pending = inflight.get(key);
-  if (pending) return (await pending).clone();
+  if (pending) {
+    // Do not queue behind a hung refresh forever: after 40 s fall through and start a new compute.
+    const settled = await Promise.race([
+      pending.then((res) => ({ res }) as { res: Response } | null).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 40_000)),
+    ]);
+    if (settled) return settled.res.clone();
+    if (inflight.get(key) === pending) inflight.delete(key);
+  }
   const job = (async () => {
     const res = await loader();
     const body = await res.text();
@@ -63,18 +82,17 @@ async function compute(key: string, loader: () => Promise<Response>): Promise<Re
 export async function withBoardCache(key: string, loader: () => Promise<Response>, options?: { todayBoard?: boolean }): Promise<Response> {
   const hit = store.get(key);
   const age = hit ? Date.now() - hit.at : Infinity;
-  if (hit && age < FRESH_MS) return reply(hit.body, hit.status, "fresh");
-  if (options?.todayBoard && age >= TODAY_MAX_AGE_MS) {
-    // Older than the 60 s today-board TTL: refresh through the single-flight compute instead of
-    // serving the old body. If the refresh fails, fall back to the previous body.
-    try {
-      const res = await compute(key, loader);
-      res.headers.set("X-Board-Cache", "refresh");
-      return res;
-    } catch (error) {
-      if (hit) return reply(guardBody(hit.body, age), hit.status, "stale-error");
-      throw error;
-    }
+  const todayBoard = Boolean(options?.todayBoard);
+  // Today's football board: freshness is judged by the body's own fetchedAt, not by when the body was stored.
+  const dataAge = hit && todayBoard ? Math.max(age, bodyFetchedAge(hit.body, age)) : age;
+  if (hit && age < FRESH_MS && dataAge <= (todayBoard ? BOARD_MAX_AGE_MS : Infinity)) {
+    return reply(guardBody(hit.body, age, todayBoard), hit.status, "fresh");
+  }
+  if (todayBoard && hit) {
+    // v2.5.9 stale-while-revalidate: never block the visitor on a refresh; answer now (marked stale
+    // when the underlying fetchedAt is > 60 s old) and refresh in the background via single-flight.
+    void compute(key, loader).catch(() => undefined);
+    return reply(guardBody(hit.body, age, true), hit.status, "stale");
   }
   if (hit && age < STALE_MS) {
     void compute(key, loader).catch(() => undefined);
@@ -83,9 +101,13 @@ export async function withBoardCache(key: string, loader: () => Promise<Response
   try {
     const res = await compute(key, loader);
     res.headers.set("X-Board-Cache", "miss");
+    if (todayBoard && res.status === 200) {
+      const body = guardBody(await res.text(), 0, true);
+      return reply(body, 200, "miss");
+    }
     return res;
   } catch (error) {
-    if (hit) return reply(guardBody(hit.body, age), hit.status, "stale-error");
+    if (hit) return reply(guardBody(hit.body, age, todayBoard), hit.status, "stale-error");
     throw error;
   }
 }

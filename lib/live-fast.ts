@@ -1,5 +1,7 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadBetsInplay } from "./bets-football";
-import { teamNamesMatch } from "./fixture-match";
+import { aliasTeamsMatch } from "./fixture-alias";
+import { isWomenLabel, teamNamesMatch } from "./fixture-match";
 import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
 import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
@@ -10,6 +12,10 @@ type Json = Record<string, unknown>;
 
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const FAST_TTL_MS = 4_000;
+const FAST_DISK = "/tmp/k3-football-live.json";
+const FAST_REFRESH_TIMEOUT_MS = 12_000;
+const FAST_COLD_WAIT_MS = 1_800;
+let fastDiskLoaded = false;
 
 interface FastSnapshot {
   at: number;
@@ -105,13 +111,25 @@ function namesAlign(a: string, b: string): boolean {
   const right = LIVE_ALIAS[rightRaw] || rightRaw;
   if (!left || !right || left.length < 2 || right.length < 2) return false;
   if (left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)))) return true;
-  return teamNamesMatch(a, b);
+  if (aliasTeamsMatch(a, b)) return true;
+  return teamNamesMatch(a, b, true);
+}
+
+function tickNamesAlign(a: LiveTick, b: LiveTick, left: "home" | "away", right: "home" | "away"): boolean {
+  const leftNames = left === "home" ? [a.homeName, a.homeNameZh || ""] : [a.awayName, a.awayNameZh || ""];
+  const rightNames = right === "home" ? [b.homeName, b.homeNameZh || ""] : [b.awayName, b.awayNameZh || ""];
+  return leftNames.some((name) => rightNames.some((other) => namesAlign(name, other)));
+}
+
+function tickIsWomen(tick: LiveTick): boolean {
+  return [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh].some((name) => isWomenLabel(name || ""));
 }
 
 function sameMatch(a: LiveTick, b: LiveTick): boolean {
   if (a.id === b.id) return true;
-  const direct = namesAlign(a.homeName, b.homeName) && namesAlign(a.awayName, b.awayName);
-  const swapped = namesAlign(a.homeName, b.awayName) && namesAlign(a.awayName, b.homeName);
+  if (tickIsWomen(a) !== tickIsWomen(b)) return false;
+  const direct = tickNamesAlign(a, b, "home", "home") && tickNamesAlign(a, b, "away", "away");
+  const swapped = tickNamesAlign(a, b, "home", "away") && tickNamesAlign(a, b, "away", "home");
   return direct || swapped;
 }
 
@@ -218,6 +236,30 @@ async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[]; mat
   return { source, ticks, matches };
 }
 
+function hydrateFastDisk(): void {
+  if (fastDiskLoaded) return;
+  fastDiskLoaded = true;
+  try {
+    const rows = JSON.parse(readFileSync(FAST_DISK, "utf8")) as Array<[string, FastSnapshot]>;
+    for (const [key, snapshot] of rows) {
+      if (!key || !snapshot?.at) continue;
+      snapshots.set(key, snapshot);
+      if (snapshot.matches) liveBoards.set(key, snapshot.matches);
+    }
+  } catch {
+    /* no previous live snapshot */
+  }
+}
+
+function persistFastDisk(): void {
+  try {
+    mkdirSync("/tmp", { recursive: true });
+    writeFileSync(FAST_DISK, JSON.stringify([...snapshots.entries()]));
+  } catch {
+    /* disk snapshot is best-effort */
+  }
+}
+
 async function refresh(token: string): Promise<FastSnapshot> {
   const key = token ? `bets:${token.slice(-6)}` : "free";
   const pending = inflight.get(key);
@@ -282,12 +324,23 @@ async function refresh(token: string): Promise<FastSnapshot> {
       const oldest = snapshots.keys().next().value;
       if (oldest) snapshots.delete(oldest);
     }
+    persistFastDisk();
     const group = token ? paidListeners : freeListeners;
     for (const listener of group) listener(snapshot);
     return snapshot;
-  })().finally(() => inflight.delete(key));
-  inflight.set(key, job);
-  return job;
+  })();
+  void job.catch(() => undefined);
+  const timed = Promise.race([
+    job,
+    new Promise<FastSnapshot>((_, reject) => setTimeout(() => reject(new Error("live refresh timeout")), FAST_REFRESH_TIMEOUT_MS)),
+  ]).finally(() => {
+    if (inflight.get(key) === timed) inflight.delete(key);
+  });
+  inflight.set(key, timed);
+  setTimeout(() => {
+    if (inflight.get(key) === timed) inflight.delete(key);
+  }, FAST_REFRESH_TIMEOUT_MS + 50);
+  return timed;
 }
 
 function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot {
@@ -296,36 +349,41 @@ function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot
 }
 
 export function peekLiveMatches(token = ""): Match[] {
+  hydrateFastDisk();
   const key = token ? `bets:${token.slice(-6)}` : "free";
   return liveBoards.get(key) || snapshots.get(key)?.matches || [];
 }
 
-export async function getLiveFast(token = ""): Promise<FastSnapshot> {
+export function peekLiveFast(token = ""): FastSnapshot | null {
+  hydrateFastDisk();
   const key = token ? `bets:${token.slice(-6)}` : "free";
-  const cached = snapshots.get(key);
+  const cached = snapshots.get(key) || snapshots.get("free");
+  return cached ? presentSnapshot(cached) : null;
+}
+
+export async function getLiveFast(token = ""): Promise<FastSnapshot> {
+  hydrateFastDisk();
+  const key = token ? `bets:${token.slice(-6)}` : "free";
+  const cached = snapshots.get(key) || (!token ? undefined : snapshots.get("free"));
   const now = Date.now();
   if (cached && now - cached.at < FAST_TTL_MS) return presentSnapshot(cached, now);
-  if (cached && now - cached.at <= LIVE_MAX_AGE_MS) {
-    // Stale-while-revalidate within the 90 s freshness window: answer instantly and refresh in the background.
-    // Render's health check hits this route and restarts the instance if it takes over 5 s.
+  if (cached) {
+    // v2.5.9: any cached snapshot (incl. disk-hydrated) answers instantly; refresh in the background.
+    // presentSnapshot marks it stale and drops ticks once it is older than LIVE_MAX_AGE_MS,
+    // so an hours-old snapshot is never served as live.
     void refresh(token).catch(() => undefined);
     return presentSnapshot(cached, now);
   }
-  // Cached snapshot is older than LIVE_MAX_AGE_MS (e.g. hours-old after idle): never serve it.
-  // Wait for a refresh, but keep the Render cold-start cap of 3.5 s; on timeout/failure answer empty + stale.
+  // Cold start with no snapshot at all: wait briefly (v2.5.9 fast cold start, under Render's 5 s health cap).
   const pending = refresh(token);
-  pending.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const fallback = new Promise<FastSnapshot>((resolve) => {
-    timer = setTimeout(() => resolve({ at: cached ? cached.at : Date.now(), source: cached ? cached.source : "espn", ticks: [], stale: true }), 3_500);
-  });
-  try {
-    return presentSnapshot(await Promise.race([pending, fallback]), Date.now());
-  } catch {
-    return { at: cached ? cached.at : Date.now(), source: cached ? cached.source : "espn", ticks: [], stale: true };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  const winner = await Promise.race([
+    pending.then((snapshot) => presentSnapshot(snapshot)).catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), FAST_COLD_WAIT_MS)),
+  ]);
+  if (winner) return winner;
+  const late = snapshots.get(key);
+  if (late) return presentSnapshot(late);
+  return { at: Date.now(), source: "pending", ticks: [], stale: true };
 }
 
 export function diffTicks(previous: LiveTick[], next: LiveTick[]): LiveTick[] {

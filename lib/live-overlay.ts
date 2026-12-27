@@ -1,8 +1,9 @@
-import { ensureInplayMatches, settleLiveMatch } from "./bets-football";
+import { collapseBetsFixtures, ensureInplayMatches, settleLiveMatch } from "./bets-football";
 import { canonicalLeagueLabel } from "./league-labels";
 import { colorForLeague } from "./leagues";
-import { getLiveFast, peekLiveMatches } from "./live-fast";
+import { getLiveFast, peekLiveFast, peekLiveMatches } from "./live-fast";
 import { freshLiveTicks } from "./live-fresh";
+import { guardFootballBoard } from "./live-guard";
 import { applyLiveTicks, tickMatches } from "./live-ticks";
 import { formatSingaporeDate, formatSingaporeTime, singaporeDateOf } from "./time";
 import type { LiveTick, Match, ScoreboardPayload } from "./types";
@@ -70,25 +71,31 @@ function matchFromTick(tick: LiveTick, date: string): Match {
 
 export async function overlayTodayLive(payload: ScoreboardPayload, token: string, date: string): Promise<ScoreboardPayload> {
   if (date !== formatSingaporeDate() || payload.sport && payload.sport !== "football") return payload;
-  let ticks: LiveTick[] = [];
-  let liveMatches: Match[] = [];
-  try {
-    const snapshot = await Promise.race([
-      getLiveFast(token),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-    ]);
-    if (snapshot && !snapshot.stale) ticks = freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString());
-    liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
-  } catch {
-    liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
+  void getLiveFast(token).catch(() => undefined);
+  const snapshot = peekLiveFast(token);
+  const ticks = snapshot && !snapshot.stale ? freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString()) : [];
+  const liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
+  let matches = payload.matches;
+  let changed = false;
+  if (ticks.length) {
+    const next = applyLiveTicks(matches, ticks);
+    if (next !== matches) {
+      matches = next;
+      changed = true;
+    }
   }
-  let matches = ticks.length ? applyLiveTicks(payload.matches, ticks) : payload.matches;
-  if (liveMatches.length) matches = ensureInplayMatches(matches, liveMatches.map((match) => localizeMatchNames(settleLiveMatch(match))));
+  if (liveMatches.length) {
+    matches = ensureInplayMatches(matches, liveMatches.map((match) => localizeMatchNames(settleLiveMatch(match))));
+    changed = true;
+  }
   const missing = ticks.filter((tick) => !matches.some((match) => tickMatches(match, tick) || match.id === tick.id));
   if (missing.length) {
     matches = ensureInplayMatches(matches, missing.map((tick) => matchFromTick(tick, date)));
+    changed = true;
   }
-  matches = matches.map((match) => localizeMatchNames(settleLiveMatch(match)));
+  if (changed) {
+    matches = guardFootballBoard(collapseBetsFixtures(matches.map((match) => settleLiveMatch(match))), date);
+  }
   return {
     ...payload,
     matches,

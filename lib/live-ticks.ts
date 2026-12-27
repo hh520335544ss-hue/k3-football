@@ -1,3 +1,4 @@
+import { aliasTeamsMatch } from "./fixture-alias";
 import { gendersAgree, matchGenderLabels, teamNamesMatch } from "./fixture-match";
 import type { LiveTick, Match } from "./types";
 
@@ -25,7 +26,8 @@ function tickNameHit(left: string, right: string): boolean {
   if (!a || !b || a.length < 2 || b.length < 2) return false;
   if (a === b) return true;
   if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
-  return teamNamesMatch(left, right);
+  if (aliasTeamsMatch(left, right)) return true;
+  return teamNamesMatch(left, right, true);
 }
 
 export function tickMatches(match: Match, tick: LiveTick): boolean {
@@ -60,6 +62,7 @@ function unifiedStatus(minute: string, statusText: string): string {
 function fresherMinute(match: Match, tick: LiveTick): string {
   const next = tick.minute || match.minute;
   if (!next) return match.minute;
+  if (match.state === "post") return match.minute;
   if (tick.state !== "in" || match.state !== "in") return next;
   if (/中场|HT|中断|腰斩|暂停|完场/.test(next) || /中场|HT/.test(match.minute || "")) return next;
   return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
@@ -100,7 +103,7 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
   let changed = false;
   const next = matches.map((match) => {
     const tick = ticks.find((item) => tickMatches(match, item));
-    if (!tick || match.state === "other") return match;
+    if (!tick || match.state === "other" || match.state === "post") return match;
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (sameTickView(match, tick)) return match;
     changed = true;
