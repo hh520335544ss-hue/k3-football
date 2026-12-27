@@ -44,6 +44,7 @@ import {
 import { playCornerChime, playGoalWhistle, playRedCardChime, playStrongRedAlert, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
 import { loadWatchAlerts } from "@/lib/watch-alerts";
 import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, instantSection, isHotMatch, pinStarredFirst } from "@/lib/heat";
+import { freshLiveTicks, isFreshLiveStamp, withoutStaleLive } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
 import type {
@@ -461,8 +462,10 @@ export function FootballApp() {
           const json = await safeFetchJson<ScoreboardPayload>(`/api/matches?${params}`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新，已保留上次内容");
           if (!json.ok) throw new Error(json.error || "比分暂时无法刷新，已保留上次内容");
           if (seq !== refreshSeq.current) return;
-          const mergedBoard = mergeBoardKeepingFreshTicks(payloadRef.current, json, syncedAt.current);
-          const liveMatches = lastTicks.current.length ? applyLiveTicks(mergedBoard.matches, lastTicks.current) : mergedBoard.matches;
+          const trusted = withoutStaleLive(json);
+          const mergedBoard = mergeBoardKeepingFreshTicks(payloadRef.current, trusted, syncedAt.current);
+          const freshTicks = freshLiveTicks(lastTicks.current);
+          const liveMatches = freshTicks.length ? applyLiveTicks(mergedBoard.matches, freshTicks) : mergedBoard.matches;
           const liveBoard = { ...mergedBoard, matches: liveMatches, liveCount: liveMatches.filter((match) => match.state === "in").length };
           rememberBoard(boardCacheKey(date, boardSport), liveBoard);
           rememberMatches(liveBoard.matches);
@@ -477,8 +480,8 @@ export function FootballApp() {
           const extras = refreshExtras
             ? await Promise.all(extraDates.map(async (day) => {
               const extraJson = await safeFetchJson<ScoreboardPayload>(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新");
-              if (extraJson.ok) rememberBoard(boardCacheKey(day, "football"), extraJson);
-              return extraJson.ok ? extraJson.matches : [];
+              if (extraJson.ok) rememberBoard(boardCacheKey(day, "football"), withoutStaleLive(extraJson));
+              return extraJson.ok ? withoutStaleLive(extraJson).matches : [];
             }))
             : [];
           if (seq !== refreshSeq.current) return;
@@ -574,12 +577,28 @@ export function FootballApp() {
   useEffect(() => {
     const cached = readBoard(boardCacheKey(date, sport));
     if (cached) {
-      setPayload(cached);
+      setPayload(withoutStaleLive(cached));
       setLoading(false);
       return;
     }
     setLoading(true);
   }, [date, sport]);
+
+  useEffect(() => {
+    if (!payload?.fetchedAt) return;
+    const hasLive = payload.matches.some((match) => match.state === "in");
+    if (!hasLive) return;
+    if (payload.stale || !isFreshLiveStamp(payload.fetchedAt)) {
+      setPayload(withoutStaleLive(payload));
+      return;
+    }
+    const age = Date.now() - Date.parse(payload.fetchedAt);
+    const wait = Math.max(500, 90_000 - (Number.isFinite(age) ? age : 90_000) + 50);
+    const timer = window.setTimeout(() => {
+      setPayload((prev) => (prev ? withoutStaleLive(prev) : prev));
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [payload]);
 
   const matches = useMemo(() => {
     const real = (payload?.sport && payload.sport !== sport) || (payload?.date && payload.date !== date) ? [] : payload?.matches || [];
@@ -785,16 +804,18 @@ export function FootballApp() {
       pendingTicks.current = [];
       if (batch.length) apply(batch);
     };
-    const queueTicks = (ticks: LiveTick[]) => {
-      if (!ticks.length || closed) return;
+    const queueTicks = (ticks: LiveTick[], fetchedAt?: string) => {
+      const fresh = freshLiveTicks(ticks, fetchedAt);
+      if (!fresh.length || closed) return;
+      ticks = fresh;
       pendingTicks.current = mergeTickBatch(pendingTicks.current, ticks);
       if (tickFlush.current != null) return;
       tickFlush.current = window.requestAnimationFrame(flushTicks);
     };
     const poll = async () => {
       try {
-        const json = await safeFetchJson<{ ok?: boolean; ticks?: LiveTick[] }>("/api/live-fast", { cache: "no-store", headers }, "即时比分暂时无法刷新");
-        if (!closed && json.ok) queueTicks(json.ticks || []);
+        const json = await safeFetchJson<{ ok?: boolean; ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean }>("/api/live-fast", { cache: "no-store", headers }, "即时比分暂时无法刷新");
+        if (!closed && json.ok && !json.stale) queueTicks(json.ticks || [], json.fetchedAt);
       } catch {
         /* keep the last scoreboard */
       }
@@ -817,16 +838,16 @@ export function FootballApp() {
       source = new EventSource("/api/live-stream");
       source.addEventListener("snapshot", (event) => {
         try {
-          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[] };
-          queueTicks(json.ticks || []);
+          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean };
+          if (!json.stale) queueTicks(json.ticks || [], json.fetchedAt);
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }
       });
       source.addEventListener("diff", (event) => {
         try {
-          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[] };
-          queueTicks(json.ticks || []);
+          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean };
+          if (!json.stale) queueTicks(json.ticks || [], json.fetchedAt);
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }

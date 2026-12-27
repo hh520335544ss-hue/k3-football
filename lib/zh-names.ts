@@ -35,6 +35,9 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "cardiff met university": "卡迪夫都会大学",
   "dong nai city": "平福",
   "binh phuoc": "平福",
+  "south united": "南联",
+  japan: "日本",
+  uzbekistan: "乌兹别克斯坦",
   "chiangrai united": "清莱联",
   "rayong fc": "罗勇",
   "far rabat": "拉巴特皇家武装",
@@ -217,6 +220,49 @@ const TEAM_ZH_RAW: Record<string, string> = {
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
+
+const COUNTRY_TEAM_ZH: Record<string, string> = {
+  japan: "日本",
+  uzbekistan: "乌兹别克斯坦",
+  "south korea": "韩国",
+  korea: "韩国",
+  china: "中国",
+  "saudi arabia": "沙特",
+  australia: "澳大利亚",
+  thailand: "泰国",
+  vietnam: "越南",
+  indonesia: "印尼",
+  malaysia: "马来西亚",
+  india: "印度",
+  iran: "伊朗",
+  iraq: "伊拉克",
+  qatar: "卡塔尔",
+  "united arab emirates": "阿联酋",
+  uae: "阿联酋",
+  england: "英格兰",
+  scotland: "苏格兰",
+  wales: "威尔士",
+  "northern ireland": "北爱尔兰",
+  ireland: "爱尔兰",
+  france: "法国",
+  germany: "德国",
+  spain: "西班牙",
+  italy: "意大利",
+  portugal: "葡萄牙",
+  netherlands: "荷兰",
+  belgium: "比利时",
+  brazil: "巴西",
+  argentina: "阿根廷",
+  mexico: "墨西哥",
+  usa: "美国",
+  "united states": "美国",
+  canada: "加拿大",
+  nigeria: "尼日利亚",
+  ghana: "加纳",
+  morocco: "摩洛哥",
+  egypt: "埃及",
+  "south africa": "南非",
+};
 const LIVE_NAME_ZH = new Map<string, string>();
 
 export function rememberTeamNamePair(english: string, chinese: string): void {
@@ -416,10 +462,11 @@ export function localizeTeamName(english: string, chinese = ""): string {
   const marks = squadMarks(english || source);
   const mapped = TEAM_ZH.get(keyOf(english))
     || TEAM_ZH.get(keyOf(source))
-    || (marks.base ? TEAM_ZH.get(keyOf(marks.base)) : "");
+    || (marks.base ? TEAM_ZH.get(keyOf(marks.base)) : "")
+    || (marks.base ? COUNTRY_TEAM_ZH[marks.base.toLowerCase()] : "");
   if (mapped) return withSquadMarks(mapped, marks);
-  const dictionarySource = english || marks.base || source;
-  const dictionary = [teamNameZh(dictionarySource), marks.base ? teamNameZh(marks.base) : ""]
+  const dictionarySource = marks.base || english || source;
+  const dictionary = [marks.base ? teamNameZh(marks.base) : "", teamNameZh(dictionarySource)]
     .find((name) => name && name !== dictionarySource && name !== marks.base && /[\u4e00-\u9fff]/.test(name) && !/[A-Za-z]{3,}/.test(name))
     || "";
   if (dictionary) {

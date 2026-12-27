@@ -3,6 +3,7 @@ import { loadEspnMatchExtras, photoForName } from "./espn-commentary";
 import { colorForLeague } from "./leagues";
 import { teamNameZh } from "./teams-zh";
 import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-names";
+import { championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels } from "./fixture-match";
@@ -214,6 +215,11 @@ const LEAGUE_RULES: Array<{ country?: RegExp; league: RegExp; zh: string }> = [
   { country: /india|印度/i, league: /super league/i, zh: "印超" },
   { country: /china|中国/i, league: /super league/i, zh: "中超" },
   { country: /malaysia|马来西亚/i, league: /super league/i, zh: "马来超" },
+  { league: /afc.*champions league elite|champions league elite/i, zh: "亚冠精英" },
+  { league: /afc.*champions league two|champions league two/i, zh: "亚冠二级" },
+  { league: /afc.*champions league/i, zh: "亚冠" },
+  { league: /caf.*champions league/i, zh: "非冠" },
+  { league: /concacaf.*champions/i, zh: "中北美冠" },
   { league: /champions league/i, zh: "欧冠" },
   { league: /europa league/i, zh: "欧联" },
   { league: /conference league/i, zh: "欧协联" },
@@ -434,6 +440,10 @@ function basketGroupSuffix(league: string): string {
 
 export function leagueNameZh(country: string, league: string, sport: SportId): string {
   const blob = `${country} ${league}`;
+  if (sport === "football") {
+    const continental = championsLeagueZh(blob);
+    if (continental) return continental;
+  }
   if (sport === "basketball") {
     if (/nba|美职篮/i.test(blob)) return "美职篮";
     if (/ABA League|亚得里亚/i.test(blob)) return "亚海联";

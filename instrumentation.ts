@@ -3,6 +3,9 @@ export async function register() {
   const { sql } = await import("@/lib/db");
   await sql("select 1");
   if (process.env.npm_lifecycle_event !== "build" && process.env.NEXT_PHASE !== "phase-production-build") {
+    const { startFootballWarmup } = await import("@/lib/board-warm");
+    const { loadAutoFootballBoard } = await import("@/lib/football-board");
+    startFootballWarmup((date, betsToken, footballKey) => loadAutoFootballBoard({ date, tab: "", betsToken, footballKey }));
     setTimeout(() => void warmBoard().catch(() => undefined), 1500);
   }
 }

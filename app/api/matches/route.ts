@@ -1,11 +1,8 @@
-import { betsCoolingDown } from "@/lib/bets-client";
-import { ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "@/lib/bets-football";
 import { loadApiFootball, serverApiFootballKey } from "@/lib/api-football";
 import { loadScoreboard } from "@/lib/espn";
-import { loadLiveScoreBoard, mergeBoards } from "@/lib/livescore";
-import { enrichFootballRanks } from "@/lib/analysis";
-import { enrichFootballStats } from "@/lib/match-stats";
-import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets } from "@/lib/market";
+import { loadAutoFootballBoard } from "@/lib/football-board";
+import { settleLiveMatch } from "@/lib/bets-football";
+import { attachMarkets } from "@/lib/market";
 import { loadSportBoard, loadSportBoardNearby } from "@/lib/multisport";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { formatSingaporeDate, isValidYmd } from "@/lib/time";
@@ -18,6 +15,9 @@ import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
 import { guardFootballBoard } from "@/lib/live-guard";
 import { boardCacheKey, loadBoardSwr } from "@/lib/board-swr";
+import { withoutStaleLive } from "@/lib/live-fresh";
+import { enrichFootballRanks } from "@/lib/analysis";
+import { enrichFootballStats } from "@/lib/match-stats";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -199,65 +199,14 @@ async function loadMatches(request: Request) {
       tab,
       provider,
       tokenHint,
-    }), async () => {
-      const includeLive = dateParam === today;
-      const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
-        betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]),
-        loadLiveScoreBoard("soccer", dateParam, includeLive),
-        loadScoreboard(dateParam, includeLive),
-      ]);
-      const keptBets = betsToken ? lastBetsFootballBoard(dateParam, betsToken) : [];
-      const betsMatches = betsResult.status === "fulfilled" && betsResult.value.length
-        ? betsResult.value
-        : keptBets;
-      const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : [];
-      const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : [];
-      if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
-        throw new Error("live source unreachable");
-      }
-      const freeMerged = mergeBoards(liveScoreMatches, espnMatches);
-      const merged = betsMatches.length ? mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
-      const withInplay = betsMatches.length
-        ? ensureInplayMatches(merged, betsMatches.filter((match) => match.state === "in"))
-        : merged;
-      const localized = withInplay.map((match) => localizeMatchNames(settleLiveMatch(match)));
-      const withEspnOdds = await attachEspnOdds(localized, dateParam);
-      const withMarkets = await attachMarkets(withEspnOdds, {
-        sport: "football",
-        date: dateParam,
-        betsToken: personalBets || hostedBets,
-        apiFootballKey: personalFootball || hostedFootball,
-      });
-      const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
-      const guarded = guardFootballBoard(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken), dateParam);
-      const matches = guarded;
-      rememberMatchIds(matches);
-      rememberMatchIds(localized);
-      rememberMatchSnapshots(matches);
-      rememberMatchSnapshots(localized);
-      const warning = [
-        betsToken && !betsMatches.length && (betsResult.status === "rejected" || betsCoolingDown()) ? "足球实时源暂时不可用，已回退公开赛程" : "",
-        betsToken && betsResult.status === "fulfilled" && !betsMatches.length ? "本页暂无实时场次，已显示公开赛程" : "",
-        liveScoreResult.status === "rejected" ? "全球即时源暂时不可用，已显示公开场次" : "",
-        espnResult.status === "rejected" ? "公开补充源暂时不可用" : espnResult.status === "fulfilled" ? espnResult.value.warning || "" : "",
-      ].filter(Boolean).join("；") || undefined;
-      return {
-        ok: true,
-        source: betsMatches.length ? "betsapi" : liveScoreMatches.length ? "livescore" : "espn",
-        sourceLabel: betsMatches.length
-          ? "足球实时源 + 全球公开赛程"
-          : liveScoreMatches.length ? "免费公开源 · 全球足球" : "免费公开源 · 主流联赛",
-        date: dateParam,
-        timezone: "Asia/Singapore",
-        fetchedAt,
-        cached: false,
-        liveCount: matches.filter((match) => match.state === "in").length,
-        matches,
-        warning,
-        sport: "football",
-      } satisfies ScoreboardPayload;
-    });
-    return liveJson(payload);
+    }), () => loadAutoFootballBoard({
+      date: dateParam,
+      tab,
+      betsToken,
+      footballKey: personalFootball || hostedFootball,
+      fetchedAt,
+    }));
+    return liveJson(withoutStaleLive(payload));
   } catch (error) {
     if (sportParam === "football" && provider !== "espn" && hostedFootball) {
       try {

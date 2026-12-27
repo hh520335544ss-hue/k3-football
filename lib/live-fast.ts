@@ -2,6 +2,7 @@ import { loadBetsInplay } from "./bets-football";
 import { teamNamesMatch } from "./fixture-match";
 import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
+import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
 import type { LiveTick, Match } from "./types";
 
 type Json = Record<string, unknown>;
@@ -13,6 +14,7 @@ interface FastSnapshot {
   at: number;
   source: string;
   ticks: LiveTick[];
+  stale?: boolean;
 }
 
 const snapshots = new Map<string, FastSnapshot>();
@@ -264,25 +266,34 @@ async function refresh(token: string): Promise<FastSnapshot> {
   return job;
 }
 
+function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot {
+  const ticks = freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now);
+  return { ...snapshot, ticks, stale: now - snapshot.at > LIVE_MAX_AGE_MS };
+}
+
 export async function getLiveFast(token = ""): Promise<FastSnapshot> {
   const key = token ? `bets:${token.slice(-6)}` : "free";
   const cached = snapshots.get(key);
-  if (cached && Date.now() - cached.at < FAST_TTL_MS) return cached;
-  if (cached) {
-    // Stale-while-revalidate: answer instantly from the last snapshot and refresh in the background.
+  const now = Date.now();
+  if (cached && now - cached.at < FAST_TTL_MS) return presentSnapshot(cached, now);
+  if (cached && now - cached.at <= LIVE_MAX_AGE_MS) {
+    // Stale-while-revalidate within the 90 s freshness window: answer instantly and refresh in the background.
     // Render's health check hits this route and restarts the instance if it takes over 5 s.
     void refresh(token).catch(() => undefined);
-    return cached;
+    return presentSnapshot(cached, now);
   }
-  // Cold start: never block longer than 3.5 s; the refresh keeps running and fills the cache.
+  // Cached snapshot is older than LIVE_MAX_AGE_MS (e.g. hours-old after idle): never serve it.
+  // Wait for a refresh, but keep the Render cold-start cap of 3.5 s; on timeout/failure answer empty + stale.
   const pending = refresh(token);
   pending.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fallback = new Promise<FastSnapshot>((resolve) => {
-    timer = setTimeout(() => resolve({ at: Date.now(), source: "espn", ticks: [] }), 3_500);
+    timer = setTimeout(() => resolve({ at: cached ? cached.at : Date.now(), source: cached ? cached.source : "espn", ticks: [], stale: true }), 3_500);
   });
   try {
-    return await Promise.race([pending, fallback]);
+    return presentSnapshot(await Promise.race([pending, fallback]), Date.now());
+  } catch {
+    return { at: cached ? cached.at : Date.now(), source: cached ? cached.source : "espn", ticks: [], stale: true };
   } finally {
     if (timer) clearTimeout(timer);
   }

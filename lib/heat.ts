@@ -22,7 +22,7 @@ const RULES: HeatRule[] = [
   { tier: 1, score: 98, zh: ["美洲杯"], slugs: ["conmebol.america"], pattern: /copa america|美洲杯/i, country: /conmebol|美洲|南美|美洲杯/i, reject: /女|青年|u-?\d/i },
   { tier: 1, score: 98, zh: ["亚洲杯"], slugs: ["afc.asian.cup"], pattern: /asian cup|亚洲杯/i, country: /afc|亚洲|亚洲杯/i, reject: /女|青年|u-?\d|预选/i },
   { tier: 1, score: 98, zh: ["非洲杯"], slugs: ["caf.nations"], pattern: /africa cup|非洲杯|afcon/i, country: /caf|非洲|非洲杯/i, reject: /女|青年|u-?\d|预选/i },
-  { tier: 1, score: 96, zh: ["欧冠"], slugs: ["uefa.champions"], pattern: /champions league|欧冠/i, country: /uefa|欧洲|欧冠/i, reject: /女|青年|u-?\d|篮球|资格|afc|亚冠|篮冠|grp\./i },
+  { tier: 1, score: 96, zh: ["欧冠"], slugs: ["uefa.champions"], pattern: /champions league|欧冠/i, country: /uefa|欧洲|欧冠/i, reject: /女|青年|u-?\d|篮球|资格|afc|亚冠|非冠|中北美|caf|concacaf|篮冠|grp\./i },
   { tier: 1, score: 94, zh: ["英超"], slugs: ["eng.1"], pattern: /english premier league|英格兰超级|英超/i, country: /英格兰|england|英超/i, reject: /女|青年|u-?\d|championship|英冠|伊拉克|iraq|埃及|egypt|印度|india|俄罗斯|russia|乌克兰|ukraine|苏格兰|scotland|威尔士|wales/i },
   { tier: 1, score: 93, zh: ["美职篮", "NBA"], slugs: ["nba"], pattern: /\bnba\b|美职篮/i, country: /nba|美职篮|美国|usa|united states/i, reject: /女|发展|g league|夏季/i },
   { tier: 1, score: 92, zh: ["西甲"], slugs: ["esp.1"], pattern: /laliga|la liga|西甲/i, country: /西班牙|spain|西甲/i, reject: /女|青年|u-?\d|laliga 2|西乙/i },

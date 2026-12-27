@@ -1,4 +1,5 @@
 import { cacheGet, cacheSet } from "./cache";
+import { championsLeagueZh } from "./league-labels";
 import { shortLeagueTag } from "./leagues";
 import { leagueNameZh, loadLiveScoreBoard } from "./livescore";
 import { loadStandings } from "./standings";
@@ -190,6 +191,8 @@ function competitionZh(raw: string): string {
   if (/premier league|英超/i.test(text) && /egypt|埃及/i.test(text)) return "埃及超";
   if (/fa cup|足总杯/i.test(text)) return "足总杯";
   if (/league cup|联赛杯/i.test(text)) return "联赛杯";
+  const continental = championsLeagueZh(text);
+  if (continental) return continental;
   if (/champions league|欧冠/i.test(text)) return "欧冠";
   if (/europa league|欧联/i.test(text)) return "欧联";
   const tag = shortLeagueTag(text, text);

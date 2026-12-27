@@ -95,6 +95,7 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
   const next = matches.map((match) => {
     const tick = ticks.find((item) => tickMatches(match, item));
     if (!tick || match.state === "other") return match;
+    if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (sameTickView(match, tick)) return match;
     changed = true;
     const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");

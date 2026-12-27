@@ -1,3 +1,4 @@
+import { championsLeagueZh } from "./league-labels";
 import { polishLeagueName } from "./league-polish";
 import { isEnglandPremier } from "./zh-names";
 
@@ -108,6 +109,9 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
   [/super lig|土超/i, "土超"],
   [/saudi|沙特/i, "沙特联"],
   [/indian super|印超/i, "印超"],
+  [/afc.*champions|亚冠/i, "亚冠"],
+  [/caf.*champions|非冠/i, "非冠"],
+  [/concacaf.*champions|中北美冠/i, "中北美冠"],
   [/champions league|欧冠/i, "欧冠"],
   [/europa league|欧联/i, "欧联"],
   [/eliteserien|norwegian|挪超/i, "挪超"],
@@ -117,6 +121,8 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
 ];
 
 export function shortLeagueTag(nameZh: string, name = ""): string {
+  const continental = championsLeagueZh(`${nameZh} ${name}`);
+  if (continental) return continental;
   const polished = polishLeagueName(nameZh, name);
   const zh = (polished || nameZh || "").trim();
   if (zh === "FIBA欧洲杯") return "FIBA欧杯";

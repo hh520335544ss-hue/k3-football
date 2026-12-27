@@ -1883,6 +1883,27 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
       <span className="form-capsules">
         {form.results.slice(0, 10).map((result, index) => <i key={`${title}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
       </span>
+      {form.matches.length ? (
+        <div className="form-spark" aria-label={`${title} 近${Math.min(6, form.matches.length)}场进失球`}>
+          {form.matches.slice(0, 6).map((row, index) => {
+            const homeSide = row.homeZh === form.nameZh;
+            const scored = homeSide ? row.homeScore : row.awayScore;
+            const conceded = homeSide ? row.awayScore : row.homeScore;
+            const peak = Math.max(scored, conceded, 1);
+            const result = row.result || (scored > conceded ? "胜" : scored < conceded ? "负" : "平");
+            return (
+              <span className="form-spark-col" key={`${title}-${row.date}-${index}`}>
+                <i className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>
+                <span className="form-spark-bars">
+                  <b className="for" style={{ height: `${(scored / peak) * 100}%` }} title={`进 ${scored}`} />
+                  <b className="against" style={{ height: `${(conceded / peak) * 100}%` }} title={`失 ${conceded}`} />
+                </span>
+                <em>{scored}-{conceded}</em>
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
       <p className="analysis-summary">近{played}场 · 胜率 {Math.round((form.wins / played) * 100)}%</p>
       <p className="analysis-summary">场均进 { (goals.scored / played).toFixed(1) } · 失 { (goals.conceded / played).toFixed(1) }</p>
     </div>

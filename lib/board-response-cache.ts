@@ -1,5 +1,8 @@
 // Stale-while-revalidate cache for whole /api/matches JSON responses.
 // Fresh (< FRESH_MS): serve cached. Stale (< STALE_MS): serve cached and refresh in background.
+import { LIVE_MAX_AGE_MS, withoutStaleLive } from "./live-fresh";
+import type { ScoreboardPayload } from "./types";
+
 type Entry = { at: number; status: number; body: string; refreshing?: boolean };
 
 const FRESH_MS = 45_000;
@@ -9,6 +12,19 @@ const MAX_ENTRIES = 80;
 const g = globalThis as unknown as { boardResponseCache?: Map<string, Entry>; boardResponseInflight?: Map<string, Promise<Response>> };
 const store = (g.boardResponseCache ??= new Map<string, Entry>());
 const inflight = (g.boardResponseInflight ??= new Map<string, Promise<Response>>());
+
+// A cached body older than LIVE_MAX_AGE_MS must not replay hours-old "in" matches:
+// drop untrusted live rows (and mark stale) the same way /api/matches does for its own cache.
+function guardBody(body: string, age: number): string {
+  if (age <= LIVE_MAX_AGE_MS) return body;
+  try {
+    const parsed = JSON.parse(body) as ScoreboardPayload;
+    if (!parsed || !Array.isArray(parsed.matches)) return body;
+    return JSON.stringify(withoutStaleLive(parsed));
+  } catch {
+    return body;
+  }
+}
 
 function reply(body: string, status: number, state: string): Response {
   return new Response(body, {
@@ -48,14 +64,14 @@ export async function withBoardCache(key: string, loader: () => Promise<Response
   if (hit && age < FRESH_MS) return reply(hit.body, hit.status, "fresh");
   if (hit && age < STALE_MS) {
     void compute(key, loader).catch(() => undefined);
-    return reply(hit.body, hit.status, "stale");
+    return reply(guardBody(hit.body, age), hit.status, "stale");
   }
   try {
     const res = await compute(key, loader);
     res.headers.set("X-Board-Cache", "miss");
     return res;
   } catch (error) {
-    if (hit) return reply(hit.body, hit.status, "stale-error");
+    if (hit) return reply(guardBody(hit.body, age), hit.status, "stale-error");
     throw error;
   }
 }

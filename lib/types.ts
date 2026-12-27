@@ -266,6 +266,7 @@ export interface ScoreboardPayload {
   timezone: string;
   fetchedAt: string;
   cached: boolean;
+  stale?: boolean;
   liveCount: number;
   matches: Match[];
   warning?: string;

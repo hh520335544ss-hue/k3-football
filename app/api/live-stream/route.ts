@@ -41,10 +41,12 @@ export async function GET(request: Request) {
       stop = watchLiveFast(token, (snapshot) => {
         const changed = previous.length ? diffTicks(previous, snapshot.ticks) : snapshot.ticks;
         previous = snapshot.ticks;
+        const stale = Boolean(snapshot.stale);
         send(previous.length && changed.length !== snapshot.ticks.length ? "diff" : "snapshot", {
           source: snapshot.source,
           fetchedAt: new Date(snapshot.at).toISOString(),
-          ticks: changed,
+          stale,
+          ticks: stale ? [] : changed,
         });
       });
       heartbeat = setInterval(() => {

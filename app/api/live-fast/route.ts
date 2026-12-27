@@ -1,4 +1,5 @@
 import { getLiveFast } from "@/lib/live-fast";
+import { freshLiveTicks, isFreshLiveStamp } from "@/lib/live-fresh";
 import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 
@@ -21,13 +22,17 @@ export async function GET(request: Request) {
   }
   try {
     const snapshot = await getLiveFast(await tokenFrom(request));
-    rememberMatchIds(snapshot.ticks);
+    const fetchedAt = new Date(snapshot.at).toISOString();
+    const stale = Boolean(snapshot.stale) || !isFreshLiveStamp(fetchedAt);
+    const ticks = stale ? [] : freshLiveTicks(snapshot.ticks, fetchedAt);
+    rememberMatchIds(ticks);
     return Response.json(
       {
         ok: true,
         source: snapshot.source,
-        fetchedAt: new Date(snapshot.at).toISOString(),
-        ticks: snapshot.ticks,
+        fetchedAt,
+        stale,
+        ticks,
       },
       { headers: LIVE_HEADERS },
     );

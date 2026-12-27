@@ -1,6 +1,14 @@
+import { championsLeagueZh } from "./league-labels";
+
 export function polishLeagueName(nameZh: string, source = "", sport = ""): string {
   const zh = (nameZh || "").trim();
   const blob = `${zh} ${source}`.trim();
+  if (sport !== "basketball") {
+    const continental = championsLeagueZh(`${source} ${zh}`);
+    if (continental && (zh === "欧冠" || zh === "联赛" || !zh || /champions league/i.test(zh) || continental !== "欧冠")) {
+      if (continental !== "欧冠" || zh === "欧冠" || /uefa|欧洲|champions league/i.test(blob)) return continental;
+    }
+  }
   const basketball = sport === "basketball"
     || /^(日赛|土赛|德赛|立陶宛赛|芬兰赛|西赛|奥地利赛|大不列颠赛|哈萨克斯坦赛|亚得里亚海赛|意篮甲|日篮B1|土篮超|德篮甲|立陶甲|芬篮甲|西篮甲|西篮乙|奥篮超|英篮超|哈萨克篮|亚海联)$/.test(zh)
     || /B\.?\s*League|\bBBL\b|\bBSL\b|\bLKL\b|Korisliiga|ABA League|\bSLB\b|Primera FEB|篮球/i.test(blob);

@@ -1,5 +1,6 @@
 import { betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
+import { championsLeagueZh } from "./league-labels";
 import { colorForLeague, shortLeagueTag } from "./leagues";
 import { leagueNameZh } from "./livescore";
 import { teamNameZh } from "./teams-zh";
@@ -283,6 +284,8 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
 }
 
 function footballLeagueZh(leagueName: string, chinese = "", cc = ""): string {
+  const continental = championsLeagueZh(`${leagueName} ${chinese} ${cc}`);
+  if (continental) return continental;
   const canonical = canonicalFootballLeague(leagueName, cc);
   if (canonical) return canonical;
   const countryCode = countryFromCode(cc);
@@ -810,14 +813,15 @@ export async function loadBetsInplay(token: string): Promise<Match[]> {
     return stamp(cached.rows, cached.at);
   }
   const path = "/v3/events/inplay?sport_id=1&skip_esports=1";
-  if (betsCoolingDown() && cached?.rows.length) {
+  const cacheUsable = Boolean(cached?.rows.length && Date.now() - (cached?.at || 0) <= 90_000);
+  if (betsCoolingDown() && cacheUsable && cached) {
     return stamp(cached.rows, cached.at);
   }
   let incoming: Json[] = [];
   try {
     incoming = (await localizedRows(path, token, 60_000)).rows;
   } catch (error) {
-    if (cached?.rows.length) {
+    if (cacheUsable && cached) {
       return stamp(cached.rows, cached.at);
     }
     throw error;
