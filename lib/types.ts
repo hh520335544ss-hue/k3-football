@@ -346,6 +346,8 @@ export interface LiveTick {
   id: string;
   homeName: string;
   awayName: string;
+  homeNameZh?: string;
+  awayNameZh?: string;
   homeScore: number | null;
   awayScore: number | null;
   minute: string;

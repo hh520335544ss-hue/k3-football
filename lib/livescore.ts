@@ -3,7 +3,7 @@ import { loadEspnMatchExtras, photoForName } from "./espn-commentary";
 import { colorForLeague } from "./leagues";
 import { teamNameZh } from "./teams-zh";
 import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-names";
-import { championsLeagueZh } from "./league-labels";
+import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels } from "./fixture-match";
@@ -443,6 +443,8 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   if (sport === "football") {
     const continental = championsLeagueZh(blob);
     if (continental) return continental;
+    const labeled = canonicalLeagueLabel(blob);
+    if (labeled) return labeled;
   }
   if (sport === "basketball") {
     if (/nba|美职篮/i.test(blob)) return "美职篮";

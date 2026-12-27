@@ -15,6 +15,7 @@ import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
 import { guardFootballBoard } from "@/lib/live-guard";
 import { boardCacheKey, loadBoardSwr } from "@/lib/board-swr";
+import { overlayTodayLive } from "@/lib/live-overlay";
 import { withoutStaleLive } from "@/lib/live-fresh";
 import { enrichFootballRanks } from "@/lib/analysis";
 import { enrichFootballStats } from "@/lib/match-stats";
@@ -59,7 +60,32 @@ export async function GET(request: Request) {
   if (personal) return loadMatches(request);
   const url = new URL(request.url);
   const key = [...url.searchParams.entries()].sort().map(([k, v]) => `${k}=${v}`).join("&");
-  return withBoardCache(key, () => loadMatches(request));
+  const sport = url.searchParams.get("sport") || "football";
+  const date = url.searchParams.get("date") || formatSingaporeDate();
+  const todayBoard = sport === "football" && date === formatSingaporeDate();
+  const cached = await withBoardCache(key, () => loadMatches(request), { todayBoard });
+  // A cached body may predate the latest live-fast snapshot: re-apply the live overlay on the way out
+  // so every live tick shows up in today's /api/matches with state "in".
+  if (!todayBoard || cached.status !== 200) return cached;
+  return overlayCachedBoard(cached, hostedBetsTokenForOverlay(request));
+}
+
+function hostedBetsTokenForOverlay(request: Request): string {
+  return headerKey(request, "x-betsapi-token") || process.env.BETSAPI_TOKEN?.trim() || "";
+}
+
+async function overlayCachedBoard(response: Response, betsToken: string): Promise<Response> {
+  try {
+    const payload = (await response.clone().json()) as ScoreboardPayload;
+    if (!payload || payload.ok === false || !Array.isArray(payload.matches)) return response;
+    const today = formatSingaporeDate();
+    const liveBoard = await overlayTodayLive(payload, betsToken, today);
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return Response.json(liveBoard, { status: 200, headers });
+  } catch {
+    return response;
+  }
 }
 
 async function loadMatches(request: Request) {
@@ -206,7 +232,9 @@ async function loadMatches(request: Request) {
       footballKey: personalFootball || hostedFootball,
       fetchedAt,
     }));
-    return liveJson(withoutStaleLive(payload));
+    const marked = withoutStaleLive(payload);
+    const liveBoard = dateParam === today ? await overlayTodayLive(marked, betsToken, dateParam) : marked;
+    return liveJson(liveBoard);
   } catch (error) {
     if (sportParam === "football" && provider !== "espn" && hostedFootball) {
       try {

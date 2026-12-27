@@ -1,6 +1,7 @@
 import type { LiveTick, Match, ScoreboardPayload } from "./types";
 
 export const LIVE_MAX_AGE_MS = 90_000;
+export const BOARD_MAX_AGE_MS = 60_000;
 
 export function stampAgeMs(value: number | string | null | undefined, now = Date.now()): number {
   if (typeof value === "number" && Number.isFinite(value)) return now - value;
@@ -21,15 +22,13 @@ export function freshLiveTicks(ticks: LiveTick[], fetchedAt?: string, now = Date
 }
 
 export function withoutStaleLive(payload: ScoreboardPayload, now = Date.now()): ScoreboardPayload {
-  const boardFresh = isFreshLiveStamp(payload.fetchedAt, now);
-  const matches = payload.matches.filter((match) => matchLiveTrusted(match, payload.fetchedAt, now));
-  if (boardFresh && matches.length === payload.matches.length) return { ...payload, stale: false };
+  const boardFresh = stampAgeMs(payload.fetchedAt, now) <= BOARD_MAX_AGE_MS;
+  if (boardFresh) return { ...payload, stale: false };
   return {
     ...payload,
     cached: true,
-    stale: !boardFresh || Boolean(payload.stale),
-    matches,
-    liveCount: matches.filter((match) => match.state === "in").length,
+    stale: true,
+    liveCount: payload.matches.filter((match) => match.state === "in").length,
   };
 }
 

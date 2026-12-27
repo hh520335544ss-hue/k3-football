@@ -1,4 +1,4 @@
-import { teamNamesMatch } from "./fixture-match";
+import { gendersAgree, matchGenderLabels, teamNamesMatch } from "./fixture-match";
 import type { LiveTick, Match } from "./types";
 
 const TICK_ALIAS: Record<string, string> = {
@@ -31,10 +31,16 @@ function tickNameHit(left: string, right: string): boolean {
 export function tickMatches(match: Match, tick: LiveTick): boolean {
   if (tick.id === match.id) return true;
   if (match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`)) return true;
+  if (!gendersAgree(matchGenderLabels(match), [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh])) return false;
   const home = [match.home.name, match.home.nameZh];
   const away = [match.away.name, match.away.nameZh];
-  return home.some((name) => tickNameHit(name, tick.homeName))
-    && away.some((name) => tickNameHit(name, tick.awayName));
+  const tickHome = [tick.homeName, tick.homeNameZh || ""];
+  const tickAway = [tick.awayName, tick.awayNameZh || ""];
+  const direct = home.some((name) => tickHome.some((tickNameValue) => tickNameHit(name, tickNameValue)))
+    && away.some((name) => tickAway.some((tickNameValue) => tickNameHit(name, tickNameValue)));
+  const swapped = home.some((name) => tickAway.some((tickNameValue) => tickNameHit(name, tickNameValue)))
+    && away.some((name) => tickHome.some((tickNameValue) => tickNameHit(name, tickNameValue)));
+  return direct || swapped;
 }
 
 function minuteRank(raw: string): number {

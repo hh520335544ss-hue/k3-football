@@ -4,6 +4,7 @@ import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
 import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
 import type { LiveTick, Match } from "./types";
+import { localizeTeamName } from "./zh-names";
 
 type Json = Record<string, unknown>;
 
@@ -14,8 +15,11 @@ interface FastSnapshot {
   at: number;
   source: string;
   ticks: LiveTick[];
+  matches?: Match[];
   stale?: boolean;
 }
+
+const liveBoards = new Map<string, Match[]>();
 
 const snapshots = new Map<string, FastSnapshot>();
 const inflight = new Map<string, Promise<FastSnapshot>>();
@@ -57,6 +61,8 @@ function tickFromMatch(match: Match): LiveTick {
     id: match.id,
     homeName: match.home.name,
     awayName: match.away.name,
+    homeNameZh: localizeTeamName(match.home.name, match.home.nameZh),
+    awayNameZh: localizeTeamName(match.away.name, match.away.nameZh),
     homeScore: match.home.score,
     awayScore: match.away.score,
     minute: match.minute,
@@ -159,6 +165,8 @@ async function fetchEspnLive(): Promise<LiveTick[]> {
         id: str(event.id),
         homeName: str(asRecord(home.team).displayName || asRecord(home.team).name),
         awayName: str(asRecord(away.team).displayName || asRecord(away.team).name),
+        homeNameZh: localizeTeamName(str(asRecord(home.team).displayName || asRecord(home.team).name)),
+        awayNameZh: localizeTeamName(str(asRecord(away.team).displayName || asRecord(away.team).name)),
         homeScore: num(home.score),
         awayScore: num(away.score),
         minute: clock,
@@ -181,15 +189,19 @@ async function fetchEspnLive(): Promise<LiveTick[]> {
   }
 }
 
-async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[] }> {
+async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[]; matches: Match[] }> {
   const [liveScore, espn] = await Promise.allSettled([
     loadLiveScoreLive("soccer"),
     fetchEspnLive(),
   ]);
   const ticks: LiveTick[] = [];
+  const matches: Match[] = [];
   if (liveScore.status === "fulfilled") {
     for (const match of liveScore.value) {
-      if (match.state === "in" && !isZombieLive(match)) ticks.push(tickFromMatch(match));
+      if (match.state === "in" && !isZombieLive(match)) {
+        matches.push(match);
+        ticks.push(tickFromMatch(match));
+      }
     }
   }
   if (espn.status === "fulfilled") {
@@ -203,7 +215,7 @@ async function loadFreeTicks(): Promise<{ source: string; ticks: LiveTick[] }> {
     throw new Error("live source unreachable");
   }
   const source = liveScore.status === "fulfilled" && liveScore.value.length ? "livescore+espn" : "espn";
-  return { source, ticks };
+  return { source, ticks, matches };
 }
 
 async function refresh(token: string): Promise<FastSnapshot> {
@@ -213,13 +225,17 @@ async function refresh(token: string): Promise<FastSnapshot> {
   const job = (async () => {
     let source = "livescore+espn";
     let ticks: LiveTick[] = [];
+    let liveMatches: Match[] = [];
     if (token) {
       try {
         const live = await loadBetsInplay(token);
-        const betsTicks = live.filter((match) => match.state === "in" && !isZombieLive(match)).map(tickFromMatch);
+        liveMatches = live.filter((match) => match.state === "in" && !isZombieLive(match));
+        const betsTicks = liveMatches.map(tickFromMatch);
         let freeTicks: LiveTick[] = [];
         try {
-          freeTicks = (await loadFreeTicks()).ticks;
+          const free = await loadFreeTicks();
+          freeTicks = free.ticks;
+          liveMatches = [...free.matches, ...liveMatches];
         } catch {
           freeTicks = [];
         }
@@ -238,11 +254,13 @@ async function refresh(token: string): Promise<FastSnapshot> {
         const free = await loadFreeTicks();
         source = free.source;
         ticks = free.ticks;
+        liveMatches = free.matches;
       }
     } else {
       const free = await loadFreeTicks();
       source = free.source;
       ticks = free.ticks;
+      liveMatches = free.matches;
     }
     const at = Date.now();
     const collapsed: LiveTick[] = [];
@@ -251,8 +269,14 @@ async function refresh(token: string): Promise<FastSnapshot> {
       if (index < 0) collapsed.push(tick);
       else collapsed[index] = preferFresher(collapsed[index], tick);
     }
-    ticks = collapsed.map((tick) => ({ ...tick, clockSyncedAt: tick.clockSyncedAt ?? at }));
-    const snapshot = { at, source, ticks };
+    ticks = collapsed.map((tick) => ({
+      ...tick,
+      homeNameZh: tick.homeNameZh || localizeTeamName(tick.homeName),
+      awayNameZh: tick.awayNameZh || localizeTeamName(tick.awayName),
+      clockSyncedAt: tick.clockSyncedAt ?? at,
+    }));
+    liveBoards.set(key, liveMatches);
+    const snapshot = { at, source, ticks, matches: liveMatches };
     snapshots.set(key, snapshot);
     if (snapshots.size > 40) {
       const oldest = snapshots.keys().next().value;
@@ -269,6 +293,11 @@ async function refresh(token: string): Promise<FastSnapshot> {
 function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot {
   const ticks = freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now);
   return { ...snapshot, ticks, stale: now - snapshot.at > LIVE_MAX_AGE_MS };
+}
+
+export function peekLiveMatches(token = ""): Match[] {
+  const key = token ? `bets:${token.slice(-6)}` : "free";
+  return liveBoards.get(key) || snapshots.get(key)?.matches || [];
 }
 
 export async function getLiveFast(token = ""): Promise<FastSnapshot> {

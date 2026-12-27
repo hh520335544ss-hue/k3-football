@@ -1,6 +1,6 @@
 import { betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
-import { championsLeagueZh } from "./league-labels";
+import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { colorForLeague, shortLeagueTag } from "./leagues";
 import { leagueNameZh } from "./livescore";
 import { teamNameZh } from "./teams-zh";
@@ -8,7 +8,7 @@ import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
 import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
 import { betsDisplayClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
-import { kickoffWithinHours, teamNamesMatch } from "./fixture-match";
+import { gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -286,6 +286,8 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
 function footballLeagueZh(leagueName: string, chinese = "", cc = ""): string {
   const continental = championsLeagueZh(`${leagueName} ${chinese} ${cc}`);
   if (continental) return continental;
+  const labeled = canonicalLeagueLabel(`${leagueName} ${chinese}`);
+  if (labeled) return labeled;
   const canonical = canonicalFootballLeague(leagueName, cc);
   if (canonical) return canonical;
   const countryCode = countryFromCode(cc);
@@ -601,6 +603,7 @@ function sideCloseLoose(match: Match, home: string, away: string): boolean {
 
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
+  if (!gendersAgree(matchGenderLabels(base), matchGenderLabels(bets))) return false;
   const kickA = Date.parse(base.kickoff);
   const kickB = Date.parse(bets.kickoff);
   const sameDay = Boolean(base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate);

@@ -44,7 +44,7 @@ import {
 import { playCornerChime, playGoalWhistle, playRedCardChime, playStrongRedAlert, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
 import { loadWatchAlerts } from "@/lib/watch-alerts";
 import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, instantSection, isHotMatch, pinStarredFirst } from "@/lib/heat";
-import { freshLiveTicks, isFreshLiveStamp, withoutStaleLive } from "@/lib/live-fresh";
+import { freshLiveTicks } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
 import type {
@@ -462,7 +462,7 @@ export function FootballApp() {
           const json = await safeFetchJson<ScoreboardPayload>(`/api/matches?${params}`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新，已保留上次内容");
           if (!json.ok) throw new Error(json.error || "比分暂时无法刷新，已保留上次内容");
           if (seq !== refreshSeq.current) return;
-          const trusted = withoutStaleLive(json);
+          const trusted = json;
           const mergedBoard = mergeBoardKeepingFreshTicks(payloadRef.current, trusted, syncedAt.current);
           const freshTicks = freshLiveTicks(lastTicks.current);
           const liveMatches = freshTicks.length ? applyLiveTicks(mergedBoard.matches, freshTicks) : mergedBoard.matches;
@@ -480,8 +480,8 @@ export function FootballApp() {
           const extras = refreshExtras
             ? await Promise.all(extraDates.map(async (day) => {
               const extraJson = await safeFetchJson<ScoreboardPayload>(`/api/matches?date=${day}&provider=${settings.provider}&sport=football`, { cache: "no-store", headers, signal: boardCtrl.signal }, "比分暂时无法刷新");
-              if (extraJson.ok) rememberBoard(boardCacheKey(day, "football"), withoutStaleLive(extraJson));
-              return extraJson.ok ? withoutStaleLive(extraJson).matches : [];
+              if (extraJson.ok) rememberBoard(boardCacheKey(day, "football"), extraJson);
+              return extraJson.ok ? extraJson.matches : [];
             }))
             : [];
           if (seq !== refreshSeq.current) return;
@@ -577,28 +577,12 @@ export function FootballApp() {
   useEffect(() => {
     const cached = readBoard(boardCacheKey(date, sport));
     if (cached) {
-      setPayload(withoutStaleLive(cached));
+      setPayload(cached);
       setLoading(false);
       return;
     }
     setLoading(true);
   }, [date, sport]);
-
-  useEffect(() => {
-    if (!payload?.fetchedAt) return;
-    const hasLive = payload.matches.some((match) => match.state === "in");
-    if (!hasLive) return;
-    if (payload.stale || !isFreshLiveStamp(payload.fetchedAt)) {
-      setPayload(withoutStaleLive(payload));
-      return;
-    }
-    const age = Date.now() - Date.parse(payload.fetchedAt);
-    const wait = Math.max(500, 90_000 - (Number.isFinite(age) ? age : 90_000) + 50);
-    const timer = window.setTimeout(() => {
-      setPayload((prev) => (prev ? withoutStaleLive(prev) : prev));
-    }, wait);
-    return () => window.clearTimeout(timer);
-  }, [payload]);
 
   const matches = useMemo(() => {
     const real = (payload?.sport && payload.sport !== sport) || (payload?.date && payload.date !== date) ? [] : payload?.matches || [];
@@ -705,8 +689,8 @@ export function FootballApp() {
             minute: tick.minute,
             clockSeconds: null,
             period: 0,
-            home: { id: "", name: tick.homeName, nameZh: tick.homeName, shortName: tick.homeName, abbr: "", logo: "", score: home, corners: tick.homeCorners, yellow: tick.homeYellow, red: tick.homeRed },
-            away: { id: "", name: tick.awayName, nameZh: tick.awayName, shortName: tick.awayName, abbr: "", logo: "", score: away, corners: tick.awayCorners, yellow: tick.awayYellow, red: tick.awayRed },
+            home: { id: "", name: tick.homeName, nameZh: tick.homeNameZh || tick.homeName, shortName: tick.homeName, abbr: "", logo: "", score: home, corners: tick.homeCorners, yellow: tick.homeYellow, red: tick.homeRed },
+            away: { id: "", name: tick.awayName, nameZh: tick.awayNameZh || tick.awayName, shortName: tick.awayName, abbr: "", logo: "", score: away, corners: tick.awayCorners, yellow: tick.awayYellow, red: tick.awayRed },
             htHome: null,
             htAway: null,
             venue: "",
@@ -714,8 +698,8 @@ export function FootballApp() {
             stats: null,
             referenceLine: null,
           };
-          const scoped = inAlertScope(settings, found || null, starsRef.current);
-          const hear = alertsHear(settings, found || null, starsRef.current);
+          const scoped = inAlertScope(settings, found || match, starsRef.current);
+          const hear = alertsHear(settings, found || match, starsRef.current);
           if (!scoped) continue;
           const pulse = (kind: FlashKind, side?: "home" | "away") => {
             setFlashIds((prevFlash) => ({ ...prevFlash, [matchId]: kind }));
@@ -1546,7 +1530,7 @@ export function FootballApp() {
         >
           <TeamCrest logo={eventBanner.match.home.logo} name={eventBanner.match.home.nameZh} size={22} />
           <span className="event-banner-main">
-            <b>{eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}</b>
+            <b>{eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore} · ${eventBanner.minute || eventBanner.match.minute || "进行中"}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}</b>
             <em>{eventBanner.kind === "corner"
               ? `${eventBanner.match.home.nameZh} 角${eventBanner.match.corners?.home ?? eventBanner.match.home.corners ?? "—"}-${eventBanner.match.corners?.away ?? eventBanner.match.away.corners ?? "—"} ${eventBanner.match.away.nameZh}`
               : `${eventBanner.match.home.nameZh} ${eventBanner.homeScore}:${eventBanner.awayScore} ${eventBanner.match.away.nameZh}`}</em>

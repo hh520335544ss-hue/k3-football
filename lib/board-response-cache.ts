@@ -7,6 +7,8 @@ type Entry = { at: number; status: number; body: string; refreshing?: boolean };
 
 const FRESH_MS = 45_000;
 const STALE_MS = 10 * 60_000;
+// Today's football board must stay within v2.5.8's 60 s TTL: never replay a body older than this.
+const TODAY_MAX_AGE_MS = 60_000;
 const MAX_ENTRIES = 80;
 
 const g = globalThis as unknown as { boardResponseCache?: Map<string, Entry>; boardResponseInflight?: Map<string, Promise<Response>> };
@@ -58,10 +60,22 @@ async function compute(key: string, loader: () => Promise<Response>): Promise<Re
   return (await job).clone();
 }
 
-export async function withBoardCache(key: string, loader: () => Promise<Response>): Promise<Response> {
+export async function withBoardCache(key: string, loader: () => Promise<Response>, options?: { todayBoard?: boolean }): Promise<Response> {
   const hit = store.get(key);
   const age = hit ? Date.now() - hit.at : Infinity;
   if (hit && age < FRESH_MS) return reply(hit.body, hit.status, "fresh");
+  if (options?.todayBoard && age >= TODAY_MAX_AGE_MS) {
+    // Older than the 60 s today-board TTL: refresh through the single-flight compute instead of
+    // serving the old body. If the refresh fails, fall back to the previous body.
+    try {
+      const res = await compute(key, loader);
+      res.headers.set("X-Board-Cache", "refresh");
+      return res;
+    } catch (error) {
+      if (hit) return reply(guardBody(hit.body, age), hit.status, "stale-error");
+      throw error;
+    }
+  }
   if (hit && age < STALE_MS) {
     void compute(key, loader).catch(() => undefined);
     return reply(guardBody(hit.body, age), hit.status, "stale");

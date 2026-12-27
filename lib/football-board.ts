@@ -7,9 +7,10 @@ import { getLiveFast } from "./live-fast";
 import { guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
-import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets } from "./market";
+import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
 import { rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
+import { overlayTodayLive } from "./live-overlay";
 import { rememberMatchIds } from "./paid-access";
 import { formatSingaporeDate } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
@@ -46,7 +47,6 @@ export async function loadAutoFootballBoard(options: {
   const tab = options.tab;
   const betsToken = options.betsToken;
   const footballKey = options.footballKey || serverApiFootballKey();
-  const fetchedAt = options.fetchedAt || new Date().toISOString();
   const includeLive = dateParam === today;
   const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
     betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]),
@@ -77,9 +77,22 @@ export async function loadAutoFootballBoard(options: {
   });
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
   const guarded = guardFootballBoard(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken), dateParam);
-  rememberMatchIds(guarded);
+  const overlaid = dateParam === today ? (await overlayTodayLive({
+    ok: true,
+    source: "betsapi",
+    sourceLabel: "",
+    date: dateParam,
+    timezone: "Asia/Singapore",
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+    liveCount: 0,
+    matches: guarded,
+    sport: "football",
+  }, betsToken, dateParam)).matches : guarded;
+  scheduleMarketBackfill(overlaid, betsToken);
+  rememberMatchIds(overlaid);
   rememberMatchIds(localized);
-  rememberMatchSnapshots(guarded);
+  rememberMatchSnapshots(overlaid);
   rememberMatchSnapshots(localized);
   const warning = [
     betsToken && !betsMatches.length && (betsResult.status === "rejected" || betsCoolingDown()) ? "足球实时源暂时不可用，已回退公开赛程" : "",
@@ -95,10 +108,10 @@ export async function loadAutoFootballBoard(options: {
       : liveScoreMatches.length ? "免费公开源 · 全球足球" : "免费公开源 · 主流联赛",
     date: dateParam,
     timezone: "Asia/Singapore",
-    fetchedAt,
+    fetchedAt: new Date().toISOString(),
     cached: false,
-    liveCount: guarded.filter((match) => match.state === "in").length,
-    matches: guarded,
+    liveCount: overlaid.filter((match) => match.state === "in").length,
+    matches: overlaid,
     warning,
     sport: "football",
   };

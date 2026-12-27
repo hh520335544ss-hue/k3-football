@@ -110,12 +110,14 @@ function stateRank(match: Match): number {
 }
 
 /** 即时列表：热门置顶，已完场的 T1/T2 排在普通未开赛之前，避免当天大战被低级别赛程淹没。 */
-export function pinStarredFirst<T extends { id: string }>(list: T[], stars: string[]): T[] {
+export function pinStarredFirst<T extends { id: string; state?: string; kickoff?: string }>(list: T[], stars: string[]): T[] {
   if (!stars.length || list.length < 2) return list;
   const starred = new Set(stars);
   const pinned: T[] = [];
   const rest: T[] = [];
   for (const item of list) (starred.has(item.id) ? pinned : rest).push(item);
+  const rank = (item: T) => (item.state === "in" ? 0 : item.state === "pre" ? 1 : 2);
+  pinned.sort((a, b) => rank(a) - rank(b) || String(a.kickoff || "").localeCompare(String(b.kickoff || "")));
   return pinned.length ? [...pinned, ...rest] : list;
 }
 

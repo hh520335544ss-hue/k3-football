@@ -2,7 +2,9 @@ import { betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { mapLimit } from "./limit";
 import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { isHotMatch } from "./heat";
 import { leagueById } from "./leagues";
+import { patchBoardMarkets } from "./board-swr";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
 import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
 
@@ -62,8 +64,13 @@ function money(homeEu: number | null, drawEu: number | null, awayEu: number | nu
   return { homeEu, drawEu, awayEu };
 }
 
-function sideClose(node: unknown, which: "open" | "close"): Json {
+function sideClose(node: unknown, which: "open" | "close" | "current"): Json {
   return asRecord(asRecord(node)[which]);
+}
+
+function pairedTotalLine(over: number | null, under: number | null): number | null {
+  if (over != null && under != null && Math.abs(over - under) > 0.01) return null;
+  return over ?? under;
 }
 
 export function referenceFromMarket(book: MarketBook | null | undefined): ReferenceLine | null {
@@ -116,8 +123,10 @@ export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
   const awaySpreadClose = sideClose(spread.away, "close");
   const overOpen = sideClose(total.over, "open");
   const overClose = sideClose(total.over, "close");
+  const overCurrent = sideClose(total.over, "current");
   const underOpen = sideClose(total.under, "open");
   const underClose = sideClose(total.under, "close");
+  const underCurrent = sideClose(total.under, "current");
   const homeMlOpen = sideClose(moneyline.home, "open");
   const homeMlClose = sideClose(moneyline.home, "close");
   const awayMlOpen = sideClose(moneyline.away, "open");
@@ -138,14 +147,25 @@ export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
     euFromAmerican(awaySpreadClose.odds ?? awayOdds.spreadOdds) ?? ahOpen?.rightEu ?? null,
   );
   const ouOpen = quote(
-    num(overOpen.line) ?? num(underOpen.line),
+    pairedTotalLine(num(overOpen.line), num(underOpen.line)),
     euFromAmerican(overOpen.odds ?? first.overOdds),
     euFromAmerican(underOpen.odds ?? first.underOdds),
   );
+  const currentLine = pairedTotalLine(num(overCurrent.line), num(underCurrent.line));
+  const closeLine = pairedTotalLine(num(overClose.line), num(underClose.line));
+  const bookLine = num(first.overUnder);
+  let liveLine = currentLine ?? closeLine ?? bookLine ?? ouOpen?.line ?? null;
+  if (bookLine != null && liveLine != null && Math.abs(liveLine - bookLine) >= 1) liveLine = bookLine;
+  if (ouOpen?.line != null && liveLine != null && Math.abs(liveLine - ouOpen.line) >= 1) {
+    const mainLine = bookLine ?? currentLine;
+    if (mainLine != null && Math.abs(mainLine - ouOpen.line) < 1) liveLine = mainLine;
+    else if (closeLine != null && currentLine != null && Math.abs(closeLine - currentLine) >= 1) liveLine = currentLine ?? bookLine ?? liveLine;
+  }
+  const liveOddsFromCurrent = currentLine != null && liveLine === currentLine;
   const ouLive = quote(
-    num(overClose.line) ?? num(underClose.line) ?? num(first.overUnder) ?? ouOpen?.line ?? null,
-    euFromAmerican(overClose.odds ?? first.overOdds) ?? ouOpen?.leftEu ?? null,
-    euFromAmerican(underClose.odds ?? first.underOdds) ?? ouOpen?.rightEu ?? null,
+    liveLine,
+    euFromAmerican((liveOddsFromCurrent ? overCurrent.odds : overClose.odds) ?? first.overOdds) ?? ouOpen?.leftEu ?? null,
+    euFromAmerican((liveOddsFromCurrent ? underCurrent.odds : underClose.odds) ?? first.underOdds) ?? ouOpen?.rightEu ?? null,
   );
   const drawFallback = euFromAmerican(drawMl.moneyLine ?? drawNode.moneyLine);
   const drawOpenEu = euFromAmerican(sideClose(drawNode, "open").odds) ?? drawFallback;
@@ -617,7 +637,7 @@ async function loadEspnOddsEvents(sport: SportId, date: string): Promise<Json[]>
   if (cached) return cached;
   const base = Date.parse(`${date}T12:00:00+08:00`);
   // ESPN rejects dates=YYYYMMDD-YYYYMMDD, so each UTC+8 neighbour is a separate single-day request.
-  const offsets = sport === "football" ? [-1, 0] : [-1, 0, 1];
+  const offsets = [-1, 0, 1];
   const days = Number.isFinite(base)
     ? offsets.map((offset) => {
         const stamp = new Date(base + offset * 86400000);
@@ -822,6 +842,44 @@ function liveOddsRank(match: Match): number {
 
 export async function loadLiveBet365Book(eventId: string, token: string): Promise<MarketBook | null> {
   return loadBet365ListSummary(eventId, token);
+}
+
+let backfillBusy = false;
+
+export function scheduleMarketBackfill(matches: Match[], token: string): void {
+  if (!token || backfillBusy || !matches.length) return;
+  const now = Date.now();
+  const targets = matches
+    .filter((match) => !match.market && (match.betsEventId || match.id.startsWith("bf-")))
+    .filter((match) => match.state === "in" || match.state === "pre")
+    .sort((a, b) => {
+      const rank = (match: Match) => (match.state === "in" ? 0 : isHotMatch(match) ? 1 : 2);
+      return rank(a) - rank(b) || a.kickoff.localeCompare(b.kickoff);
+    })
+    .filter((match) => match.state === "in" || Date.parse(match.kickoff) - now < 10 * 60 * 60_000)
+    .slice(0, 24);
+  if (!targets.length) return;
+  backfillBusy = true;
+  void (async () => {
+    const patched: Match[] = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const match = targets[cursor];
+        cursor += 1;
+        if (!match) break;
+        const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+        const book = await loadBet365ListSummary(eventId, token);
+        if (book) patched.push(applyMarket(match, book));
+      }
+    };
+    try {
+      await Promise.all([worker(), worker()]);
+      patchBoardMarkets(patched);
+    } finally {
+      backfillBusy = false;
+    }
+  })();
 }
 
 export async function attachLiveBet365Summaries(matches: Match[], token: string): Promise<Match[]> {

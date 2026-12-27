@@ -1,4 +1,5 @@
 import { toSimplifiedZh } from "./event-zh";
+import { canonicalLeagueLabel } from "./league-labels";
 import { polishLeagueName } from "./league-polish";
 import { teamNameZh } from "./teams-zh";
 
@@ -217,6 +218,21 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "sak football": "萨克",
   "yasa": "亚萨",
   "usfas": "乌斯法斯",
+  "persija jakarta": "佩西加雅加达",
+  "dewa united": "迪瓦联",
+  "dewa united fc": "迪瓦联",
+  "yamanashi gakuin university": "山梨学院大学",
+  "yamanashi gakuin": "山梨学院大学",
+  "waseda university": "早稻田大学",
+  waseda: "早稻田大学",
+  "nippon sport science university": "日本体育大学",
+  "otemon gakuin university": "追手门学院大学",
+  "otemon gakuin": "追手门学院大学",
+  cartagines: "卡尔塔吉尼斯",
+  "c s cartagines": "卡尔塔吉尼斯",
+  "cs cartagines": "卡尔塔吉尼斯",
+  alajuelense: "阿拉捷伦瑟",
+  "ld alajuelense": "阿拉捷伦瑟",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -514,10 +530,12 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   const homeZh = localizeTeamName(match.home.name, match.home.nameZh);
   const awayZh = localizeTeamName(match.away.name, match.away.nameZh);
   const rawLeague = match.leagueNameZh === "阿曼1" || /oman 1st division/i.test(match.leagueName) ? "阿曼甲" : match.leagueNameZh;
-  const leagueZh = /[\u4e00-\u9fff]/.test(rawLeague) && !/[A-Za-z]{3,}/.test(rawLeague)
-    ? rawLeague
-    : shortenLeagueZh(rawLeague) || rawLeague;
-  const polished = polishLeagueName(/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh, `${match.leagueName} ${match.leagueNameZh}`, match.sport || "");
+  const labeledLeague = canonicalLeagueLabel(`${match.leagueName} ${rawLeague}`);
+  const leagueZh = labeledLeague
+    || (/[\u4e00-\u9fff]/.test(rawLeague) && !/[A-Za-z]{3,}/.test(rawLeague)
+      ? rawLeague
+      : shortenLeagueZh(rawLeague) || rawLeague);
+  const polished = labeledLeague || polishLeagueName(/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh, `${match.leagueName} ${match.leagueNameZh}`, match.sport || "");
   return {
     ...match,
     leagueNameZh: tidyChinese(polished.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
@@ -538,8 +556,9 @@ export function shortenLeagueZh(name: string): string {
     .replace(/联赛/g, "联")
     .replace(/academy|青训队?/gi, "青训")
     .replace(/women|woman|ladies|女子/gi, "女足")
-    .replace(/\s+/g, "")
+    .replace(/\s+/g, /[\u4e00-\u9fff]/.test(name) ? "" : " ")
     .trim();
+  if (!/[\u4e00-\u9fff]/.test(tidy)) return tidy;
   if (tidy.includes("超级杯")) return tidy.length <= 10 ? tidy : tidy.slice(0, 10);
   const youth = tidy.match(/U\d{2}/);
   if (!youth) return tidy.length <= 8 ? tidy : tidy.slice(0, 8);

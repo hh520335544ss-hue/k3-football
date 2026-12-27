@@ -1,13 +1,15 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { LIVE_MAX_AGE_MS, stampAgeMs, withoutStaleLive } from "./live-fresh";
-import type { ScoreboardPayload } from "./types";
+import { BOARD_MAX_AGE_MS, stampAgeMs } from "./live-fresh";
+import type { Match, ScoreboardPayload } from "./types";
 
 interface Slot {
   value: ScoreboardPayload;
   freshUntil: number;
   staleUntil: number;
   inflight?: Promise<ScoreboardPayload>;
+  inflightAt?: number;
 }
 
 const store = new Map<string, Slot>();
@@ -15,21 +17,35 @@ const pending = new Map<string, Promise<ScoreboardPayload>>();
 const MAX_SLOTS = 40;
 const FRESH_MS = 8_000;
 const DISK_PATH = "/tmp/k3-football-board.json";
+const DISK_WRITE_GAP_MS = 20_000;
 let diskLoaded = false;
+let diskTimer: ReturnType<typeof setTimeout> | null = null;
+let lastDiskWrite = 0;
 
 function remember(key: string, value: ScoreboardPayload): void {
+  const previous = store.get(key);
+  if (previous && stampAgeMs(previous.value.fetchedAt) < stampAgeMs(value.fetchedAt) - 1_000) return;
   store.delete(key);
   store.set(key, {
     value,
     freshUntil: Date.now() + FRESH_MS,
-    staleUntil: Date.now() + LIVE_MAX_AGE_MS,
+    staleUntil: Date.now() + BOARD_MAX_AGE_MS,
   });
   while (store.size > MAX_SLOTS) {
     const oldest = store.keys().next().value;
     if (!oldest) break;
     store.delete(oldest);
   }
-  persistDisk();
+  scheduleDisk();
+}
+
+function scheduleDisk(): void {
+  const wait = Math.max(0, DISK_WRITE_GAP_MS - (Date.now() - lastDiskWrite));
+  if (diskTimer) return;
+  diskTimer = setTimeout(() => {
+    diskTimer = null;
+    persistDisk();
+  }, wait);
 }
 
 function persistDisk(): void {
@@ -37,6 +53,7 @@ function persistDisk(): void {
     const rows = [...store.entries()].map(([key, slot]) => [key, slot.value]);
     mkdirSync(dirname(DISK_PATH), { recursive: true });
     writeFileSync(DISK_PATH, JSON.stringify(rows));
+    lastDiskWrite = Date.now();
   } catch {
     /* disk snapshot is best-effort */
   }
@@ -83,26 +100,51 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
     .finally(() => {
       pending.delete(key);
       const current = store.get(key);
-      if (current) current.inflight = undefined;
+      if (current?.inflight === inflight) {
+        current.inflight = undefined;
+        current.inflightAt = undefined;
+      }
     });
   pending.set(key, inflight);
-  if (hit) hit.inflight = inflight;
+  if (hit) {
+    hit.inflight = inflight;
+    hit.inflightAt = Date.now();
+  } else {
+    store.set(key, { value: fallback || ({ matches: [] } as unknown as ScoreboardPayload), freshUntil: 0, staleUntil: 0, inflight, inflightAt: Date.now() });
+  }
   return inflight;
+}
+
+export function patchBoardMarkets(matches: Match[]): void {
+  if (!matches.length) return;
+  const byId = new Map(matches.map((match) => [match.id, match]));
+  for (const [key, slot] of store) {
+    let changed = false;
+    const next = slot.value.matches.map((match) => {
+      const hit = byId.get(match.id);
+      if (!hit?.market) return match;
+      changed = true;
+      return { ...match, market: hit.market, referenceLine: hit.referenceLine, hasLiveOdds: true };
+    });
+    if (changed) store.set(key, { ...slot, value: { ...slot.value, matches: next } });
+  }
+  scheduleDisk();
 }
 
 export async function loadBoardSwr(key: string, loader: () => Promise<ScoreboardPayload>): Promise<ScoreboardPayload> {
   hydrateDisk();
   const now = Date.now();
   const hit = store.get(key);
-  const age = hit ? stampAgeMs(hit.value.fetchedAt, now) : Number.POSITIVE_INFINITY;
-  if (hit && age <= FRESH_MS) return { ...hit.value, cached: true, stale: false };
-  if (hit && age <= LIVE_MAX_AGE_MS) {
+  const usable = Boolean(hit?.value?.fetchedAt && Array.isArray(hit.value.matches));
+  const age = usable && hit ? stampAgeMs(hit.value.fetchedAt, now) : Number.POSITIVE_INFINITY;
+  if (usable && hit && age <= FRESH_MS) return { ...hit.value, cached: true, stale: false };
+  if (usable && hit && age <= BOARD_MAX_AGE_MS) {
     void startRefresh(key, loader, hit.value);
     return { ...hit.value, cached: true, stale: false };
   }
-  if (hit) {
+  if (usable && hit) {
     void startRefresh(key, loader, hit.value);
-    return withoutStaleLive({ ...hit.value, cached: true });
+    return { ...hit.value, cached: true, stale: true };
   }
   return startRefresh(key, loader);
 }

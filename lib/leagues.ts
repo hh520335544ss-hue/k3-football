@@ -1,4 +1,4 @@
-import { championsLeagueZh } from "./league-labels";
+import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { polishLeagueName } from "./league-polish";
 import { isEnglandPremier } from "./zh-names";
 
@@ -123,6 +123,8 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
 export function shortLeagueTag(nameZh: string, name = ""): string {
   const continental = championsLeagueZh(`${nameZh} ${name}`);
   if (continental) return continental;
+  const labeled = canonicalLeagueLabel(`${nameZh} ${name}`);
+  if (labeled) return labeled;
   const polished = polishLeagueName(nameZh, name);
   const zh = (polished || nameZh || "").trim();
   if (zh === "FIBA欧洲杯") return "FIBA欧杯";

@@ -1,3 +1,26 @@
+const LEAGUE_CANON: Array<[RegExp, string]> = [
+  [/uae\s*division\s*1|uaedivision1|阿联酋甲/i, "阿联酋甲"],
+  [/congo\s*premier\s*league|congopremierleague|刚果超/i, "刚果超"],
+  [/qatar\s*stars\s*cup|qatarstarscup|卡塔尔星杯/i, "卡塔尔星杯"],
+  [/niger\s*cup|nigercup|尼日尔杯/i, "尼日尔杯"],
+  [/jamaica\s*premier\s*league|jamaicapremierleague|牙买加超|牙买加甲/i, "牙买加超"],
+  [/trinidad\s*(?:&|and)?\s*tobago\s*premier|trinidad.*premier|特立尼达和多巴哥超/i, "特立尼达和多巴哥超"],
+  [/tanzania\s*cup|tanzaniacup/i, "坦桑尼亚杯"],
+  [/maldives\s*premier\s*league|maldivespremierleague/i, "马尔代夫超"],
+  [/mali\s*premiere\s*division|malipremieredivision/i, "马里甲"],
+  [/sierra\s*leone\s*premier\s*league|sierraleonepremierleague/i, "塞拉利昂超"],
+  [/ivory\s*coast\s*ligue\s*2|ivorycoastligue2/i, "科特迪瓦乙"],
+];
+
+export function canonicalLeagueLabel(blob: string): string | null {
+  const text = (blob || "").trim();
+  if (!text) return null;
+  for (const [pattern, zh] of LEAGUE_CANON) {
+    if (pattern.test(text)) return zh;
+  }
+  return null;
+}
+
 export function championsLeagueZh(blob: string): string | null {
   const text = (blob || "").trim();
   if (!text) return null;
