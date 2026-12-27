@@ -15,6 +15,8 @@ const FAST_TTL_MS = 4_000;
 const FAST_DISK = "/tmp/k3-football-live.json";
 const FAST_REFRESH_TIMEOUT_MS = 12_000;
 const FAST_COLD_WAIT_MS = 1_800;
+const FAST_STALE_SYNC_MS = 90_000;
+const FAST_STALE_WAIT_MS = 4_000;
 let fastDiskLoaded = false;
 
 interface FastSnapshot {
@@ -25,10 +27,17 @@ interface FastSnapshot {
   stale?: boolean;
 }
 
-const liveBoards = new Map<string, Match[]>();
-
-const snapshots = new Map<string, FastSnapshot>();
-const inflight = new Map<string, Promise<FastSnapshot>>();
+const globalLive = globalThis as typeof globalThis & {
+  __k3LiveBoards?: Map<string, Match[]>;
+  __k3LiveSnapshots?: Map<string, FastSnapshot>;
+  __k3LiveInflight?: Map<string, Promise<FastSnapshot>>;
+};
+const liveBoards = globalLive.__k3LiveBoards ?? new Map<string, Match[]>();
+const snapshots = globalLive.__k3LiveSnapshots ?? new Map<string, FastSnapshot>();
+const inflight = globalLive.__k3LiveInflight ?? new Map<string, Promise<FastSnapshot>>();
+globalLive.__k3LiveBoards = liveBoards;
+globalLive.__k3LiveSnapshots = snapshots;
+globalLive.__k3LiveInflight = inflight;
 const freeListeners = new Set<(snapshot: FastSnapshot) => void>();
 const paidListeners = new Set<(snapshot: FastSnapshot) => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -361,17 +370,44 @@ export function peekLiveFast(token = ""): FastSnapshot | null {
   return cached ? presentSnapshot(cached) : null;
 }
 
+export function peekLiveFastRaw(token = ""): FastSnapshot | null {
+  hydrateFastDisk();
+  const key = token ? `bets:${token.slice(-6)}` : "free";
+  return snapshots.get(key) || snapshots.get("free") || null;
+}
+
+export async function refreshLiveFast(token = ""): Promise<FastSnapshot> {
+  hydrateFastDisk();
+  const snapshot = await refresh(token);
+  return presentSnapshot(snapshot);
+}
+
 export async function getLiveFast(token = ""): Promise<FastSnapshot> {
   hydrateFastDisk();
   const key = token ? `bets:${token.slice(-6)}` : "free";
   const cached = snapshots.get(key) || (!token ? undefined : snapshots.get("free"));
   const now = Date.now();
   if (cached && now - cached.at < FAST_TTL_MS) return presentSnapshot(cached, now);
-  if (cached) {
-    // v2.5.9: any cached snapshot (incl. disk-hydrated) answers instantly; refresh in the background.
-    // presentSnapshot marks it stale and drops ticks once it is older than LIVE_MAX_AGE_MS,
-    // so an hours-old snapshot is never served as live.
+  if (cached && now - cached.at <= FAST_STALE_SYNC_MS) {
+    // Mildly stale (<= 90 s): answer instantly and refresh in the background.
     void refresh(token).catch(() => undefined);
+    return presentSnapshot(cached, now);
+  }
+  if (cached) {
+    // v2.6.0: badly stale (> 90 s) snapshot: wait briefly for a fresh pull instead of serving old ticks.
+    const pending = refresh(token);
+    const winner = await Promise.race([
+      pending.then((snapshot) => presentSnapshot(snapshot)).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), FAST_STALE_WAIT_MS)),
+    ]);
+    if (winner && Date.now() - winner.at <= FAST_STALE_SYNC_MS) return winner;
+    const settled = await Promise.race([
+      pending.then((snapshot) => presentSnapshot(snapshot)).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, FAST_REFRESH_TIMEOUT_MS - FAST_STALE_WAIT_MS))),
+    ]);
+    if (settled && Date.now() - settled.at <= FAST_STALE_SYNC_MS) return settled;
+    const late = snapshots.get(key) || snapshots.get("free");
+    if (late && Date.now() - late.at <= FAST_STALE_SYNC_MS) return presentSnapshot(late);
     return presentSnapshot(cached, now);
   }
   // Cold start with no snapshot at all: wait briefly (v2.5.9 fast cold start, under Render's 5 s health cap).

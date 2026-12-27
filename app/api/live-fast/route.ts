@@ -1,3 +1,4 @@
+import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { getLiveFast } from "@/lib/live-fast";
 import { freshLiveTicks, isFreshLiveStamp } from "@/lib/live-fresh";
 import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
@@ -17,6 +18,7 @@ async function tokenFrom(request: Request): Promise<string> {
 }
 
 export async function GET(request: Request) {
+  ensureFootballWarmup();
   if (!rateLimit(`fast:${clientKey(request)}`, 180)) {
     return Response.json({ ok: false, error: "请求过于频繁，请稍后再试" }, { status: 429, headers: LIVE_HEADERS });
   }

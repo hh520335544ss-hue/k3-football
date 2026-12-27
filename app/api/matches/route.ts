@@ -13,9 +13,10 @@ import { rememberMatchSnapshots } from "@/lib/match-snapshot";
 import { withBoardCache } from "@/lib/board-response-cache";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
-import { guardFootballBoard } from "@/lib/live-guard";
+import { closeDroppedLiveMatches, guardFootballBoard } from "@/lib/live-guard";
 import { boardCacheKey, loadBoardSwr } from "@/lib/board-swr";
 import { overlayTodayLive } from "@/lib/live-overlay";
+import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { withoutStaleLive } from "@/lib/live-fresh";
 import { enrichFootballRanks } from "@/lib/analysis";
 import { enrichFootballStats } from "@/lib/match-stats";
@@ -44,7 +45,9 @@ async function overlayLiveClocks(matches: import("@/lib/types").Match[], token: 
   if (!matches.some((match) => match.state === "in")) return matches;
   try {
     const snapshot = await getLiveFast(token);
-    return applyLiveTicks(matches, snapshot.ticks).map(settleLiveMatch);
+    const ticked = applyLiveTicks(matches, snapshot.ticks);
+    const closed = snapshot.stale ? ticked : closeDroppedLiveMatches(ticked, snapshot.ticks);
+    return closed.map(settleLiveMatch);
   } catch {
     return matches.map(settleLiveMatch);
   }
@@ -56,6 +59,7 @@ function headerKey(request: Request, name: string, max = 120): string {
 }
 
 export async function GET(request: Request) {
+  ensureFootballWarmup();
   const personal = ["x-api-football-key", "x-api-sports-key", "x-pandascore-key", "x-betsapi-token"].some((name) => request.headers.get(name));
   if (personal) return loadMatches(request);
   const url = new URL(request.url);

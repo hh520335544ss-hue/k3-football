@@ -1,4 +1,5 @@
 import { parseFootballMinute } from "./football-clock";
+import { tickMatches } from "./live-ticks";
 import { formatSingaporeDate } from "./time";
 import type { LiveTick, Match } from "./types";
 
@@ -42,6 +43,56 @@ export function demoteFutureLive<T extends Match>(match: T, now = Date.now()): T
   const kick = Date.parse(match.kickoff || "");
   if (!Number.isFinite(kick) || kick - now < 20 * 60_000) return match;
   return { ...match, state: "pre", statusText: "未开", minute: "", timerRunning: false, clockSeconds: null };
+}
+
+export function finishWindowReached(match: Pick<Match, "kickoff" | "minute" | "statusText" | "period">, now = Date.now()): boolean {
+  const kick = Date.parse(match.kickoff || "");
+  const age = Number.isFinite(kick) ? now - kick : 0;
+  if (age >= 108 * 60_000) return true;
+  const minute = Number.parseInt(String(match.minute || match.statusText || ""), 10);
+  if (Number.isFinite(minute) && minute >= 90 && age >= 100 * 60_000) return true;
+  return (match.period || 0) >= 2 && age >= 108 * 60_000;
+}
+
+export function closeFinishedMatch<T extends Match>(match: T): T {
+  return {
+    ...match,
+    state: "post",
+    statusText: "完场",
+    minute: "",
+    timerRunning: false,
+    clockSeconds: null,
+  };
+}
+
+export function closeDroppedLiveMatches<T extends Match>(matches: T[], ticks: LiveTick[], liveMatches: Match[] = []): T[] {
+  let changed = false;
+  const next = matches.map((match) => {
+    if (match.state !== "in") return match;
+    const stillLive = ticks.some((tick) => tick.id === match.id || tickMatches(match, tick))
+      || liveMatches.some((live) => live.id === match.id || tickMatches(match, {
+        id: live.id,
+        homeName: live.home.name,
+        awayName: live.away.name,
+        homeNameZh: live.home.nameZh,
+        awayNameZh: live.away.nameZh,
+        homeScore: live.home.score,
+        awayScore: live.away.score,
+        minute: live.minute,
+        statusText: live.statusText,
+        state: live.state,
+        homeYellow: live.home.yellow,
+        awayYellow: live.away.yellow,
+        homeRed: live.home.red,
+        awayRed: live.away.red,
+        homeCorners: live.home.corners,
+        awayCorners: live.away.corners,
+      }));
+    if (stillLive || !finishWindowReached(match)) return match;
+    changed = true;
+    return closeFinishedMatch(match);
+  });
+  return changed ? next : matches;
 }
 
 export function closeZombieMatch<T extends Match>(match: T): T {

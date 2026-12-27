@@ -9,6 +9,9 @@ const FRESH_MS = 45_000;
 const STALE_MS = 10 * 60_000;
 // Today's football board must stay within v2.5.8's 60 s TTL: never replay a body older than this.
 const TODAY_MAX_AGE_MS = 60_000;
+// v2.6.0: beyond this age a today board is "badly stale" and the request waits for a refresh.
+const HARD_STALE_MS = 180_000;
+const HARD_STALE_WAIT_MS = 8_000;
 const MAX_ENTRIES = 80;
 
 const g = globalThis as unknown as { boardResponseCache?: Map<string, Entry>; boardResponseInflight?: Map<string, Promise<Response>> };
@@ -87,6 +90,26 @@ export async function withBoardCache(key: string, loader: () => Promise<Response
   const dataAge = hit && todayBoard ? Math.max(age, bodyFetchedAge(hit.body, age)) : age;
   if (hit && age < FRESH_MS && dataAge <= (todayBoard ? BOARD_MAX_AGE_MS : Infinity)) {
     return reply(guardBody(hit.body, age, todayBoard), hit.status, "fresh");
+  }
+  if (todayBoard && hit && dataAge > HARD_STALE_MS) {
+    // v2.6.0: badly stale (> 180 s) today board. Do not replay it straight away; wait up to
+    // HARD_STALE_WAIT_MS for a synchronous refresh (single-flight) so loadBoardSwr's own
+    // 180 s sync refresh is not bypassed by this outer response cache.
+    const refreshed = await Promise.race([
+      compute(key, loader).then((res) => res).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), HARD_STALE_WAIT_MS)),
+    ]);
+    if (refreshed && refreshed.status === 200) {
+      const body = await refreshed.text();
+      if (bodyFetchedAge(body, 0) <= HARD_STALE_MS) return reply(guardBody(body, 0, true), 200, "sync");
+    }
+    const latest = store.get(key);
+    if (latest && latest !== hit) {
+      const latestAge = Math.max(Date.now() - latest.at, bodyFetchedAge(latest.body, Date.now() - latest.at));
+      if (latestAge < dataAge) return reply(guardBody(latest.body, Date.now() - latest.at, true), latest.status, "stale");
+    }
+    void compute(key, loader).catch(() => undefined);
+    return reply(guardBody(hit.body, age, true), hit.status, "stale");
   }
   if (todayBoard && hit) {
     // v2.5.9 stale-while-revalidate: never block the visitor on a refresh; answer now (marked stale

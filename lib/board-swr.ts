@@ -12,10 +12,18 @@ interface Slot {
   inflightAt?: number;
 }
 
-const store = new Map<string, Slot>();
-const pending = new Map<string, Promise<ScoreboardPayload>>();
+const globalBoard = globalThis as typeof globalThis & {
+  __k3BoardStore?: Map<string, Slot>;
+  __k3BoardPending?: Map<string, Promise<ScoreboardPayload>>;
+};
+const store = globalBoard.__k3BoardStore ?? new Map<string, Slot>();
+const pending = globalBoard.__k3BoardPending ?? new Map<string, Promise<ScoreboardPayload>>();
+globalBoard.__k3BoardStore = store;
+globalBoard.__k3BoardPending = pending;
 const MAX_SLOTS = 40;
 const FRESH_MS = 8_000;
+const HARD_STALE_MS = 180_000;
+const HARD_STALE_WAIT_MS = 8_000;
 const REFRESH_TIMEOUT_MS = 40_000;
 const COLD_WAIT_MS = 2_200;
 const DISK_PATH = "/tmp/k3-football-board.json";
@@ -63,16 +71,17 @@ function persistDisk(): void {
 }
 
 function hydrateDisk(): void {
-  if (diskLoaded) return;
-  diskLoaded = true;
   try {
     const rows = JSON.parse(readFileSync(DISK_PATH, "utf8")) as Array<[string, ScoreboardPayload]>;
     for (const [key, value] of rows) {
       if (!key || !value?.matches) continue;
-      store.set(key, { value, freshUntil: 0, staleUntil: 0 });
+      const current = store.get(key);
+      if (current?.value?.fetchedAt && stampAgeMs(current.value.fetchedAt) <= stampAgeMs(value.fetchedAt)) continue;
+      store.set(key, { value, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
     }
+    diskLoaded = true;
   } catch {
-    /* no previous snapshot */
+    diskLoaded = true;
   }
 }
 
@@ -154,6 +163,11 @@ function cachedPayload(value: ScoreboardPayload, now = Date.now()): ScoreboardPa
   return { ...value, cached: true, stale: age > BOARD_MAX_AGE_MS };
 }
 
+export function commitBoardSnapshot(key: string, value: ScoreboardPayload): void {
+  if (!value?.matches?.length) return;
+  remember(key, value);
+}
+
 export function patchBoardMarkets(matches: Match[]): void {
   if (!matches.length) return;
   const byId = new Map(matches.map((match) => [match.id, match]));
@@ -181,8 +195,28 @@ export async function loadBoardSwr(
   const usable = Boolean(hit?.value?.fetchedAt && Array.isArray(hit.value.matches) && hit.value.matches.length);
   const age = usable && hit ? stampAgeMs(hit.value.fetchedAt, now) : Number.POSITIVE_INFINITY;
   if (usable && hit && age <= FRESH_MS) return cachedPayload(hit.value, now);
-  if (usable && hit) {
+  if (usable && hit && age <= HARD_STALE_MS) {
     void startRefresh(key, loader, hit.value).catch(() => undefined);
+    return cachedPayload(hit.value, now);
+  }
+  if (usable && hit) {
+    const refresh = startRefresh(key, loader, hit.value);
+    const fast = fastLoader
+      ? fastLoader().then((value) => {
+        if (value.matches.length) remember(key, value);
+        return value;
+      }).catch(() => null)
+      : Promise.resolve(null);
+    const winner = await Promise.race([
+      refresh.then((value) => (value?.matches?.length ? value : null)).catch(() => null),
+      fast.then((value) => (value?.matches.length ? value : null)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), HARD_STALE_WAIT_MS)),
+    ]);
+    if (winner?.matches.length && stampAgeMs(winner.fetchedAt) <= HARD_STALE_MS) {
+      return { ...winner, cached: stampAgeMs(winner.fetchedAt) > FRESH_MS, stale: stampAgeMs(winner.fetchedAt) > BOARD_MAX_AGE_MS };
+    }
+    const latest = store.get(key)?.value;
+    if (latest?.matches?.length && stampAgeMs(latest.fetchedAt) < age) return cachedPayload(latest);
     return cachedPayload(hit.value, now);
   }
   const sibling = newestSibling(key);

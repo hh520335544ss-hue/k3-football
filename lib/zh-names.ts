@@ -243,6 +243,17 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "mekelle 70 enderta": "默克莱",
   "mekelle 70 enderta fc": "默克莱",
   "mekelle70enderta": "默克莱",
+  chaves: "查韦斯",
+  "gd chaves": "查韦斯",
+  "kelantan red warrior": "吉兰丹红勇士",
+  "kelantan red warriors": "吉兰丹红勇士",
+  "as kigali": "基加利",
+  "etoile de l'est": "东方之星",
+  "etoile de lest": "东方之星",
+  "etoile de l est": "东方之星",
+  "perak ii": "霹雳二队",
+  "perak 2": "霹雳二队",
+  "customs united": "海关联合",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -369,7 +380,7 @@ function stripClubSuffix(value: string): string {
 }
 
 function tidyChinese(value: string): string {
-  return stripClubSuffix(toSimplifiedZh(value))
+  const next = stripClubSuffix(toSimplifiedZh(value))
     .replace(/(\d+)\s*岁以下/g, "U$1")
     .replace(/\(女\)|女子/g, "女足")
     .replace(/奧/g, "奥")
@@ -383,7 +394,17 @@ function tidyChinese(value: string): string {
     .replace(/(^|[\s·・])(FC|SC|CF|AFC|FK|SK)\b/gi, "$1")
     .replace(/([\u4e00-\u9fff])(FC|SC|CF|AFC|FK|SK)(?=女足|U\d{2}|$)/gi, "$1")
     .replace(/^(Al|AL)[\s-]*/g, "")
-    .replace(/\s+/g, /[\u4e00-\u9fff]/.test(value) ? "" : " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/[\u4e00-\u9fff]/.test(next)) {
+    return next.replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2");
+  }
+  return next
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
+    .replace(/([\u4e00-\u9fff])\s+女足/g, "$1女足")
+    .replace(/([A-Za-z0-9])女足/g, "$1 女足")
+    .replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2")
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
     .trim();
 }
 
@@ -460,22 +481,29 @@ function translateLatinRuns(value: string): string {
 }
 
 function squadMarks(name: string): { base: string; women: boolean; youth: string } {
-  const youth = name.match(/\bU-?(1[5-9]|2[0-3])\b/i);
+  const youth = name.match(/U-?(1[5-9]|2[0-3])\b/i);
   const women = /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(name);
   const base = name
-    .replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " ")
+    .replace(/U-?(1[5-9]|2[0-3])\b/gi, " ")
     .replace(/\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   return { base, women, youth: youth ? `U${youth[1]}` : "" };
 }
 
+function latinDisplayName(name: string): boolean {
+  return /[A-Za-z]/.test(name) && !/[\u4e00-\u9fff]/.test(name);
+}
+
 function withSquadMarks(name: string, marks: { women: boolean; youth: string }): string {
   let next = name.trim();
   if (!next) return "";
-  if (marks.women && !next.includes("女")) next = `${next}女足`;
-  if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = `${next}${marks.youth}`;
-  return next;
+  const spaced = latinDisplayName(next);
+  if (marks.women && !next.includes("女")) next = spaced ? `${next} 女足` : `${next}女足`;
+  if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = spaced || latinDisplayName(next.replace(/\s*女足$/, "")) ? `${next} ${marks.youth}` : `${next}${marks.youth}`;
+  return next
+    .replace(/([A-Za-z0-9])女足/g, "$1 女足")
+    .replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2");
 }
 
 function bareChinese(value: string): string {
@@ -494,7 +522,13 @@ function unreliableChinese(source: string, english: string): boolean {
 export function localizeTeamName(english: string, chinese = ""): string {
   const source = (english || chinese).trim();
   if (!source) return "";
-  const marks = squadMarks(english || source);
+  const marksEn = squadMarks(english || source);
+  const marksZh = chinese ? squadMarks(chinese) : { base: "", women: false, youth: "" };
+  const marks = {
+    base: marksEn.base,
+    women: marksEn.women || marksZh.women || /女足|女子/.test(chinese),
+    youth: marksEn.youth || marksZh.youth,
+  };
   const mapped = TEAM_ZH.get(keyOf(english))
     || TEAM_ZH.get(keyOf(source))
     || (marks.base ? TEAM_ZH.get(keyOf(marks.base)) : "")
@@ -519,12 +553,12 @@ export function localizeTeamName(english: string, chinese = ""): string {
     if (tidy && hasHan(tidy)) {
       const withoutAcronym = tidy.replace(/[A-Z]{2,4}/g, "");
       const mixed = tidyChinese(translateLatinRuns(hasHan(withoutAcronym) ? withoutAcronym : tidy));
-      if (mixed && !hasLatin(mixed) && bareChinese(mixed)) return withSquadMarks(mixed, marks);
+      if (mixed && !hasLatin(mixed) && bareChinese(mixed) && !unreliableChinese(mixed, english || source)) return withSquadMarks(mixed, marks);
     }
   }
   if (hasHan(english) && !hasLatin(english) && bareChinese(english)) return withSquadMarks(tidyChinese(english), marks);
   const original = (marks.base || english || source).trim();
-  return withSquadMarks(original || source, marks);
+  return withSquadMarks(original || source, marks).replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2").replace(/([A-Za-z0-9])女足/g, "$1 女足");
 }
 
 const CC_ZH: Record<string, string> = {

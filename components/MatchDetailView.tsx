@@ -15,6 +15,7 @@ import { safeFetchJson } from "@/lib/safe-fetch";
 import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
+import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { deVigMoneyline, formatLineNumber, formatOdds } from "@/lib/odds";
 import { playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
@@ -60,7 +61,7 @@ type LivePill = "events" | "now" | "text" | "lineup" | "stats";
 
 
 export function MatchDetailView({
-  match,
+  match: incoming,
   starred,
   crown,
   alerts,
@@ -98,6 +99,7 @@ export function MatchDetailView({
   soundOn?: boolean;
   goalPopup?: boolean;
 }) {
+  const match = useMemo(() => ensureGoalEvents(incoming), [incoming]);
   const [tab, setTab] = useState<DetailTab>("live");
   const [pill, setPill] = useState<LivePill>("events");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);

@@ -19,6 +19,8 @@ import { detailCacheKey, loadDetailSwr, withBudget } from "@/lib/detail-swr";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
 import { closeZombieMatch } from "@/lib/live-guard";
+import { ensureFootballWarmup } from "@/lib/ensure-warm";
+import { ensureGoalEvents } from "@/lib/goal-fallback";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,7 +40,7 @@ async function withFootballAnalysis(match: Match | MatchDetail): Promise<MatchDe
     analysis: detail.analysis,
   };
   if (match.sport && match.sport !== "football") return base;
-  const reconciled = reconcileEventSides({ ...match, events: match.events || [] });
+  const reconciled = ensureGoalEvents(reconcileEventSides({ ...match, events: match.events || [] }));
   try {
     const analysis = await loadMatchAnalysis(reconciled);
     const ranked = applyAnalysisRanks(reconciled, analysis);
@@ -95,14 +97,14 @@ async function finishFootballDetail(
     withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 2800, filled),
     analysisPromise,
   ]);
-  const merged = reconcileEventSides({
+  const merged = ensureGoalEvents(reconcileEventSides({
     ...filled,
     ...enriched,
     events: filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
     stats: filled.stats || enriched.stats,
     lineups: filled.lineups,
     commentary: filled.commentary,
-  }) as MatchDetail;
+  }) as MatchDetail);
   const ranked = applyAnalysisRanks(merged, analysis);
   const commentary = merged.events.length
     ? buildLiveCommentary({ ...merged, events: merged.events })
@@ -122,6 +124,7 @@ async function finishFootballDetail(
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  ensureFootballWarmup();
   if (!rateLimit(`detail:${clientKey(request)}`, 180)) {
     return liveJson({ ok: false, error: "请求过于频繁，请稍后再试" }, 429);
   }

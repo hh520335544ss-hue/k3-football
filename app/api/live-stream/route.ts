@@ -47,6 +47,7 @@ export async function GET(request: Request) {
           fetchedAt: new Date(snapshot.at).toISOString(),
           stale,
           ticks: stale ? [] : changed,
+          liveIds: stale ? [] : snapshot.ticks.map((tick) => tick.id),
         });
       });
       heartbeat = setInterval(() => {

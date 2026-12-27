@@ -66,6 +66,8 @@ import { APP_NAME, APP_VERSION } from "@/lib/version";
 import { activateTelegramSession, setTelegramBackButton, syncTelegramChrome, telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import { applyLiveTicks, mergeTickBatch, tickMatches } from "@/lib/live-ticks";
+import { closeDroppedLiveMatches } from "@/lib/live-guard";
+import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { boardCacheKey, readBoard, readHomeBoard, readMatchDetail, readMatchSnapshot, rememberBoard, rememberDetail, rememberHomeBoard, rememberMatch, rememberMatches } from "@/lib/match-cache";
 import { useProgressiveCount } from "@/lib/progressive";
 
@@ -131,7 +133,7 @@ function isFootballMatch(match: Match): boolean {
 
 interface EventBanner {
   id: string;
-  kind: "goal" | "red" | "corner";
+  kind: "goal" | "red" | "corner" | "ft";
   match: Match;
   minute: string;
   homeScore: number;
@@ -291,8 +293,10 @@ export function FootballApp() {
   const [eventBanner, setEventBanner] = useState<EventBanner | null>(null);
   const bannerTimer = useRef<number | null>(null);
   const tickPrev = useRef<Record<string, { home: number; away: number; red: number; corners: number | null }>>({});
+  const prevStates = useRef<Record<string, Match["state"]>>({});
   const liveIndex = useRef<Match[]>([]);
   const starsRef = useRef<string[]>([]);
+  const watchRef = useRef<WatchEntry[]>([]);
   const [flashIds, setFlashIds] = useState<Record<string, FlashKind>>({});
   const [goalSides, setGoalSides] = useState<Record<string, "home" | "away">>({});
   const [waterFlash, setWaterFlash] = useState<Record<string, boolean>>({});
@@ -342,12 +346,31 @@ export function FootballApp() {
 
   const settingsRef = useRef<AppSettings | null>(null);
   const showEventBanner = useCallback((banner: EventBanner) => {
-    const rank = (kind: EventBanner["kind"]) => (kind === "goal" ? 3 : kind === "red" ? 2 : 1);
+    const rank = (kind: EventBanner["kind"]) => (kind === "ft" ? 5 : kind === "goal" ? 4 : kind === "red" ? 2 : 1);
     setEventBanner((prev) => (prev && rank(prev.kind) > rank(banner.kind) ? prev : banner));
     if (alertsHear(settingsRef.current, banner.match, starsRef.current)) buzz();
     if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
-    bannerTimer.current = window.setTimeout(() => setEventBanner(null), banner.kind === "goal" ? 4000 : 4500);
+    bannerTimer.current = window.setTimeout(() => setEventBanner(null), banner.kind === "ft" ? 12000 : banner.kind === "goal" ? 4000 : 4500);
   }, []);
+
+  const announceFullTime = useCallback((previous: Match[] | undefined, next: Match[]) => {
+    if (!previous?.length) return;
+    const followed = new Set([...starsRef.current, ...watchRef.current.map((entry) => entry.matchId)]);
+    if (!followed.size) return;
+    const before = new Map(previous.map((match) => [match.id, match]));
+    for (const match of next) {
+      const prev = before.get(match.id);
+      if (!prev || !followed.has(match.id) || prev.state !== "in" || match.state !== "post") continue;
+      showEventBanner({
+        id: `${match.id}:ft:${match.home.score ?? 0}-${match.away.score ?? 0}`,
+        kind: "ft",
+        match,
+        minute: "完",
+        homeScore: match.home.score ?? 0,
+        awayScore: match.away.score ?? 0,
+      });
+    }
+  }, [showEventBanner]);
 
   useEffect(() => {
     activateTelegramSession("dark");
@@ -469,6 +492,7 @@ export function FootballApp() {
           const liveBoard = { ...mergedBoard, matches: liveMatches, liveCount: liveMatches.filter((match) => match.state === "in").length };
           rememberBoard(boardCacheKey(date, boardSport), liveBoard);
           rememberMatches(liveBoard.matches);
+          announceFullTime(payloadRef.current?.matches, liveBoard.matches);
           setPayload(liveBoard);
           if (tab !== "home" || homeSportOf(homeCategory) === "football" || homeSportOf(homeCategory) === "stars") setLoading(false);
           setError("");
@@ -535,7 +559,7 @@ export function FootballApp() {
         }
       }
     },
-    [date, settings, sport, tab, homeCategory],
+    [date, settings, sport, tab, homeCategory, announceFullTime],
   );
 
   const hasLiveMatches = payload?.date === date && matchesSafeLive(payload);
@@ -617,7 +641,7 @@ export function FootballApp() {
     const pull = async () => {
       try {
         const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法刷新");
-        if (!cancelled && json.ok && json.match) setDetail(json.match);
+        if (!cancelled && json.ok && json.match) setDetail(ensureGoalEvents(json.match));
       } catch {
         /* keep the last good detail */
       }
@@ -774,12 +798,31 @@ export function FootballApp() {
           }
         }
       }
-      setPayload((prev) => {
-        if (!prev) return prev;
+      const prev = payloadRef.current;
+      if (prev) {
         const nextMatches = applyLiveTicks(prev.matches, ticks);
-        if (nextMatches === prev.matches) return prev;
+        if (nextMatches !== prev.matches) announceFullTime(prev.matches, nextMatches);
+      }
+      setPayload((current) => {
+        if (!current) return current;
+        const nextMatches = applyLiveTicks(current.matches, ticks);
+        if (nextMatches === current.matches) return current;
         rememberMatches(nextMatches);
-        return { ...prev, matches: nextMatches, liveCount: nextMatches.filter((match) => match.state === "in").length };
+        return { ...current, matches: nextMatches, liveCount: nextMatches.filter((match) => match.state === "in").length };
+      });
+    };
+    const settleLiveList = (ticks: LiveTick[]) => {
+      const prev = payloadRef.current;
+      if (prev) {
+        const nextMatches = closeDroppedLiveMatches(prev.matches, ticks);
+        if (nextMatches !== prev.matches) announceFullTime(prev.matches, nextMatches);
+      }
+      setPayload((current) => {
+        if (!current) return current;
+        const nextMatches = closeDroppedLiveMatches(current.matches, ticks);
+        if (nextMatches === current.matches) return current;
+        rememberMatches(nextMatches);
+        return { ...current, matches: nextMatches, liveCount: nextMatches.filter((match) => match.state === "in").length };
       });
     };
     const flushTicks = () => {
@@ -799,7 +842,10 @@ export function FootballApp() {
     const poll = async () => {
       try {
         const json = await safeFetchJson<{ ok?: boolean; ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean }>("/api/live-fast", { cache: "no-store", headers }, "即时比分暂时无法刷新");
-        if (!closed && json.ok && !json.stale) queueTicks(json.ticks || [], json.fetchedAt);
+        if (!closed && json.ok && !json.stale) {
+          queueTicks(json.ticks || [], json.fetchedAt);
+          settleLiveList(json.ticks || []);
+        }
       } catch {
         /* keep the last scoreboard */
       }
@@ -822,16 +868,22 @@ export function FootballApp() {
       source = new EventSource("/api/live-stream");
       source.addEventListener("snapshot", (event) => {
         try {
-          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean };
-          if (!json.stale) queueTicks(json.ticks || [], json.fetchedAt);
+          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; liveIds?: string[]; fetchedAt?: string; stale?: boolean };
+          if (!json.stale) {
+            queueTicks(json.ticks || [], json.fetchedAt);
+            if (json.liveIds) settleLiveList(json.liveIds.map((id) => ({ id } as LiveTick)));
+          }
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }
       });
       source.addEventListener("diff", (event) => {
         try {
-          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; fetchedAt?: string; stale?: boolean };
-          if (!json.stale) queueTicks(json.ticks || [], json.fetchedAt);
+          const json = JSON.parse((event as MessageEvent).data) as { ticks?: LiveTick[]; liveIds?: string[]; fetchedAt?: string; stale?: boolean };
+          if (!json.stale) {
+            queueTicks(json.ticks || [], json.fetchedAt);
+            if (json.liveIds) settleLiveList(json.liveIds.map((id) => ({ id } as LiveTick)));
+          }
         } catch {
           /* ignore a malformed live frame and keep the last scoreboard */
         }
@@ -855,7 +907,7 @@ export function FootballApp() {
       if (tickFlush.current != null) window.cancelAnimationFrame(tickFlush.current);
       pendingTicks.current = [];
     };
-  }, [settings, showEventBanner]);
+  }, [settings, showEventBanner, announceFullTime]);
 
   useEffect(() => {
     if (!settings || matches.length === 0) return;
@@ -1022,6 +1074,24 @@ export function FootballApp() {
   }, [matches, alerts, settings, pushToast, stars, showEventBanner]);
 
   useEffect(() => {
+    const followed = new Set([...stars, ...watch.map((entry) => entry.matchId)]);
+    for (const match of matches) {
+      const prev = prevStates.current[match.id];
+      if (followed.has(match.id) && prev === "in" && match.state === "post") {
+        showEventBanner({
+          id: `${match.id}:ft:${match.home.score ?? 0}-${match.away.score ?? 0}`,
+          kind: "ft",
+          match,
+          minute: "完",
+          homeScore: match.home.score ?? 0,
+          awayScore: match.away.score ?? 0,
+        });
+      }
+      prevStates.current[match.id] = match.state;
+    }
+  }, [matches, stars, watch, showEventBanner]);
+
+  useEffect(() => {
     const moved: Record<string, boolean> = {};
     for (const match of matches) {
       const stamp = liveWaterStamp(primaryListBook(match, listBooks[match.id]));
@@ -1164,7 +1234,7 @@ export function FootballApp() {
       if (seq !== openSeq.current) return;
       if (json.ok && json.match) {
         rememberDetail(json.match);
-        setDetail(json.match);
+        setDetail(ensureGoalEvents(json.match));
       } else if (!cachedDetail) {
         setDetail({ ...snap, commentary: [] });
       }
@@ -1229,6 +1299,7 @@ export function FootballApp() {
   }
 
   starsRef.current = stars;
+  watchRef.current = watch;
   settingsRef.current = settings;
   liveIndex.current = [...matches, ...homeMatches, ...scopeMatches];
   matchLookup.current = new Map([...matches, ...homeMatches, ...scopeMatches, ...boardMatches].map((match) => [match.id, match]));
@@ -1530,7 +1601,7 @@ export function FootballApp() {
         >
           <TeamCrest logo={eventBanner.match.home.logo} name={eventBanner.match.home.nameZh} size={22} />
           <span className="event-banner-main">
-            <b>{eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore} · ${eventBanner.minute || eventBanner.match.minute || "进行中"}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}</b>
+            <b>{eventBanner.kind === "ft" ? `完场比分 ${eventBanner.homeScore}:${eventBanner.awayScore}` : eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore} · ${eventBanner.minute || eventBanner.match.minute || "进行中"}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}</b>
             <em>{eventBanner.kind === "corner"
               ? `${eventBanner.match.home.nameZh} 角${eventBanner.match.corners?.home ?? eventBanner.match.home.corners ?? "—"}-${eventBanner.match.corners?.away ?? eventBanner.match.away.corners ?? "—"} ${eventBanner.match.away.nameZh}`
               : `${eventBanner.match.home.nameZh} ${eventBanner.homeScore}:${eventBanner.awayScore} ${eventBanner.match.away.nameZh}`}</em>
@@ -2470,7 +2541,7 @@ const MatchRow = memo(function MatchRow({
         <div className="line-status">
           <span className="line-odds">{!oddsView && lines ? lines : ""}</span>
           <span className={`status ${live ? "live" : ht ? "ht" : match.state === "post" ? "ft" : interrupted ? "stop" : "pre"}`}>
-            {live ? (extraLive ? liveExtraBadge(match, minuteText || liveMinuteLabel(match)) : <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{/^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</>) : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完场") : (interrupted || cancelled ? match.statusText : "未开")}
+            {live ? (extraLive ? liveExtraBadge(match, minuteText || liveMinuteLabel(match)) : <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{/^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</>) : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完") : (interrupted || cancelled ? match.statusText : "未开")}
           </span>
           <span className="line-jump-inline">{!oddsView && jump ? jump : ""}</span>
         </div>

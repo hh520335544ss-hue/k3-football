@@ -61,6 +61,9 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const score = `${shownHome}-${shownAway}`;
   if (event.type === "goal") {
     const assist = event.assist ? `（助攻：${playerNameZh(event.assist)}）` : "";
+    if (event.unnamed && /第.+分钟 进球/.test(event.text || "")) {
+      return `⚽ ${event.text}，当前比分 ${score}`;
+    }
     return `${minute} 【进球】${who}${player ? `${player} 进球` : unnamedGoal}${assist}，当前比分 ${score}`;
   }
   if (event.type === "penalty") {
@@ -114,6 +117,9 @@ export function buildLiveCommentary(match: Match): string[] {
     const tag = item.teamTag ? `[${item.teamTag}] ` : "";
     const team = item.teamName ? `${item.teamName} ` : "";
     const score = item.score ? `，当前比分 ${item.score.replace("-", ":")}` : "";
+    if (/^第.+分钟 进球$/.test(item.title)) {
+      return `⚽ ${item.title}${score}`.replace(/\s+/g, " ").trim();
+    }
     const title = item.title.startsWith(item.minute) ? item.title : `${item.minute} ${item.title}`;
     return `${tag}${team}${title}${score}`.replace(/\s+/g, " ").trim();
   });
@@ -244,7 +250,9 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       const unnamed = unnamedEventLabel(side.home, "goal");
       const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
       const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
-      const goalTitle = event.type === "goal" && assist
+      const goalTitle = event.unnamed && /第.+分钟 进球/.test(event.text || "")
+        ? event.text
+        : event.type === "goal" && assist
         ? `${player && player !== unnamed ? `${player} ` : ""}进球（助攻：${assist}）`
         : (player && player !== unnamed ? `${player} ${kind}` : unnamed);
       items.push({

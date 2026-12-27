@@ -3,7 +3,7 @@ import { canonicalLeagueLabel } from "./league-labels";
 import { colorForLeague } from "./leagues";
 import { getLiveFast, peekLiveFast, peekLiveMatches } from "./live-fast";
 import { freshLiveTicks } from "./live-fresh";
-import { guardFootballBoard } from "./live-guard";
+import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks, tickMatches } from "./live-ticks";
 import { formatSingaporeDate, formatSingaporeTime, singaporeDateOf } from "./time";
 import type { LiveTick, Match, ScoreboardPayload } from "./types";
@@ -71,8 +71,15 @@ function matchFromTick(tick: LiveTick, date: string): Match {
 
 export async function overlayTodayLive(payload: ScoreboardPayload, token: string, date: string): Promise<ScoreboardPayload> {
   if (date !== formatSingaporeDate() || payload.sport && payload.sport !== "football") return payload;
-  void getLiveFast(token).catch(() => undefined);
-  const snapshot = peekLiveFast(token);
+  let snapshot = peekLiveFast(token);
+  if (!snapshot || snapshot.stale) {
+    snapshot = await Promise.race([
+      getLiveFast(token),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+    ]).catch(() => snapshot) || snapshot;
+  } else {
+    void getLiveFast(token).catch(() => undefined);
+  }
   const ticks = snapshot && !snapshot.stale ? freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString()) : [];
   const liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
   let matches = payload.matches;
@@ -92,6 +99,13 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
   if (missing.length) {
     matches = ensureInplayMatches(matches, missing.map((tick) => matchFromTick(tick, date)));
     changed = true;
+  }
+  if (snapshot && !snapshot.stale) {
+    const closed = closeDroppedLiveMatches(matches, ticks, liveMatches);
+    if (closed !== matches) {
+      matches = closed;
+      changed = true;
+    }
   }
   if (changed) {
     matches = guardFootballBoard(collapseBetsFixtures(matches.map((match) => settleLiveMatch(match))), date);

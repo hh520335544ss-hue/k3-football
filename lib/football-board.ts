@@ -4,7 +4,7 @@ import { betsCoolingDown } from "./bets-client";
 import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "./bets-football";
 import { loadScoreboard } from "./espn";
 import { getLiveFast, peekLiveFast } from "./live-fast";
-import { guardFootballBoard } from "./live-guard";
+import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
@@ -27,10 +27,18 @@ async function finishFootball(matches: Match[], tab: string) {
 async function overlayLiveClocks(matches: Match[], token: string) {
   if (!matches.some((match) => match.state === "in")) return matches;
   try {
-    void getLiveFast(token).catch(() => undefined);
-    const snapshot = peekLiveFast(token);
+    let snapshot = peekLiveFast(token);
+    if (!snapshot || snapshot.stale) {
+      snapshot = await Promise.race([
+        getLiveFast(token),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+      ]).catch(() => snapshot);
+    } else {
+      void getLiveFast(token).catch(() => undefined);
+    }
     if (!snapshot || snapshot.stale) return matches.map(settleLiveMatch);
-    return applyLiveTicks(matches, snapshot.ticks).map(settleLiveMatch);
+    const ticked = applyLiveTicks(matches, snapshot.ticks);
+    return closeDroppedLiveMatches(ticked, snapshot.ticks).map(settleLiveMatch);
   } catch {
     return matches.map(settleLiveMatch);
   }

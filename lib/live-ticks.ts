@@ -16,7 +16,7 @@ const TICK_ALIAS: Record<string, string> = {
 };
 
 function tickName(value: string): string {
-  const raw = value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  const raw = (value || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   return TICK_ALIAS[raw] || raw;
 }
 
@@ -33,6 +33,7 @@ function tickNameHit(left: string, right: string): boolean {
 export function tickMatches(match: Match, tick: LiveTick): boolean {
   if (tick.id === match.id) return true;
   if (match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`)) return true;
+  if (!tick.homeName && !tick.awayName && !tick.homeNameZh && !tick.awayNameZh) return false;
   if (!gendersAgree(matchGenderLabels(match), [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh])) return false;
   const home = [match.home.name, match.home.nameZh];
   const away = [match.away.name, match.away.nameZh];
@@ -105,6 +106,19 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     const tick = ticks.find((item) => tickMatches(match, item));
     if (!tick || match.state === "other" || match.state === "post") return match;
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
+    if (tick.state === "post" || /完场|FT|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`)) {
+      changed = true;
+      return {
+        ...match,
+        state: "post" as const,
+        statusText: "完场",
+        minute: "",
+        timerRunning: false,
+        clockSeconds: null,
+        home: { ...match.home, score: tick.homeScore ?? match.home.score },
+        away: { ...match.away, score: tick.awayScore ?? match.away.score },
+      };
+    }
     if (sameTickView(match, tick)) return match;
     changed = true;
     const extra = match.period >= 3 || match.extraHome != null || match.extraAway != null || /加时/.test(match.statusText || "");

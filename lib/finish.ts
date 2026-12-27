@@ -149,7 +149,7 @@ function minuteValue(minute: string): number {
 export function finishBadge(match: Match): string {
   if (match.finishKind === "ap" || /点球完/.test(match.statusText || "")) return "点球完";
   if (match.finishKind === "aet" || /加时完/.test(match.statusText || "")) return "加时完";
-  if (match.state === "post") return match.statusText && match.statusText !== "完场" ? match.statusText : "完场";
+  if (match.state === "post") return match.statusText && match.statusText !== "完场" && match.statusText !== "完" ? match.statusText : "完";
   return match.statusText || "";
 }
 

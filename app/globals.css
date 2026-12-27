@@ -3186,6 +3186,7 @@ body, .app, .detail, .panel, .home-tab, .insights-tab, .library-tab, .profile-ta
 }
 .event-banner.red { background: #fef2f2; color: #991b1b; }
 .event-banner.corner { background: #eff6ff; color: #1d4ed8; }
+.event-banner.ft { background: #ecfdf3; color: #166534; }
 .event-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .event-banner-main b, .event-banner-main em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app.detail-open .event-banner {
@@ -4311,6 +4312,7 @@ html:not([data-theme="light"]) .event-banner.goal {
 }
 html:not([data-theme="light"]) .event-banner.red { border: 1px solid rgba(255, 77, 109, 0.45); color: #fecdd3; }
 html:not([data-theme="light"]) .event-banner.corner { border: 1px solid rgba(56, 189, 248, 0.4); color: #bae6fd; }
+html:not([data-theme="light"]) .event-banner.ft { border: 1px solid rgba(74, 222, 128, 0.4); color: #bbf7d0; }
 @keyframes rowflashgold {
   0%, 100% { background: var(--card); }
   40% { background: rgba(245, 183, 49, 0.28); }
