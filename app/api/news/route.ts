@@ -1,9 +1,10 @@
-import { isNewsCategory, isNewsTopic, loadNews } from "@/lib/news";
+import { isNewsCategory, isNewsTopic, loadNews, startNewsWarmup } from "@/lib/news";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  startNewsWarmup();
   if (!rateLimit(`news:${clientKey(request)}`, 40)) {
     return Response.json({ ok: false, error: "请求过于频繁，请稍后再试" }, { status: 429 });
   }

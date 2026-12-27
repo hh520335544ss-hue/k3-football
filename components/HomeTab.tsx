@@ -14,11 +14,23 @@ import { depthTiltHandlers } from "@/components/DepthTilt";
 import { useEffect, useMemo, useState } from "react";
 
 function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
-  const upcomingHot = (match: Match) => isHotMatch(match) && (match.state === "in" || match.state === "pre");
-  const hotA = upcomingHot(a);
-  const hotB = upcomingHot(b);
-  if (hotA !== hotB) return hotA ? -1 : 1;
-  if (hotA && hotB) {
+  const rank = (match: Match) => {
+    if (match.state === "in" && isHotMatch(match)) return 0;
+    if (match.state === "pre" && isHotMatch(match)) return 1;
+    if (match.state === "in") return 2;
+    return 3;
+  };
+  const rankA = rank(a);
+  const rankB = rank(b);
+  if (rankA !== rankB) return rankA - rankB;
+  if (rankA === 0) {
+    const hot = Number(isHotMatch(b)) - Number(isHotMatch(a));
+    if (hot) return hot;
+    const heat = heatScore(b) - heatScore(a);
+    if (heat) return heat;
+    return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
+  }
+  if (rankA === 1) {
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
     return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);

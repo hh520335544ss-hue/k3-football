@@ -192,7 +192,7 @@ function competitionZh(raw: string): string {
   if (/super cup|supercoppa|超级杯/i.test(text)) return "超级杯";
   if (/premier league|英超/i.test(text) && /egypt|埃及/i.test(text)) return "埃及超";
   if (/fa cup|足总杯/i.test(text)) return "足总杯";
-  if (/league cup|联赛杯/i.test(text)) return "联赛杯";
+  if (/league cup|carling|carabao|efl cup|联赛杯/i.test(text)) return "联赛杯";
   const continental = championsLeagueZh(text);
   if (continental) return continental;
   if (/champions league|欧冠/i.test(text)) return "欧冠";

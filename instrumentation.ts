@@ -3,7 +3,9 @@ export async function register() {
   if (process.env.npm_lifecycle_event !== "build" && process.env.NEXT_PHASE !== "phase-production-build") {
     const { startFootballWarmup } = await import("@/lib/board-warm");
     const { loadAutoFootballBoard } = await import("@/lib/football-board");
+    const { startNewsWarmup } = await import("@/lib/news");
     startFootballWarmup((date, betsToken, footballKey) => loadAutoFootballBoard({ date, tab: "", betsToken, footballKey }));
+    startNewsWarmup();
     setTimeout(() => void warmBoard().catch(() => undefined), 1500);
   }
   // v2.5.9: do not block startup on the DB ping.

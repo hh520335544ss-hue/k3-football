@@ -1845,6 +1845,25 @@ function H2hCard({
           return <i key={`h2h-block-${row.date}-${index}`} className={`form-block ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>;
         })}
       </span>
+      <div className="form-spark" aria-label={`历史交锋近${Math.min(10, rows.length)}场进失球`}>
+        {rows.slice(0, 10).map((row, index) => {
+          const currentHomeIsHistoricalHome = sameClubName(row.homeZh, match.home.nameZh) || sameClubName(row.homeZh, match.home.name);
+          const scored = currentHomeIsHistoricalHome ? row.homeScore : row.awayScore;
+          const conceded = currentHomeIsHistoricalHome ? row.awayScore : row.homeScore;
+          const peak = Math.max(scored, conceded, 1);
+          const badge = h2hBadge(row, match);
+          return (
+            <span className="form-spark-col" key={`h2h-spark-${row.date}-${index}`}>
+              <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>
+              <span className="form-spark-bars">
+                <b className="for" style={{ height: `${(scored / peak) * 100}%` }} title={`进 ${scored}`} />
+                <b className="against" style={{ height: `${(conceded / peak) * 100}%` }} title={`失 ${conceded}`} />
+              </span>
+              <em>{scored}-{conceded}</em>
+            </span>
+          );
+        })}
+      </div>
       <div className="h2h-metrics">
         <span><b>{summary.avgGoals}</b>场均进球</span>
         <span><b>{rateText(summary.over25 ?? Math.round((summary.over25Rate / 100) * played), played)}</b>大2.5球率</span>
@@ -1898,8 +1917,8 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
         {form.results.slice(0, 10).map((result, index) => <i key={`${title}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
       </span>
       {form.matches.length ? (
-        <div className="form-spark" aria-label={`${title} 近${Math.min(6, form.matches.length)}场进失球`}>
-          {form.matches.slice(0, 6).map((row, index) => {
+        <div className="form-spark" aria-label={`${title} 近${Math.min(10, form.matches.length)}场进失球`}>
+          {form.matches.slice(0, 10).map((row, index) => {
             const homeSide = row.homeZh === form.nameZh;
             const scored = homeSide ? row.homeScore : row.awayScore;
             const conceded = homeSide ? row.awayScore : row.homeScore;
