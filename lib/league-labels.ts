@@ -12,6 +12,7 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/ivory\s*coast\s*ligue\s*2|ivorycoastligue2/i, "科特迪瓦乙"],
   [/emperor'?s?\s*cup|japan\s*fa\s*cup|日本足总杯|天皇杯/i, "天皇杯"],
   [/carling|carabao|efl cup|english league cup|联赛杯/i, "联赛杯"],
+  [/liga\s*portugal\s*2|portugal\s*segunda(?:\s*liga)?|segunda\s*liga.*portugal|葡萄牙甲|葡甲/i, "葡甲"],
   [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
 ];
 

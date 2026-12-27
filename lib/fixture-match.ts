@@ -1,7 +1,15 @@
 const DROP = new Set([
   "fc", "cf", "afc", "sc", "ac", "club", "sport", "de", "the", "sporting", "royal",
   "kv", "kvc", "ksv", "sk", "sv", "fk", "if", "bk", "as", "ss", "us", "rc", "cd", "ud", "sd",
+  "futebol", "sad", "clube", "football",
 ]);
+
+const SUFFIX_ONLY = new Set([
+  ...DROP,
+  "sad", "futebol", "clube",
+]);
+
+const CLUB_KIND = new Set(["city", "fa", "united", "town", "athletic", "wanderers", "rovers", "county"]);
 
 const ALIAS: Record<string, string> = {
   sint: "st",
@@ -85,6 +93,10 @@ const NAME_ALIAS: Record<string, string> = {
   "es hammam sousse": "hammam sousse",
   "hamam sousse": "hammam sousse",
   "hammam sousse": "hammam sousse",
+  avs: "avs",
+  "avs futebol": "avs",
+  "avs futebol sad": "avs",
+  "avs sad": "avs",
 };
 
 const WOMEN_LEAGUE_IDS = new Set(["18992"]);
@@ -123,15 +135,39 @@ export function stripGenderMarks(value: string): string {
     .trim();
 }
 
-export function normalizeTeamName(value: string): string {
-  const normalized = stripGenderMarks(value)
+export function reserveSquadMark(value: string): string {
+  const text = (value || "").trim();
+  if (!text) return "";
+  if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(text) || /(?:II|二)队$/i.test(text)) return "ii";
+  if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(text) || /B队$/i.test(text) || /布队$/.test(text)) return "b";
+  return "";
+}
+
+export function reserveMarksAgree(left: string, right: string): boolean {
+  return reserveSquadMark(left) === reserveSquadMark(right);
+}
+
+function rawTeamName(value: string): string {
+  return stripGenderMarks(value)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/&/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim();
-  return NAME_ALIAS[normalized] || normalized;
+}
+
+function stripClubSuffixes(value: string): string {
+  const tokens = value.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && SUFFIX_ONLY.has(tokens[tokens.length - 1])) tokens.pop();
+  while (tokens.length > 1 && SUFFIX_ONLY.has(tokens[0]) && tokens[0] !== "sporting") tokens.shift();
+  return tokens.join(" ");
+}
+
+export function normalizeTeamName(value: string): string {
+  const raw = rawTeamName(value);
+  const stripped = stripClubSuffixes(raw);
+  return NAME_ALIAS[raw] || NAME_ALIAS[stripped] || stripped || raw;
 }
 
 export function teamTokens(value: string): string[] {
@@ -141,26 +177,65 @@ export function teamTokens(value: string): string[] {
     .filter((token) => token && !DROP.has(token) && token !== "w");
 }
 
+function clubKinds(tokens: string[]): string[] {
+  return tokens.filter((token) => CLUB_KIND.has(token)).sort();
+}
+
+function clubKindsConflict(left: string[], right: string[]): boolean {
+  const a = clubKinds(left);
+  const b = clubKinds(right);
+  if (!a.length || !b.length) return false;
+  return a.join(" ") !== b.join(" ");
+}
+
+function prefixAbbrevMatch(left: string, right: string): boolean {
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length <= right.length ? right : left;
+  if (shorter.length < 3 || shorter === longer) return false;
+  if (!longer.startsWith(shorter)) return false;
+  const rest = longer.slice(shorter.length).trim();
+  if (!rest) return true;
+  return rest.split(/\s+/).every((token) => SUFFIX_ONLY.has(token) || DROP.has(token));
+}
+
 function tokensMatch(left: string[], right: string[]): boolean {
   if (!left.length || !right.length) return false;
+  if (clubKindsConflict(left, right)) return false;
   const a = left.join(" ");
   const b = right.join(" ");
   if (a === b) return true;
-  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+  if (prefixAbbrevMatch(a, b)) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) {
+    const shorter = a.length <= b.length ? a : b;
+    const longer = a.length <= b.length ? b : a;
+    const rest = longer.replace(shorter, " ").replace(/\s+/g, " ").trim();
+    if (!rest || rest.split(/\s+/).every((token) => SUFFIX_ONLY.has(token) || DROP.has(token) || CLUB_KIND.has(token) === false && token.length < 3)) {
+      if (!clubKindsConflict(left, right)) return rest.split(/\s+/).filter(Boolean).every((token) => SUFFIX_ONLY.has(token) || DROP.has(token));
+    }
+  }
   const shorter = left.length <= right.length ? left : right;
   const longer = left.length <= right.length ? right : left;
-  const distinctive = shorter.filter((token) => token.length >= 4);
+  const distinctive = shorter.filter((token) => token.length >= 3 && !DROP.has(token));
   if (!distinctive.length) return false;
-  return distinctive.every((token) => longer.includes(token));
+  if (!distinctive.every((token) => longer.includes(token))) return false;
+  const leftover = longer.filter((token) => !shorter.includes(token) && !DROP.has(token) && !SUFFIX_ONLY.has(token));
+  return leftover.length === 0;
 }
 
 export function teamNamesMatch(a: string, b: string, ignoreGender = false): boolean {
   if (!ignoreGender && isWomenLabel(a) !== isWomenLabel(b)) return false;
+  if (!reserveMarksAgree(a, b)) return false;
   const left = normalizeTeamName(a);
   const right = normalizeTeamName(b);
   if (!left || !right || left.length < 2 || right.length < 2) return false;
   if (left === right) return true;
-  if (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))) return true;
+  if (prefixAbbrevMatch(left, right)) return true;
+  if (left.length >= 3 && right.length >= 3 && (left.startsWith(right) || right.startsWith(left))) {
+    const shorter = left.length <= right.length ? left : right;
+    const longer = left.length <= right.length ? right : left;
+    const rest = longer.slice(shorter.length).trim();
+    if (!rest || rest.split(/\s+/).every((token) => SUFFIX_ONLY.has(token) || DROP.has(token))) return true;
+  }
   return tokensMatch(teamTokens(a), teamTokens(b));
 }
 

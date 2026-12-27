@@ -9,7 +9,7 @@ import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSing
 import { betsDisplayClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveMarksAgree, teamNamesMatch } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -280,6 +280,7 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
   if ((cc === "au" || /australia|a-league/i.test(name)) && /a-league men|a league men/i.test(name)) return "澳超";
   if ((cc === "it" || /italy|italian/i.test(name)) && /serie b/i.test(name)) return "意乙";
   if ((cc === "pt" || /portugal/i.test(name)) && /liga portugal(?!\s*2)/i.test(name)) return "葡超";
+  if ((cc === "pt" || /portugal|葡萄牙/i.test(name)) && /liga portugal\s*2|segunda/i.test(name)) return "葡甲";
   if ((cc === "ma" || /morocco/i.test(name)) && /botola pro/i.test(name)) return "摩洛哥超";
   return "";
 }
@@ -371,9 +372,10 @@ function normTeam(value: string): string {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football)\b/g, " ")
+    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football|futebol|sad|clube)\b/g, " ")
     .replace(/(足球俱乐部)$/g, "")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  if (raw === "avs" || raw === "avsfutebolsad") return "avs";
   return TEAM_ALIAS[raw] || raw;
 }
 
@@ -382,7 +384,7 @@ function foldedLeftTokens(value: string): string[] {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football)\b/g, " ")
+    .replace(/\b(fc|cf|afc|sc|ac|as|us|sk|club|sport|sports|de|the|football|futebol|sad|clube)\b/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim()
     .split(/\s+/)
@@ -420,11 +422,24 @@ function squadSide(value: string): { women: boolean; youth: string } {
   };
 }
 
+function clubKindConflict(a: string, b: string): boolean {
+  const kind = (value: string) => {
+    const tokens = value.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter(Boolean);
+    return ["city", "fa", "united", "town"].filter((item) => tokens.includes(item)).sort().join(" ");
+  };
+  const left = kind(a);
+  const right = kind(b);
+  return Boolean(left && right && left !== right);
+}
+
 function namesClose(a: string, b: string): boolean {
   const squadA = squadSide(a);
   const squadB = squadSide(b);
   if (squadA.youth !== squadB.youth) return false;
+  if (!reserveMarksAgree(a, b)) return false;
+  if (clubKindConflict(a, b)) return false;
   if (aliasTeamsMatch(a, b)) return true;
+  if (teamNamesMatch(a, b, true)) return true;
   const left = normTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   const right = normTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   if (!left || !right || left.length < 2 || right.length < 2) return false;
@@ -440,16 +455,32 @@ function namesClose(a: string, b: string): boolean {
     const shorter = tokensLeft.length <= tokensRight.length ? tokensLeft : tokensRight;
     const longer = tokensLeft.length <= tokensRight.length ? tokensRight : tokensLeft;
     const generic = new Set(["united", "city", "town", "athletic", "rangers", "sporting", "real", "union", "club"]);
-    const distinctive = shorter.filter((token) => token.length >= 4 && !generic.has(token));
-    if (distinctive.length && distinctive.every((token) => longer.some((item) => item === token || item.includes(token) || token.includes(item)))) return true;
+    const distinctive = shorter.filter((token) => token.length >= 3 && !generic.has(token));
+    if (distinctive.length && distinctive.every((token) => longer.some((item) => item === token || item.includes(token) || token.includes(item)))) {
+      const leftover = longer.filter((token) => !shorter.includes(token) && !generic.has(token));
+      if (!leftover.length) return true;
+    }
   }
+  const shorterName = left.length <= right.length ? left : right;
+  const longerName = left.length <= right.length ? right : left;
+  if (shorterName.length >= 3 && longerName.startsWith(shorterName) && /^(futebol|sad|clube|fc|sc|cf)*$/.test(longerName.slice(shorterName.length))) return true;
   const cjk = /[\u4e00-\u9fff]/.test(left) || /[\u4e00-\u9fff]/.test(right);
   const min = cjk ? 2 : 4;
-  if (left.length >= min && right.length >= min && (left.includes(right) || right.includes(left))) return true;
+  if (left.length >= min && right.length >= min && (left.includes(right) || right.includes(left))) {
+    const shorter = left.length <= right.length ? left : right;
+    const longer = left.length <= right.length ? right : left;
+    const rest = longer.replace(shorter, "");
+    if (!rest || /^(futebol|sad|clube|fc|sc|cf)+$/.test(rest)) return true;
+  }
   const foldedLeft = foldTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   const foldedRight = foldTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   if (foldedLeft && foldedRight && foldedLeft === foldedRight) return true;
-  if (foldedLeft.length >= 4 && foldedRight.length >= 4 && (foldedLeft.includes(foldedRight) || foldedRight.includes(foldedLeft))) return true;
+  if (foldedLeft.length >= 3 && foldedRight.length >= 3 && (foldedLeft.startsWith(foldedRight) || foldedRight.startsWith(foldedLeft))) {
+    const shorter = foldedLeft.length <= foldedRight.length ? foldedLeft : foldedRight;
+    const longer = foldedLeft.length <= foldedRight.length ? foldedRight : foldedLeft;
+    const rest = longer.slice(shorter.length);
+    if (!rest || /^(futebol|sad|clube|fc|sc|cf)+$/.test(rest)) return true;
+  }
   const max = Math.max(foldedLeft.length, foldedRight.length);
   if (max < 6) return false;
   return editDistance(foldedLeft, foldedRight) <= Math.max(1, Math.floor(max * 0.22));

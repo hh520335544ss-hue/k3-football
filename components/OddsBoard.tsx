@@ -14,6 +14,7 @@ import {
   settleHandicap,
   settleOverUnder,
 } from "@/lib/odds";
+import { ConfidenceStrip } from "@/components/ConfidenceStrip";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
 import { safeFetchJson } from "@/lib/safe-fetch";
@@ -383,7 +384,7 @@ export function OddsBoard({
 
   return (
     <div className="odds-board odds-clean">
-      <ConfidenceBar book={book} />
+      <ConfidenceStrip books={books} book={book} match={match} />
       <div className="odds-pills" role="tablist" aria-label="指数玩法">
         {([
           ["ah", "让球"],

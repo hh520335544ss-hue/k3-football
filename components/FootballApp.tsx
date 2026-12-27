@@ -8,6 +8,8 @@ import { ProfileTab, type ProfilePanel } from "@/components/ProfileTab";
 import { MatchDetailView } from "@/components/MatchDetailView";
 import { OddsMoveDrawer } from "@/components/OddsMoveDrawer";
 import { MiniTracker } from "@/components/MiniTracker";
+import { FollowScoreStrip } from "@/components/FollowScoreStrip";
+import { ConfidenceStrip } from "@/components/ConfidenceStrip";
 import { listMarketText } from "@/components/OddsBoard";
 import { lineJumpBadge } from "@/lib/odds";
 import { liveWaterStamp, matchHasGenuineOddsMove, oddsViewLines, openLiveMoveLine, primaryListBook } from "@/lib/odds-move";
@@ -272,6 +274,7 @@ export function FootballApp() {
   const [moveOnly, setMoveOnly] = useState(false);
   const [moveMatch, setMoveMatch] = useState<Match | null>(null);
   const [listBooks, setListBooks] = useState<Record<string, MarketBook | null>>({});
+  const [listBookSets, setListBookSets] = useState<Record<string, MarketBook[]>>({});
   const listBooksRef = useRef<Record<string, MarketBook | null>>({});
   const [date, setDate] = useState(formatSingaporeDate());
   const [payload, setPayload] = useState<ScoreboardPayload | null>(null);
@@ -1317,6 +1320,13 @@ export function FootballApp() {
   const listEpoch = `${date}|${sport}|${filter}|${gameFilter}|${query}|${sortMode}|${leagueNone ? "none" : leaguePick.join(",")}|${oddsOnly ? "odds" : "all"}|${moveOnly ? "move" : "all"}|${listView}|${groupMode ? "group" : "flat"}`;
   const { count: paintedCount, sentinelRef } = useProgressiveCount(listed.length, listEpoch, Math.max(40, pinnedFloor));
   const painted = listed.slice(0, paintedCount);
+  const followedStrip = useMemo(() => {
+    const pool = new Map<string, Match>();
+    for (const match of [...matches, ...boardMatches, ...homeMatches, ...scopeMatches]) pool.set(match.id, match);
+    return [...pool.values()]
+      .filter((match) => stars.includes(match.id) && (match.state === "in" || match.state === "pre") && isFootballMatch(match))
+      .sort((a, b) => Number(b.state === "in") - Number(a.state === "in") || a.kickoff.localeCompare(b.kickoff));
+  }, [matches, boardMatches, homeMatches, scopeMatches, stars]);
   const watchedLive = useMemo(() => {
     const pool = new Map<string, Match>();
     for (const match of [...matches, ...boardMatches, ...homeMatches, ...scopeMatches]) pool.set(match.id, match);
@@ -1491,6 +1501,7 @@ export function FootballApp() {
             continue;
           }
           setListBooks((prev) => ({ ...prev, [match.id]: (json.book as MarketBook) || null }));
+          setListBookSets((prev) => ({ ...prev, [match.id]: Array.isArray(json.books) ? json.books as MarketBook[] : [] }));
           await new Promise((resolve) => window.setTimeout(resolve, 280));
         } catch {
           if (!cancelled) {
@@ -1523,6 +1534,7 @@ export function FootballApp() {
           const json = await res.json().catch(() => ({}));
           if (cancelled) return;
           setListBooks((prev) => ({ ...prev, [match.id]: (json.book as MarketBook) || match.market || null }));
+          setListBookSets((prev) => ({ ...prev, [match.id]: Array.isArray(json.books) ? json.books as MarketBook[] : [] }));
         } catch {
           if (!cancelled) setListBooks((prev) => ({ ...prev, [match.id]: match.market || null }));
         }
@@ -2100,6 +2112,7 @@ export function FootballApp() {
                   oddsView={listView === "odds"}
                   oddsFormat={settings?.oddsFormat || "HK"}
                   book={primaryListBook(match, listBooks[match.id])}
+                  books={listBookSets[match.id]}
                   onOpen={openMatchById}
                   onOdds={oddsMatchById}
                   onStar={starMatchById}
@@ -2331,6 +2344,14 @@ export function FootballApp() {
         </div>
       )}
 
+      {followedStrip.length ? (
+        <FollowScoreStrip
+          matches={followedStrip}
+          flashIds={flashIds}
+          onOpen={(match) => void openMatch(match)}
+        />
+      ) : null}
+
       {!selected && miniMatch && miniMatch.id !== miniHidden ? (
         <MiniTracker
           match={miniMatch}
@@ -2449,6 +2470,7 @@ function sameMatchRow(prev: MatchRowProps, next: MatchRowProps): boolean {
     && prev.oddsView === next.oddsView
     && prev.oddsFormat === next.oddsFormat
     && sameBook(prev.book, next.book)
+    && prev.books === next.books
     && prev.onOpen === next.onOpen
     && prev.onOdds === next.onOdds
     && prev.onStar === next.onStar;
@@ -2470,6 +2492,7 @@ interface MatchRowProps {
   oddsView?: boolean;
   oddsFormat?: OddsFormat;
   book?: MarketBook | null;
+  books?: MarketBook[];
   onOpen: (id: string) => void;
   onOdds?: (id: string) => void;
   onStar: (id: string) => void;
@@ -2491,6 +2514,7 @@ const MatchRow = memo(function MatchRow({
   oddsView = false,
   oddsFormat = "HK",
   book,
+  books,
   onOpen,
   onOdds,
   onStar,
@@ -2567,6 +2591,9 @@ const MatchRow = memo(function MatchRow({
             <CardBadges team={match.away} side="away" showYellow={showYellow} yellow={match.yellowCards?.away ?? match.away.yellow} red={match.redCards?.away ?? match.away.red} />
           </div>
         </div>
+        {(book?.mlLive || book?.mlOpen || match.market?.mlLive || match.market?.mlOpen) ? (
+          <ConfidenceStrip compact books={books} book={book || match.market} match={match} />
+        ) : null}
         <div className="line-meta">
           {cupLine ? <span className="finish-subline">{cupLine}</span> : null}
           {cupLine && meta ? "   " : null}

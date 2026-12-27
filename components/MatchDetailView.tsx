@@ -16,7 +16,8 @@ import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraB
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
-import { deVigMoneyline, formatLineNumber, formatOdds } from "@/lib/odds";
+import { formatLineNumber, formatOdds } from "@/lib/odds";
+import { ConfidenceStrip } from "@/components/ConfidenceStrip";
 import { playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
@@ -39,7 +40,7 @@ import {
   settleHandicap,
   settleOverUnder,
 } from "@/lib/odds";
-import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
+import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, MarketBook, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
 import { loadCleanWatchPref, loadSpeedModePref, loadWakeLockPref, saveCleanWatchPref, saveSpeedModePref, saveWakeLockPref, wakeLockSupported } from "@/lib/storage";
 import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
 
@@ -109,6 +110,7 @@ export function MatchDetailView({
   const [wakeSupported, setWakeSupported] = useState(false);
   const [keepScreen, setKeepScreen] = useState(false);
   const [watchCollapsed, setWatchCollapsed] = useState(false);
+  const [oddsBooks, setOddsBooks] = useState<MarketBook[]>([]);
   const [picked, setPicked] = useState<LineupPlayer | null>(null);
   const [pickedSide, setPickedSide] = useState<"home" | "away" | null>(null);
   const [giftBanner, setGiftBanner] = useState<ChatMessage | null>(null);
@@ -188,6 +190,24 @@ export function MatchDetailView({
       window.clearInterval(timer);
     };
   }, [match.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (betsToken?.trim()) headers["x-betsapi-token"] = betsToken.trim();
+    fetch(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(oddsBook || "crown-bet365")}&date=${encodeURIComponent(match.singaporeDate || "")}`, { cache: "no-store", headers })
+      .then(async (res) => {
+        const json = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        setOddsBooks(Array.isArray(json.books) ? json.books as MarketBook[] : []);
+      })
+      .catch(() => {
+        if (!cancelled) setOddsBooks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id, match.singaporeDate, oddsBook, betsToken]);
 
   useEffect(() => {
     const gift = latestGift(chatMessages);
@@ -331,6 +351,8 @@ export function MatchDetailView({
         <SpeedScan match={match} oddsFormat={oddsFormat} onOpenEvent={openEventPlayer} />
       ) : null}
 
+      <ConfidenceStrip books={oddsBooks} match={match} />
+
       {showWatchBar ? (
         <LiveWatchBar
           matches={watchMatches}
@@ -387,7 +409,6 @@ export function MatchDetailView({
       {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
       {tab === "odds" && (
         <>
-          <ImpliedProbBar match={match} />
           <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
         </>
       )}
@@ -1524,22 +1545,6 @@ function recentOuHit(form: TeamForm | null | undefined) {
   return { n: played.length, over, under, overPct: pct(over), underPct: pct(under) };
 }
 
-function ImpliedProbBar({ match }: { match: Match }) {
-  const ml = match.market?.mlLive;
-  const probs = deVigMoneyline(ml?.homeEu, ml?.drawEu, ml?.awayEu);
-  if (!probs) return null;
-  return (
-    <div className="implied-prob" aria-label={`主胜 ${probs.homePct}% · 平局 ${probs.drawPct}% · 客胜 ${probs.awayPct}%`}>
-      <div className="implied-prob-bar" aria-hidden="true">
-        <i className="home" style={{ width: `${probs.homePct}%` }} />
-        <i className="draw" style={{ width: `${probs.drawPct}%` }} />
-        <i className="away" style={{ width: `${probs.awayPct}%` }} />
-      </div>
-      <p>主胜 {probs.homePct}% · 平局 {probs.drawPct}% · 客胜 {probs.awayPct}%</p>
-    </div>
-  );
-}
-
 function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {
   const halves = match.stats?.halves;
   const hasHalves = Boolean(halves?.first || halves?.second);
@@ -1558,7 +1563,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
   const h2hSummary = summarizeVisibleH2h(h2hRows, match);
   return (
     <div className="analysis-board">
-      <ImpliedProbBar match={match} />
+      <ConfidenceStrip match={match} />
       <div className="analysis-crests">
         <span><TeamCrest logo={match.home.logo} name={match.home.nameZh} size={40} /><b>{match.home.nameZh}</b></span>
         <span><TeamCrest logo={match.away.logo} name={match.away.nameZh} size={40} /><b>{match.away.nameZh}</b></span>

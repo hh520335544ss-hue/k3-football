@@ -76,6 +76,7 @@ function hydrateDisk(): void {
     for (const [key, value] of rows) {
       if (!key || !value?.matches) continue;
       const current = store.get(key);
+      if (current?.value?.matches?.length) continue;
       if (current?.value?.fetchedAt && stampAgeMs(current.value.fetchedAt) <= stampAgeMs(value.fetchedAt)) continue;
       store.set(key, { value, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
     }

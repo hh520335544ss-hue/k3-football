@@ -6,7 +6,7 @@ import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-n
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { normalizeUnnamedEvent } from "./finish";
-import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels } from "./fixture-match";
+import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
 import type { Match, MatchDetail, MatchEvent, MatchState, MatchStats, PeriodScore, SportId, TeamSide } from "./types";
 
@@ -701,10 +701,17 @@ function womenAmericaName(name: string, nameZh: string, league: string, country:
   return nameZh;
 }
 
+function liveScoreEnglishName(localized: string, englishRaw: string): string {
+  const english = englishRaw || localized;
+  if (!englishRaw || !localized || hasHan(localized) || hasHan(englishRaw)) return english;
+  if (teamNamesMatch(localized, englishRaw, true)) return englishRaw;
+  return localized;
+}
+
 function teamFrom(raw: unknown, score: number | null, league = "", country = ""): TeamSide {
   const team = asRecord(asArray(raw)[0] || raw);
   const localized = str(team.Nm) || "待定";
-  const english = str(team.NmEn) || localized;
+  const english = liveScoreEnglishName(localized, str(team.NmEn));
   const mapped = localizeTeamName(english, hasHan(localized) ? localized : "") || cachedTeamNameZh(english) || teamNameZh(hasHan(localized) ? localized : english);
   if (english && hasHan(mapped)) rememberTeamNamePair(english, mapped);
   const nameZh = womenAmericaName(english || localized, mapped, league, country);
@@ -919,19 +926,30 @@ function normName(value: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\b(fc|cf|afc|sc|ac|club|united|city|the)\b/g, " ")
+    .replace(/\b(fc|cf|afc|sc|ac|club|the|futebol|sad|clube)\b/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim();
 }
 
 function namesClose(a: TeamSide, b: TeamSide): boolean {
   if (!gendersAgree([a.name, a.nameZh, a.shortName, a.abbr], [b.name, b.nameZh, b.shortName, b.abbr])) return false;
-  const left = [a.name, a.nameZh, a.shortName, a.abbr].map(normName).filter((item) => item.length >= 2);
-  const right = [b.name, b.nameZh, b.shortName, b.abbr].map(normName).filter((item) => item.length >= 2);
+  const labelsLeft = [a.name, a.nameZh, a.shortName, a.abbr];
+  const labelsRight = [b.name, b.nameZh, b.shortName, b.abbr];
+  const leftMark = reserveSquadMark(a.name) || reserveSquadMark(a.nameZh);
+  const rightMark = reserveSquadMark(b.name) || reserveSquadMark(b.nameZh);
+  if (leftMark !== rightMark) return false;
+  if (labelsLeft.some((left) => labelsRight.some((right) => teamNamesMatch(left, right, true)))) return true;
+  const left = labelsLeft.map(normName).filter((item) => item.length >= 2);
+  const right = labelsRight.map(normName).filter((item) => item.length >= 2);
   for (const x of left) {
     for (const y of right) {
       if (x === y) return true;
-      if (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x))) return true;
+      const shorter = x.length <= y.length ? x : y;
+      const longer = x.length <= y.length ? y : x;
+      if (shorter.length >= 3 && longer.startsWith(shorter)) {
+        const rest = longer.slice(shorter.length).trim();
+        if (!rest || rest.split(/\s+/).every((token) => /^(fc|cf|sc|futebol|sad|clube)$/.test(token))) return true;
+      }
     }
   }
   return false;

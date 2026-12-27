@@ -18,6 +18,11 @@ const TEAM_ALIAS: Record<string, string> = {
   adelaide: "adelaideunited",
   阿德莱德联: "adelaideunited",
   阿德莱德: "adelaideunited",
+  avs: "avs",
+  avsfutebol: "avs",
+  avsfutebolsad: "avs",
+  avssad: "avs",
+  阿维什镇: "avs",
 };
 
 export function aliasTeamKey(name: string): string {

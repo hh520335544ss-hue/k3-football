@@ -254,6 +254,22 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "perak ii": "霹雳二队",
   "perak 2": "霹雳二队",
   "customs united": "海关联合",
+  ascoli: "阿斯科利",
+  "ascoli calcio": "阿斯科利",
+  mantova: "曼托瓦",
+  "mantova 1911": "曼托瓦",
+  avs: "阿维什镇",
+  "avs futebol sad": "阿维什镇",
+  "avs futebol": "阿维什镇",
+  "fc porto b": "波尔图B队",
+  "porto b": "波尔图B队",
+  "kuching city fc": "古晋城",
+  "kuching city": "古晋城",
+  "kuching fa": "古晋FA",
+  melaka: "马六甲",
+  "melaka fc": "马六甲",
+  imigresen: "移民局FC",
+  "imigresen fc": "移民局FC",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -302,16 +318,27 @@ const COUNTRY_TEAM_ZH: Record<string, string> = {
 };
 const LIVE_NAME_ZH = new Map<string, string>();
 
+function latinOnlyReserveMark(value: string): boolean {
+  const latin = value.match(/[A-Za-z]+/g) || [];
+  return latin.length > 0 && latin.every((token) => /^(b|ii)$/i.test(token));
+}
+
+function usableChineseName(value: string): boolean {
+  if (!value || !/[\u4e00-\u9fff]/.test(value)) return false;
+  if (!/[A-Za-z]/.test(value)) return true;
+  return latinOnlyReserveMark(value);
+}
+
 export function rememberTeamNamePair(english: string, chinese: string): void {
   const key = keyOf(english);
   const zh = chinese.trim();
-  if (!key || !zh || !/[\u4e00-\u9fff]/.test(zh) || /[A-Za-z]/.test(zh)) return;
+  if (!key || !zh || !usableChineseName(zh)) return;
   LIVE_NAME_ZH.set(key, zh);
 }
 
 export function cachedTeamNameZh(english: string): string {
   const cached = LIVE_NAME_ZH.get(keyOf(english)) || "";
-  return cached && !/[A-Za-z]/.test(cached) ? cached : "";
+  return cached && usableChineseName(cached) ? cached : "";
 }
 
 const WORD_ZH: Record<string, string> = {
@@ -379,6 +406,11 @@ function stripClubSuffix(value: string): string {
   return next || value;
 }
 
+function keepRequestedClubSuffix(nameZh: string, english: string): string {
+  if (/imigresen/i.test(english) && (nameZh === "移民局" || nameZh === "移民局FC")) return "移民局FC";
+  return nameZh;
+}
+
 function tidyChinese(value: string): string {
   const next = stripClubSuffix(toSimplifiedZh(value))
     .replace(/(\d+)\s*岁以下/g, "U$1")
@@ -392,7 +424,9 @@ function tidyChinese(value: string): string {
     .replace(/賽/g, "赛")
     .replace(/盃/g, "杯")
     .replace(/(^|[\s·・])(FC|SC|CF|AFC|FK|SK)\b/gi, "$1")
+    .replace(/移民局FC/g, "移民局§FC")
     .replace(/([\u4e00-\u9fff])(FC|SC|CF|AFC|FK|SK)(?=女足|U\d{2}|$)/gi, "$1")
+    .replace(/移民局§FC/g, "移民局FC")
     .replace(/^(Al|AL)[\s-]*/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -445,9 +479,17 @@ const SYLLABLES: Array<[string, string]> = [
   ["r", "尔"], ["s", "斯"], ["t", "特"], ["v", "夫"], ["w", "夫"], ["z", "兹"],
 ];
 
+function reserveMarkLabel(word: string): string {
+  if (/^b$/i.test(word)) return "B队";
+  if (/^ii$/i.test(word)) return "II队";
+  return "";
+}
+
 function transliterateWord(word: string): string {
   const lower = word.toLowerCase();
   if (WORD_ZH[lower] != null) return WORD_ZH[lower];
+  const reserve = reserveMarkLabel(word);
+  if (reserve) return reserve;
   if (/^u\d{2}$/i.test(word)) return word.toUpperCase();
   if (/^\d+$/.test(word)) return word;
   let rest = lower.replace(/[^a-z]/g, "");
@@ -476,8 +518,17 @@ export function transliterateName(name: string): string {
   return `${base}${women && !base.includes("女") ? "女足" : ""}${youth ? `U${youth[1]}` : ""}`;
 }
 
+function keepReserveMarks(value: string): string {
+  return value
+    .replace(/布队/g, "B队")
+    .replace(/([\u4e00-\u9fff])\s*B(?!队)/gi, "$1B队")
+    .replace(/([\u4e00-\u9fff])\s*II(?!队)/gi, "$1II队")
+    .replace(/B队队/g, "B队")
+    .replace(/II队队/g, "II队");
+}
+
 function translateLatinRuns(value: string): string {
-  return value.replace(/[A-Za-z][A-Za-z0-9.'-]*/g, (run) => transliterateWord(run) || "");
+  return keepReserveMarks(value.replace(/[A-Za-z][A-Za-z0-9.'-]*/g, (run) => reserveMarkLabel(run) || transliterateWord(run) || ""));
 }
 
 function squadMarks(name: string): { base: string; women: boolean; youth: string } {
@@ -512,10 +563,9 @@ function bareChinese(value: string): string {
 
 function unreliableChinese(source: string, english: string): boolean {
   if (!source) return false;
-  const guess = transliterateName(english).replace(/女足|U\d{2}/g, "");
-  if (guess && source.replace(/女足|女子|U\d{2}|\s/g, "") === guess) return true;
   if (/\d/.test(source) && /\d/.test(english) && /[\u4e00-\u9fff]/.test(source)) return true;
   if (/homosha\s*shen[gk]a/i.test(english) || source.replace(/\s/g, "") === "霍莫沙申加") return true;
+  if (/布队/.test(source) && /\bB\b/i.test(english)) return true;
   return false;
 }
 
@@ -542,21 +592,21 @@ export function localizeTeamName(english: string, chinese = ""): string {
     return withSquadMarks(dictionary, marks);
   }
   const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
-  if (cached && !/[A-Za-z]/.test(cached) && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
-    return withSquadMarks(cached, marks);
+  if (cached && usableChineseName(cached) && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
+    return withSquadMarks(keepReserveMarks(cached), marks);
   }
   const preferredRaw = chinese.trim() || (hasHan(english) ? english : "");
   const preferred = preferredRaw && unreliableChinese(preferredRaw, english || source) ? "" : preferredRaw;
   if (preferred && bareChinese(preferred)) {
-    const tidy = tidyChinese(preferred);
-    if (tidy && !hasLatin(tidy) && bareChinese(tidy)) return withSquadMarks(tidy, marks);
+    const tidy = keepReserveMarks(tidyChinese(preferred));
+    if (tidy && usableChineseName(tidy) && bareChinese(tidy)) return withSquadMarks(tidy, marks);
     if (tidy && hasHan(tidy)) {
-      const withoutAcronym = tidy.replace(/[A-Z]{2,4}/g, "");
-      const mixed = tidyChinese(translateLatinRuns(hasHan(withoutAcronym) ? withoutAcronym : tidy));
-      if (mixed && !hasLatin(mixed) && bareChinese(mixed) && !unreliableChinese(mixed, english || source)) return withSquadMarks(mixed, marks);
+      const withoutAcronym = tidy.replace(/\b(?!B\b|II\b)[A-Z]{2,4}\b/g, "");
+      const mixed = keepReserveMarks(tidyChinese(translateLatinRuns(hasHan(withoutAcronym) ? withoutAcronym : tidy)));
+      if (mixed && usableChineseName(mixed) && bareChinese(mixed) && !unreliableChinese(mixed, english || source)) return withSquadMarks(mixed, marks);
     }
   }
-  if (hasHan(english) && !hasLatin(english) && bareChinese(english)) return withSquadMarks(tidyChinese(english), marks);
+  if (hasHan(english) && usableChineseName(english) && bareChinese(english)) return withSquadMarks(keepReserveMarks(tidyChinese(english)), marks);
   const original = (marks.base || english || source).trim();
   return withSquadMarks(original || source, marks).replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2").replace(/([A-Za-z0-9])女足/g, "$1 女足");
 }
@@ -598,8 +648,8 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   return {
     ...match,
     leagueNameZh: tidyChinese(polished.replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
-    home: { ...match.home, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))) },
-    away: { ...match.away, nameZh: stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))) },
+    home: { ...match.home, nameZh: keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name) },
+    away: { ...match.away, nameZh: keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name) },
   };
 }
 

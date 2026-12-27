@@ -77,6 +77,55 @@ export function deVigMoneyline(homeEu: number | null | undefined, drawEu: number
   return { homePct: rounded[0], drawPct: rounded[1], awayPct: rounded[2] };
 }
 
+export interface BookConfidence {
+  homePct: number;
+  drawPct: number;
+  awayPct: number;
+  books: number;
+  source: "books" | "reference";
+  openHomePct: number | null;
+  openDrawPct: number | null;
+  openAwayPct: number | null;
+}
+
+function quoteOf(book: { mlLive?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null; mlOpen?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null } | null | undefined, which: "live" | "open") {
+  if (!book) return null;
+  const quote = which === "live" ? (book.mlLive || book.mlOpen) : (book.mlOpen || book.mlLive);
+  if (!quote) return null;
+  return deVigMoneyline(quote.homeEu, quote.drawEu, quote.awayEu);
+}
+
+function averageConfidence(rows: Array<{ homePct: number; drawPct: number; awayPct: number }>): { homePct: number; drawPct: number; awayPct: number } | null {
+  if (!rows.length) return null;
+  const home = rows.reduce((sum, row) => sum + row.homePct, 0) / rows.length;
+  const draw = rows.reduce((sum, row) => sum + row.drawPct, 0) / rows.length;
+  const away = rows.reduce((sum, row) => sum + row.awayPct, 0) / rows.length;
+  const rounded = deVigMoneyline(100 / Math.max(home, 0.01), 100 / Math.max(draw, 0.01), 100 / Math.max(away, 0.01));
+  if (rounded) return rounded;
+  return { homePct: Math.round(home), drawPct: Math.round(draw), awayPct: Math.max(0, 100 - Math.round(home) - Math.round(draw)) };
+}
+
+export function multiBookConfidence(
+  books: Array<{ mlLive?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null; mlOpen?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null }> | null | undefined,
+  fallback?: { mlLive?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null; mlOpen?: { homeEu: number | null; drawEu: number | null; awayEu: number | null } | null } | null,
+): BookConfidence | null {
+  const liveRows = (books || []).map((book) => quoteOf(book, "live")).filter((row): row is { homePct: number; drawPct: number; awayPct: number } => Boolean(row));
+  const openRows = (books || []).map((book) => quoteOf(book, "open")).filter((row): row is { homePct: number; drawPct: number; awayPct: number } => Boolean(row));
+  const live = averageConfidence(liveRows) || quoteOf(fallback, "live");
+  if (!live) return null;
+  const open = averageConfidence(openRows) || quoteOf(fallback, "open");
+  return {
+    homePct: live.homePct,
+    drawPct: live.drawPct,
+    awayPct: live.awayPct,
+    books: liveRows.length || 1,
+    source: liveRows.length > 1 ? "books" : "reference",
+    openHomePct: open?.homePct ?? null,
+    openDrawPct: open?.drawPct ?? null,
+    openAwayPct: open?.awayPct ?? null,
+  };
+}
+
 export function impliedConfidence(homeEu: number | null | undefined, drawEu: number | null | undefined, awayEu: number | null | undefined): ImpliedConfidence | null {
   const home = homeEu == null ? null : impliedProbability(homeEu);
   const away = awayEu == null ? null : impliedProbability(awayEu);
