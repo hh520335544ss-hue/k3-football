@@ -105,7 +105,7 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
   [/serie a|意甲/i, "意甲"],
   [/bundesliga|德甲/i, "德甲"],
   [/ligue 1|法甲/i, "法甲"],
-  [/primeira|葡超/i, "葡超"],
+  [/primeira|liga portugal|portuguese liga|葡超/i, "葡超"],
   [/super lig|土超/i, "土超"],
   [/saudi|沙特/i, "沙特联"],
   [/indian super|印超/i, "印超"],

@@ -76,7 +76,7 @@ export async function loadAutoFootballBoard(options: {
   const withInplay = betsMatches.length
     ? ensureInplayMatches(merged, betsMatches.filter((match) => match.state === "in"))
     : merged;
-  const localized = withInplay.map((match) => localizeMatchNames(settleLiveMatch(match)));
+  const localized = withInplay.map((match) => localizeMatchNames(settleLiveMatch({ ...match, sport: match.sport || "football" })));
   const withEspnOdds = await attachEspnOdds(localized, dateParam);
   const withMarkets = await attachMarkets(withEspnOdds, {
     sport: "football",
@@ -132,7 +132,7 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     }
   }
   const merged = guardFootballBoard(
-    collapseBetsFixtures(mergeBoards(liveScoreMatches, espnMatches).map((match) => localizeMatchNames(match))),
+    collapseBetsFixtures(mergeBoards(liveScoreMatches, espnMatches).map((match) => localizeMatchNames({ ...match, sport: match.sport || "football" }))),
     date,
   );
   if (!merged.length) throw new Error("live source unreachable");

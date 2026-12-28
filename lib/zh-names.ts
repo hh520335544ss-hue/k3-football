@@ -1,6 +1,7 @@
 import { toSimplifiedZh } from "./event-zh";
 import { canonicalLeagueLabel } from "./league-labels";
 import { polishLeagueName } from "./league-polish";
+import { playerNameZh } from "./player-zh";
 import { teamNameZh } from "./teams-zh";
 
 const TEAM_ZH_RAW: Record<string, string> = {
@@ -270,6 +271,94 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "melaka fc": "马六甲",
   imigresen: "移民局FC",
   "imigresen fc": "移民局FC",
+  "western sydney": "西悉尼流浪者",
+  "western sydney wanderers fc w": "西悉尼流浪者",
+  "canberra united": "坎培拉联",
+  "canberra utd": "坎培拉联",
+  "canberra united fc": "坎培拉联",
+  "montego bay united": "蒙特哥湾联",
+  "montego bay united fc": "蒙特哥湾联",
+  "montego bay utd": "蒙特哥湾联",
+  "montego bay": "蒙特哥湾联",
+  "ha noi t t": "河内T&T",
+  "ha noi tt": "河内T&T",
+  "hanoi t t": "河内T&T",
+  "hanoi tt": "河内T&T",
+  "khanh hoa": "庆和",
+  "cong an ha noi": "河内公安",
+  "cong an hanoi": "河内公安",
+  viettel: "维特尔",
+  "viettel fc": "维特尔",
+  "ha tinh": "河静",
+  "dak lak": "多乐",
+  "thanh hoa": "清化",
+  "cong an tp hcm": "胡志明市公安",
+  "cong an ho chi minh city": "胡志明市公安",
+  "reserve bank of india": "印度储备银行",
+  "iron born": "艾恩博恩",
+  "united sc": "联合体育",
+  "adamas united sa": "阿达马斯联",
+  "adamas united": "阿达马斯联",
+  "bidhannagar msa": "比丹纳加尔",
+  "sports odisha": "奥里萨体育",
+  cisf: "中央工业安全部队",
+  shatin: "沙田",
+  "eastern football team": "东方",
+  "tai po": "大埔",
+  "north district": "北区",
+  "ethiopian insurance": "埃塞保险",
+  "al wasl": "艾华斯尔",
+  "al wasl sc": "艾华斯尔",
+  wasl: "艾华斯尔",
+  baniyas: "巴尼亚斯",
+  "baniyas sc": "巴尼亚斯",
+  "al jazira": "杰济拉",
+  jazira: "杰济拉",
+  "al dhaid": "扎伊德",
+  dhaid: "扎伊德",
+  "emirates club": "阿联酋俱乐部",
+  "al fujairah": "富查伊拉",
+  fujairah: "富查伊拉",
+  "shabab al ahli dubai": "迪拜阿赫利",
+  "shabab al ahli": "迪拜阿赫利",
+  "al urooba": "乌鲁巴",
+  urooba: "乌鲁巴",
+  "mount pleasant": "芒特普莱曾特",
+  "mount pleasant fa": "芒特普莱曾特",
+  "al kharaitiyat": "哈瑞提亚特",
+  kharaitiyat: "哈瑞提亚特",
+  "al bidda": "比达",
+  bidda: "比达",
+  "al ula": "欧拉",
+  "al anwar": "安瓦尔",
+  "al okhdood": "奥克杜德",
+  okhdood: "奥克杜德",
+  tijuana: "蒂华纳",
+  "club atletico morelia": "莫雷利亚",
+  morelia: "莫雷利亚",
+  "generation foot": "世代足球",
+  "east end lions": "东区雄狮",
+  "shooting stars": "射击之星",
+  "ikorodu city": "伊科罗杜城",
+  kidderminster: "基德明斯特",
+  dulwich: "杜尔维奇",
+  "hastings united": "黑斯廷斯联",
+  "jersey bulls": "泽西公牛",
+  "harborough town": "哈伯勒镇",
+  "sc kiyovu": "基约武",
+  kiyovu: "基约武",
+  "difaa hassani d el jadida": "杰迪代防御",
+  "difaa hassani el jadida": "杰迪代防御",
+  "nec fc bugolobi": "布戈洛比NEC",
+  "nec bugolobi": "布戈洛比NEC",
+  "al nassr": "利雅得胜利",
+  "al nassr riyadh": "利雅得胜利",
+  "nassr riyadh": "利雅得胜利",
+  "al hilal": "利雅得新月",
+  "carnbee mt pleasant": "卡恩比山",
+  "carnbee mt pleasant fc": "卡恩比山",
+  "1976 phoenix": "1976凤凰",
+  "1976 fc phoenix": "1976凤凰",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -326,23 +415,40 @@ function latinOnlyReserveMark(value: string): boolean {
 function usableChineseName(value: string): boolean {
   if (!value || !/[\u4e00-\u9fff]/.test(value)) return false;
   if (!/[A-Za-z]/.test(value)) return true;
-  return latinOnlyReserveMark(value);
+  if (latinOnlyReserveMark(value)) return true;
+  const latin = value.match(/[A-Za-z]+/g) || [];
+  return latin.length > 0 && latin.every((token) => token.length <= 3);
+}
+
+function aliasKeys(name: string): string[] {
+  const raw = keyOf(name);
+  if (!raw) return [];
+  const keys = new Set<string>([raw]);
+  const expanded = raw.replace(/\butd\b/g, "united").replace(/\bw\b/g, " ").replace(/\s+/g, " ").trim();
+  if (expanded) keys.add(expanded);
+  const stripped = expanded.replace(/\b(fc|cf|sc|afc|fk|sk|wfc)\b/g, " ").replace(/\s+/g, " ").trim();
+  if (stripped.length >= 4) keys.add(stripped);
+  const withoutAl = stripped.replace(/^al\s+/, "").trim();
+  if (withoutAl.length >= 4) keys.add(withoutAl);
+  return [...keys];
 }
 
 export function rememberTeamNamePair(english: string, chinese: string): void {
-  const key = keyOf(english);
   const zh = chinese.trim();
-  if (!key || !zh || !usableChineseName(zh)) return;
-  LIVE_NAME_ZH.set(key, zh);
+  if (!zh || !usableChineseName(zh)) return;
+  for (const key of aliasKeys(english)) LIVE_NAME_ZH.set(key, zh);
 }
 
 export function cachedTeamNameZh(english: string): string {
-  const cached = LIVE_NAME_ZH.get(keyOf(english)) || "";
-  return cached && usableChineseName(cached) ? cached : "";
+  for (const key of aliasKeys(english)) {
+    const cached = LIVE_NAME_ZH.get(key) || "";
+    if (cached && usableChineseName(cached)) return cached;
+  }
+  return "";
 }
 
 const WORD_ZH: Record<string, string> = {
-  united: "联",
+  united: "联合",
   city: "城",
   town: "城",
   athletic: "竞技",
@@ -382,6 +488,13 @@ const WORD_ZH: Record<string, string> = {
   the: "",
   de: "",
   al: "",
+  of: "",
+  phoenix: "凤凰",
+  insurance: "保险",
+  bank: "银行",
+  sports: "体育",
+  lions: "雄狮",
+  stars: "星",
 };
 
 function keyOf(name: string): string {
@@ -427,7 +540,7 @@ function tidyChinese(value: string): string {
     .replace(/移民局FC/g, "移民局§FC")
     .replace(/([\u4e00-\u9fff])(FC|SC|CF|AFC|FK|SK)(?=女足|U\d{2}|$)/gi, "$1")
     .replace(/移民局§FC/g, "移民局FC")
-    .replace(/^(Al|AL)[\s-]*/g, "")
+    .replace(/^(Al|AL)[\s-]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!/[\u4e00-\u9fff]/.test(next)) {
@@ -492,6 +605,7 @@ function transliterateWord(word: string): string {
   if (reserve) return reserve;
   if (/^u\d{2}$/i.test(word)) return word.toUpperCase();
   if (/^\d+$/.test(word)) return word;
+  if (lower === "united") return "联合";
   let rest = lower.replace(/[^a-z]/g, "");
   let out = "";
   while (rest) {
@@ -513,7 +627,8 @@ export function transliterateName(name: string): string {
     .replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " ")
     .replace(/women|woman|ladies|\(w\)/gi, " ")
     .replace(/[()]/g, " ");
-  const parts = cleaned.split(/[\s/_.-]+/).map(transliterateWord).filter(Boolean);
+  const parts = cleaned.split(/[\s/_.&-]+/).map(transliterateWord).filter(Boolean);
+  if (parts.length > 1 && parts[parts.length - 1] === "联合") parts[parts.length - 1] = "联";
   const base = parts.join("") || name.replace(/[A-Za-z]/g, "").trim() || "球队";
   return `${base}${women && !base.includes("女") ? "女足" : ""}${youth ? `U${youth[1]}` : ""}`;
 }
@@ -579,9 +694,9 @@ export function localizeTeamName(english: string, chinese = ""): string {
     women: marksEn.women || marksZh.women || /女足|女子/.test(chinese),
     youth: marksEn.youth || marksZh.youth,
   };
-  const mapped = TEAM_ZH.get(keyOf(english))
-    || TEAM_ZH.get(keyOf(source))
-    || (marks.base ? TEAM_ZH.get(keyOf(marks.base)) : "")
+  const mapped = dictionaryName(english)
+    || dictionaryName(source)
+    || (marks.base ? dictionaryName(marks.base) : "")
     || (marks.base ? COUNTRY_TEAM_ZH[marks.base.toLowerCase()] : "");
   if (mapped) return withSquadMarks(mapped, marks);
   const dictionarySource = marks.base || english || source;
@@ -607,8 +722,21 @@ export function localizeTeamName(english: string, chinese = ""): string {
     }
   }
   if (hasHan(english) && usableChineseName(english) && bareChinese(english)) return withSquadMarks(keepReserveMarks(tidyChinese(english)), marks);
+  const latin = (english || source).trim();
+  if (/[A-Za-z]/.test(latin) && !/[\u4e00-\u9fff]/.test(latin)) {
+    const sounded = transliterateName(latin);
+    if (sounded && /[\u4e00-\u9fff]/.test(sounded)) return sounded;
+  }
   const original = (marks.base || english || source).trim();
   return withSquadMarks(original || source, marks).replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2").replace(/([A-Za-z0-9])女足/g, "$1 女足");
+}
+
+function dictionaryName(name: string): string {
+  for (const key of aliasKeys(name)) {
+    const hit = TEAM_ZH.get(key);
+    if (hit) return hit;
+  }
+  return "";
 }
 
 const CC_ZH: Record<string, string> = {
@@ -636,8 +764,15 @@ export function isEnglandPremier(blob: string): boolean {
 export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; sport?: string; home: { name: string; nameZh: string }; away: { name: string; nameZh: string } }>(match: T): T {
   const womenFixture = /\b(women|ladies)\b|女足|女子/i.test(`${match.leagueName} ${match.leagueNameZh}`);
   const markWomen = (name: string) => womenFixture && name && !name.includes("女") && /[\u4e00-\u9fff]/.test(name) ? `${name}女足` : name;
-  const homeZh = markWomen(localizeTeamName(match.home.name, match.home.nameZh));
-  const awayZh = markWomen(localizeTeamName(match.away.name, match.away.nameZh));
+  const sideName = (english: string, chinese: string) => {
+    if (match.sport === "tennis") {
+      const player = playerNameZh(english || chinese);
+      if (player && /[\u4e00-\u9fff]/.test(player)) return player;
+    }
+    return localizeTeamName(english, chinese);
+  };
+  const homeZh = markWomen(sideName(match.home.name, match.home.nameZh));
+  const awayZh = markWomen(sideName(match.away.name, match.away.nameZh));
   const rawLeague = match.leagueNameZh === "阿曼1" || /oman 1st division/i.test(match.leagueName) ? "阿曼甲" : match.leagueNameZh;
   const labeledLeague = canonicalLeagueLabel(`${match.leagueName} ${rawLeague}`);
   const leagueZh = labeledLeague

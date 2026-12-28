@@ -276,6 +276,7 @@ function normalizeEvent(event: Json, league: { id: string; slug: string; name: s
   const shortDetail = str(type.shortDetail);
   return {
     id: str(event.id),
+    sport: "football",
     leagueId: league.id,
     leagueSlug: league.slug,
     leagueName: league.name,

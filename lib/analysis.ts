@@ -189,6 +189,7 @@ function competitionZh(raw: string): string {
   if (!text) return "赛事";
   if (/coppa italia|意大利杯/i.test(text)) return "意大利杯";
   if (/serie a|意甲/i.test(text)) return "意甲";
+  if (/portuguese liga|liga portugal|primeira liga|葡超/i.test(text) && !/liga portugal 2|葡甲|segunda/i.test(text)) return "葡超";
   if (/super cup|supercoppa|超级杯/i.test(text)) return "超级杯";
   if (/premier league|英超/i.test(text) && /egypt|埃及/i.test(text)) return "埃及超";
   if (/fa cup|足总杯/i.test(text)) return "足总杯";

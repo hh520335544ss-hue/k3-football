@@ -1924,7 +1924,7 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
       {form.matches.length ? (
         <div className="form-spark" aria-label={`${title} 近${Math.min(10, form.matches.length)}场进失球`}>
           {form.matches.slice(0, 10).map((row, index) => {
-            const homeSide = row.homeZh === form.nameZh;
+            const homeSide = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
             const scored = homeSide ? row.homeScore : row.awayScore;
             const conceded = homeSide ? row.awayScore : row.homeScore;
             const peak = Math.max(scored, conceded, 1);
