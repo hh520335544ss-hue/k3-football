@@ -125,6 +125,7 @@ export function shortLeagueTag(nameZh: string, name = ""): string {
   if (continental) return continental;
   const labeled = canonicalLeagueLabel(`${nameZh} ${name}`);
   if (labeled) return labeled;
+  if (/英国Baller/.test(nameZh)) return nameZh;
   const polished = polishLeagueName(nameZh, name);
   const zh = (polished || nameZh || "").trim();
   if (zh === "FIBA欧洲杯") return "FIBA欧杯";

@@ -34,7 +34,16 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
   if (/national league north|非职业联赛北部|英议北/i.test(blob)) return "英议北";
   if (/national league south|非职业联赛南部|英议南/i.test(blob)) return "英议南";
   if (/national league/i.test(blob) && !/north|south|北部|南部/i.test(blob) && /england|英格兰|english|\bcc:en\b|\bcc:eng\b/i.test(blob)) return "英议联";
+  if (/英格兰全国联|英议联/.test(zh) && !/北|南/.test(zh)) return "英议联";
   if (zh === "英议联" && /england|英格兰|english national league/i.test(blob)) return "英议联";
+  if (/vietnam|越南/i.test(blob) && /u-?19/i.test(blob)) return "越南U19";
+  if (/ethiopia|埃塞/i.test(blob) && /women|女足|女子/i.test(blob)) return "埃塞女足";
+  if (/baller/i.test(blob)) {
+    if (/\(\s*vi\s*\)|虚拟/i.test(blob)) return "英国Baller虚拟联赛(30分)";
+    if (/final\s*stage/i.test(blob)) return "英国Baller联赛";
+    if (/30\s*min|30分/i.test(blob)) return "英国Baller联赛(30分)";
+    return "英国Baller联赛";
+  }
   if (/苏格兰甲|scottish league one|scotland.*league one/i.test(blob)) return "苏甲";
   if (/北爱尔兰冠军联|北爱尔兰冠|northern ireland.*championship|nifl championship/i.test(blob)) return "北爱冠";
   if (/英格兰北部超|northern premier/i.test(blob)) return "英北超";

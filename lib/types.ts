@@ -107,6 +107,8 @@ export interface MarketBook {
 export interface OddsHistoryPoint {
   at: number;
   minute: string;
+  scoreHome: number | null;
+  scoreAway: number | null;
   ahLine: number | null;
   ahHome: number | null;
   ahAway: number | null;

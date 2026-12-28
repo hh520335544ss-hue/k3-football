@@ -1069,8 +1069,11 @@ export async function loadBookmakerBooks(eventId: string, token: string, sport: 
   return books;
 }
 
-function historyMinute(addTime: number, kickoff: string, index: number): string {
+function historyMinute(addTime: number, kickoff: string, index: number, timeStr: string, finished: boolean, last: boolean): string {
   if (index === 0) return "初盘";
+  if (finished && last) return "终盘";
+  const clock = timeStr.trim();
+  if (/^\d/.test(clock)) return clock.endsWith("'") ? clock : `${clock}'`;
   const kick = Date.parse(kickoff);
   if (!Number.isFinite(kick) || !addTime) return "变盘";
   const elapsed = Math.floor((addTime * 1000 - kick) / 60_000);
@@ -1080,13 +1083,26 @@ function historyMinute(addTime: number, kickoff: string, index: number): string 
     return `${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
   }
   if (elapsed === 0) return "开赛";
-  return `${elapsed}'`;
+  if (finished && elapsed > 130) return "完场";
+  return `${Math.min(elapsed, 120)}'`;
+}
+
+function scoreFromRows(rows: Array<Json | null>): { scoreHome: number | null; scoreAway: number | null } {
+  for (const row of rows) {
+    const ss = str(row?.ss).trim();
+    const hit = ss.match(/^(\d+)\s*[-:]\s*(\d+)$/);
+    if (hit) return { scoreHome: Number(hit[1]), scoreAway: Number(hit[2]) };
+  }
+  return { scoreHome: null, scoreAway: null };
 }
 
 function pointFromRows(ah: Json | null, ou: Json | null, ml: Json | null, at: number, minute: string): OddsHistoryPoint {
+  const score = scoreFromRows([ah, ou, ml]);
   return {
     at,
     minute,
+    scoreHome: score.scoreHome,
+    scoreAway: score.scoreAway,
     ahLine: ah ? parseHandicap(ah.handicap) : null,
     ahHome: ah ? euFromDecimal(ah.home_od) : null,
     ahAway: ah ? euFromDecimal(ah.away_od) : null,
@@ -1099,42 +1115,11 @@ function pointFromRows(ah: Json | null, ou: Json | null, ml: Json | null, at: nu
   };
 }
 
-function fallbackHistory(book: MarketBook | null): OddsHistoryPoint[] {
-  if (!book) return [];
-  const open: OddsHistoryPoint = {
-    at: 0,
-    minute: "初盘",
-    ahLine: book.ahOpen?.line ?? null,
-    ahHome: book.ahOpen?.leftEu ?? null,
-    ahAway: book.ahOpen?.rightEu ?? null,
-    ouLine: book.ouOpen?.line ?? null,
-    ouOver: book.ouOpen?.leftEu ?? null,
-    ouUnder: book.ouOpen?.rightEu ?? null,
-    mlHome: book.mlOpen?.homeEu ?? null,
-    mlDraw: book.mlOpen?.drawEu ?? null,
-    mlAway: book.mlOpen?.awayEu ?? null,
-  };
-  const live: OddsHistoryPoint = {
-    at: 1,
-    minute: "即时",
-    ahLine: book.ahLive?.line ?? open.ahLine,
-    ahHome: book.ahLive?.leftEu ?? open.ahHome,
-    ahAway: book.ahLive?.rightEu ?? open.ahAway,
-    ouLine: book.ouLive?.line ?? open.ouLine,
-    ouOver: book.ouLive?.leftEu ?? open.ouOver,
-    ouUnder: book.ouLive?.rightEu ?? open.ouUnder,
-    mlHome: book.mlLive?.homeEu ?? open.mlHome,
-    mlDraw: book.mlLive?.drawEu ?? open.mlDraw,
-    mlAway: book.mlLive?.awayEu ?? open.mlAway,
-  };
-  return [open, live];
-}
-
 function sampleHistory(points: OddsHistoryPoint[]): OddsHistoryPoint[] {
-  if (points.length <= 24) return points;
+  if (points.length <= 36) return points;
   const picked = [points[0]];
-  const step = (points.length - 1) / 22;
-  for (let i = 1; i < 23; i += 1) picked.push(points[Math.round(i * step)]);
+  const step = (points.length - 1) / 34;
+  for (let i = 1; i < 35; i += 1) picked.push(points[Math.round(i * step)]);
   picked.push(points[points.length - 1]);
   return picked.filter((point, index, list) => index === 0 || point.at !== list[index - 1].at);
 }
@@ -1146,9 +1131,10 @@ export async function loadBookOddsHistory(
   kickoff: string,
   sport: SportId = "football",
   fallbackBook: MarketBook | null = null,
+  finished = false,
 ): Promise<OddsHistoryPoint[]> {
   const canonical = canonicalBookSource(source);
-  const cacheKey = `odds:bets:history:${sport}:${eventId}:${canonical}:${token.slice(-4)}`;
+  const cacheKey = `odds:bets:history:${sport}:${eventId}:${canonical}:${finished ? "ft" : "open"}:${token.slice(-4)}`;
   const cached = cacheGet<OddsHistoryPoint[]>(cacheKey);
   if (cached) return cached;
   const aliases = canonical === "crown" ? ["crown", "singbet"] : [canonical];
@@ -1181,21 +1167,22 @@ export async function loadBookOddsHistory(
         }
         return hit || rows[0] || null;
       };
-      const points = unique.map((at, index) => pointFromRows(
-        latestAt(ahRows, at),
-        latestAt(ouRows, at),
-        latestAt(mlRows, at),
-        at,
-        historyMinute(at, kickoff, index),
-      ));
+      const points = unique.map((at, index) => {
+        const ah = latestAt(ahRows, at);
+        const ou = latestAt(ouRows, at);
+        const ml = latestAt(mlRows, at);
+        const timeStr = str(ah?.time_str || ou?.time_str || ml?.time_str);
+        return pointFromRows(ah, ou, ml, at, historyMinute(at, kickoff, index, timeStr, finished, index === unique.length - 1));
+      });
       const sampled = sampleHistory(points);
+      if (finished && sampled.length) sampled[sampled.length - 1] = { ...sampled[sampled.length - 1], minute: "终盘" };
       cacheSet(cacheKey, sampled, BETS_ODDS_TTL_MS);
       return sampled;
     } catch {
-      /* try the next alias, then the open/live fallback */
+      /* try the next alias */
     }
   }
-  const fallback = fallbackHistory(fallbackBook);
-  cacheSet(cacheKey, fallback, 15_000);
-  return fallback;
+  cacheSet(cacheKey, [], 15_000);
+  void fallbackBook;
+  return [];
 }

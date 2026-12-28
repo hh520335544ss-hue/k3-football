@@ -1,4 +1,5 @@
 import { parseFootballMinute } from "./football-clock";
+import { teamNamesMatch } from "./fixture-match";
 import { tickMatches } from "./live-ticks";
 import { formatSingaporeDate } from "./time";
 import type { LiveTick, Match } from "./types";
@@ -122,6 +123,43 @@ export function settleOverduePre<T extends Match>(match: T, now = Date.now()): T
   return { ...match, state: "other", statusText: "待定", minute: "" };
 }
 
+function matchHasMarket(match: Match): boolean {
+  return Boolean(match.market || match.referenceLine || match.hasLiveOdds);
+}
+
+function sameClubName(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  return teamNamesMatch(left, right, true);
+}
+
+function sharesTeam(left: Match, right: Match): boolean {
+  const leftNames = [left.home.name, left.home.nameZh, left.away.name, left.away.nameZh];
+  const rightNames = [right.home.name, right.home.nameZh, right.away.name, right.away.nameZh];
+  return leftNames.some((name) => rightNames.some((other) => sameClubName(name, other)));
+}
+
+function validConflictFixture(match: Match): boolean {
+  if (match.state === "pre" || match.state === "in" || match.state === "post") return true;
+  return matchHasMarket(match);
+}
+
+export function hideConflictingGhosts<T extends Match>(matches: T[]): T[] {
+  return matches.filter((match) => {
+    if (match.state !== "other" || matchHasMarket(match)) return true;
+    const kick = Date.parse(match.kickoff || "");
+    if (!Number.isFinite(kick)) return true;
+    const conflict = matches.some((other) => {
+      if (other.id === match.id) return false;
+      if (!validConflictFixture(other)) return false;
+      const otherKick = Date.parse(other.kickoff || "");
+      if (!Number.isFinite(otherKick) || Math.abs(kick - otherKick) > 2 * HOUR_MS) return false;
+      return sharesTeam(match, other);
+    });
+    return !conflict;
+  });
+}
+
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
@@ -130,7 +168,7 @@ export function guardFootballBoard<T extends Match>(matches: T[], date: string, 
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     next.push(guarded);
   }
-  return next;
+  return hideConflictingGhosts(next);
 }
 
 export function isZombieTick(tick: Pick<LiveTick, "state" | "minute" | "statusText">): boolean {

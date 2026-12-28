@@ -57,6 +57,50 @@ function trendMark(open: number | null | undefined, live: number | null | undefi
   return live > open ? "↑" : "↓";
 }
 
+type MoveKind = "ah" | "ou" | "ml";
+
+function moveValue(point: OddsHistoryPoint, kind: MoveKind): number | null {
+  if (kind === "ah") return point.ahHome;
+  if (kind === "ou") return point.ouOver;
+  return point.mlHome;
+}
+
+function moveLine(point: OddsHistoryPoint, kind: MoveKind): string {
+  if (kind === "ah") return point.ahLine == null ? "—" : signedLine(point.ahLine);
+  if (kind === "ou") return point.ouLine == null ? "—" : formatLineNumber(point.ouLine);
+  return "欧指";
+}
+
+function scoreText(point: OddsHistoryPoint): string {
+  if (point.scoreHome == null || point.scoreAway == null) return "—";
+  return `${point.scoreHome}-${point.scoreAway}`;
+}
+
+function OddsTrendChart({ points, kind }: { points: OddsHistoryPoint[]; kind: MoveKind }) {
+  const values = points.map((point) => moveValue(point, kind));
+  const known = values.filter((value): value is number => value != null && Number.isFinite(value));
+  if (known.length < 2) return <p className="odds-note">暂无变盘记录</p>;
+  const min = Math.min(...known);
+  const max = Math.max(...known);
+  const span = Math.max(0.08, max - min);
+  const width = 320;
+  const height = 112;
+  const coords = values.map((value, index) => {
+    const x = 8 + (index * (width - 16)) / Math.max(1, values.length - 1);
+    const y = value == null ? null : 10 + ((max - value) / span) * (height - 24);
+    return { x, y, value };
+  });
+  const path = coords.filter((item) => item.y != null).map((item, index) => `${index ? "L" : "M"}${item.x.toFixed(1)},${item.y!.toFixed(1)}`).join(" ");
+  return (
+    <svg className="odds-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="指数走势">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="2" />
+      {coords.map((item, index) => item.y == null ? null : <circle key={`${item.x}-${index}`} cx={item.x} cy={item.y} r="2.4" />)}
+      <text x="8" y={height - 2}>{known[0].toFixed(2)}</text>
+      <text x={width - 8} y={height - 2} textAnchor="end">{known[known.length - 1].toFixed(2)}</text>
+    </svg>
+  );
+}
+
 function isCrownBook(book: MarketBook | null | undefined): boolean {
   if (!book) return false;
   return book.source === "crown" || /皇冠/.test(`${book.provider} ${book.sourceLabel}`);
@@ -260,6 +304,10 @@ export function OddsBoard({
   const [history, setHistory] = useState<OddsHistoryPoint[]>([]);
   const [historyPayout, setHistoryPayout] = useState<number | null>(null);
   const [historyNote, setHistoryNote] = useState("");
+  const [oddsView, setOddsView] = useState<"board" | "move">("board");
+  const [moveKind, setMoveKind] = useState<MoveKind>("ah");
+  const [moveHistory, setMoveHistory] = useState<OddsHistoryPoint[]>([]);
+  const [moveNote, setMoveNote] = useState("");
   const book = picked || match.market || null;
   const rows = books.length ? books : book ? [book] : [];
 
@@ -295,6 +343,31 @@ export function OddsBoard({
       cancelled = true;
     };
   }, [match.id, match.singaporeDate, bookChoice, betsToken]);
+
+  useEffect(() => {
+    if (oddsView !== "move") return;
+    let cancelled = false;
+    const source = book?.source || (bookChoice === "crown-bet365" ? "bet365" : bookChoice);
+    const headers: Record<string, string> = {};
+    if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
+    setMoveNote("正在读取变盘记录…");
+    safeFetchJson<{ history?: OddsHistoryPoint[]; historyNote?: string }>(`/api/odds?id=${encodeURIComponent(match.id)}&book=${encodeURIComponent(bookChoice)}&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=${encodeURIComponent(source)}`, { cache: "no-store", headers }, "变盘记录暂时无法读取")
+      .then((json) => {
+        if (cancelled) return;
+        const rows = Array.isArray(json.history) ? json.history : [];
+        setMoveHistory(rows);
+        setMoveNote(rows.length ? "" : (json.historyNote || "暂无变盘记录"));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMoveHistory([]);
+          setMoveNote("暂无变盘记录");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [oddsView, match.id, match.singaporeDate, bookChoice, betsToken, book?.source]);
 
   const savedCrown = hasSavedCrown(crown);
   const [ahLine, setAhLine] = useState(crown?.ahLine || "");
@@ -385,6 +458,55 @@ export function OddsBoard({
   return (
     <div className="odds-board odds-clean">
       <ConfidenceStrip books={books} book={book} match={match} />
+      <div className="odds-view-switch" role="tablist" aria-label="指数视图">
+        <button className={oddsView === "board" ? "on" : ""} onClick={() => setOddsView("board")}>盘口</button>
+        <button className={oddsView === "move" ? "on" : ""} onClick={() => setOddsView("move")}>指数变化</button>
+      </div>
+
+      {oddsView === "move" ? (
+        <section className="odds-move-panel" aria-label="指数变化">
+          <div className="odds-pills" role="tablist" aria-label="变盘玩法">
+            {([
+              ["ah", "让球"],
+              ["ou", "大小"],
+              ["ml", "欧指"],
+            ] as const).map(([id, label]) => (
+              <button key={id} className={moveKind === id ? "on" : ""} onClick={() => setMoveKind(id)}>{label}</button>
+            ))}
+          </div>
+          {match.state === "post" ? (
+            <p className="odds-close-line">
+              终盘 {moveKind === "ml"
+                ? `${formatOdds(book?.mlLive?.homeEu ?? null, format)} / ${formatOdds(book?.mlLive?.drawEu ?? null, format)} / ${formatOdds(book?.mlLive?.awayEu ?? null, format)}`
+                : `${moveKind === "ah" ? signedLine(book?.ahLive?.line ?? book?.ahOpen?.line) : formatLineNumber(book?.ouLive?.line ?? book?.ouOpen?.line ?? 0)} · ${formatOdds((moveKind === "ah" ? book?.ahLive?.leftEu : book?.ouLive?.leftEu) ?? null, format)} / ${formatOdds((moveKind === "ah" ? book?.ahLive?.rightEu : book?.ouLive?.rightEu) ?? null, format)}`}
+            </p>
+          ) : null}
+          {moveNote ? <p className="odds-note">{moveNote}</p> : null}
+          {moveHistory.length ? (
+            <>
+              <OddsTrendChart points={moveHistory} kind={moveKind} />
+              <ol className="odds-move-list">
+                {moveHistory.map((point, index) => {
+                  const prev = moveHistory[index - 1];
+                  const current = moveValue(point, moveKind);
+                  const before = prev ? moveValue(prev, moveKind) : null;
+                  return (
+                    <li key={`${point.at}-${point.minute}-${index}`}>
+                      <em>{point.minute}</em>
+                      <span>{scoreText(point)}</span>
+                      <span>{moveLine(point, moveKind)} · {formatOdds(current, format)}</span>
+                      <b className={waterClass(before, current)}>{trendMark(before, current) || "·"}</b>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          ) : moveNote ? null : <p className="empty-detail">暂无变盘记录</p>}
+        </section>
+      ) : null}
+
+      {oddsView === "board" ? (
+      <>
       <div className="odds-pills" role="tablist" aria-label="指数玩法">
         {([
           ["ah", "让球"],
@@ -433,7 +555,7 @@ export function OddsBoard({
                 <tr>
                   <th>机构</th>
                   <th colSpan={3}>初值</th>
-                  <th colSpan={3}>即时</th>
+                  <th colSpan={3}>{match.state === "post" ? "终盘" : "即时"}</th>
                 </tr>
                 <tr className="subhead">
                   <th />
@@ -470,7 +592,7 @@ export function OddsBoard({
               <tr>
                 <th>机构</th>
                 <th colSpan={3}>初值</th>
-                <th colSpan={3}>即时</th>
+                <th colSpan={3}>{match.state === "post" ? "终盘" : "即时"}</th>
               </tr>
               <tr className="subhead">
                 <th />
@@ -498,7 +620,7 @@ export function OddsBoard({
                       .then((json) => {
                         setHistory(Array.isArray(json.history) ? json.history : []);
                         if (typeof json.payoutPct === "number") setHistoryPayout(json.payoutPct);
-                        setHistoryNote(Array.isArray(json.history) && json.history.length ? "" : "暂无该机构变盘明细，仅显示初盘与即时。");
+                        setHistoryNote(Array.isArray(json.history) && json.history.length ? "" : "暂无变盘记录");
                       })
                       .catch(() => setHistoryNote("变盘记录暂时无法读取"));
                   }}
@@ -570,6 +692,9 @@ export function OddsBoard({
             </ol>
           </div>
         </div>
+      ) : null}
+
+      </>
       ) : null}
 
       <button className="calc-toggle" onClick={() => setCalcOpen((open) => !open)}>

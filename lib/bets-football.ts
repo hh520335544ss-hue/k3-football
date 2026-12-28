@@ -9,7 +9,7 @@ import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSing
 import { betsDisplayClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveMarksAgree, teamNamesMatch } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveMarksAgree, teamNamesMatch } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -440,6 +440,7 @@ function namesClose(a: string, b: string): boolean {
   if (clubKindConflict(a, b)) return false;
   if (aliasTeamsMatch(a, b)) return true;
   if (teamNamesMatch(a, b, true)) return true;
+  if (clubSuffixAlign(a, b)) return true;
   const left = normTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   const right = normTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
   if (!left || !right || left.length < 2 || right.length < 2) return false;
@@ -638,7 +639,7 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
         nameZh: primary.away.nameZh || other.away.nameZh,
         score: (inplay ? inplay.away.score : settled.away.score) ?? primary.away.score ?? other.away.score,
       },
-      market: primary.market || other.market || null,
+      market: preferMarket(primary.market, other.market),
       referenceLine: primary.referenceLine || other.referenceLine,
       hasLiveOdds: Boolean(primary.hasLiveOdds || other.hasLiveOdds || primary.market || other.market),
     };
@@ -711,7 +712,35 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
 }
 
 function namesAlignLoose(left: string, right: string): boolean {
-  return aliasTeamsMatch(left, right) || namesClose(left, right) || teamNamesMatch(left, right, true);
+  return aliasTeamsMatch(left, right) || namesClose(left, right) || teamNamesMatch(left, right, true) || clubSuffixAlign(left, right);
+}
+
+function quoteFilled(quote: { line?: number | null; leftEu?: number | null; rightEu?: number | null; homeEu?: number | null; drawEu?: number | null; awayEu?: number | null } | null | undefined): boolean {
+  if (!quote) return false;
+  return quote.line != null || quote.leftEu != null || quote.rightEu != null || quote.homeEu != null || quote.drawEu != null || quote.awayEu != null;
+}
+
+function marketRichness(market: Match["market"]): number {
+  if (!market) return 0;
+  return [market.ahOpen, market.ahLive, market.ouOpen, market.ouLive, market.mlOpen, market.mlLive].filter(quoteFilled).length;
+}
+
+function preferMarket(left: Match["market"], right: Match["market"]): Match["market"] {
+  if (!left) return right || null;
+  if (!right) return left;
+  const primary = marketRichness(right) > marketRichness(left) ? right : left;
+  const extra = primary === left ? right : left;
+  return {
+    ...primary,
+    ahOpen: primary.ahOpen || extra.ahOpen,
+    ahLive: primary.ahLive || extra.ahLive,
+    ouOpen: primary.ouOpen || extra.ouOpen,
+    ouLive: primary.ouLive || extra.ouLive,
+    mlOpen: primary.mlOpen || extra.mlOpen,
+    mlLive: primary.mlLive || extra.mlLive,
+    cornerOpen: primary.cornerOpen || extra.cornerOpen,
+    cornerLive: primary.cornerLive || extra.cornerLive,
+  };
 }
 
 function sideCloseLoose(match: Match, home: string, away: string): boolean {
@@ -720,14 +749,23 @@ function sideCloseLoose(match: Match, home: string, away: string): boolean {
   return homeNames.some((name) => namesAlignLoose(name, home)) && awayNames.some((name) => namesAlignLoose(name, away));
 }
 
+function unifyLeagueKey(value: string): string {
+  const text = (value || "").replace(/\s+/g, "");
+  if (/英议北|英议南|nationalleaguenorth|nationalleaguesouth/i.test(text)) return text;
+  if (/英议联|英格兰全国联|englandnationalleague|^nationalleague$/i.test(text)) return "英议联";
+  if (/英依联北/.test(text)) return text;
+  if (/英依联|英格兰依斯米安联|isthmian/i.test(text)) return "英依联";
+  return text;
+}
+
 function leagueMergeKey(match: Match): string {
   const blob = `${match.leagueName || ""} ${match.leagueNameZh || ""}`.trim();
   const canon = canonicalLeagueLabel(blob);
-  if (canon) return canon;
+  if (canon) return unifyLeagueKey(canon);
   let zh = (match.leagueNameZh || "").replace(/\s+/g, "");
   zh = zh.replace(/超级联赛/g, "超").replace(/葡萄牙超/g, "葡超");
-  if (/[\u4e00-\u9fff]/.test(zh)) return zh;
-  return (match.leagueName || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  if (/[\u4e00-\u9fff]/.test(zh)) return unifyLeagueKey(zh);
+  return unifyLeagueKey((match.leagueName || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ""));
 }
 
 function fixtureYouthKey(match: Match): string {
@@ -772,6 +810,7 @@ function oneSideCrossSource(base: Match, bets: Match): boolean {
   const leagueB = leagueMergeKey(bets);
   if (!leagueA || !leagueB || leagueA !== leagueB) return false;
   if (fixtureYouthKey(base) !== fixtureYouthKey(bets)) return false;
+  if (!gendersAgree(matchGenderLabels(base), matchGenderLabels(bets))) return false;
   if (virtualSide(base.home.name) !== virtualSide(bets.home.name) || virtualSide(base.away.name) !== virtualSide(bets.away.name)) return false;
   if (!reserveMarksAgree(base.home.name, bets.home.name) || !reserveMarksAgree(base.away.name, bets.away.name)) return false;
   const homeHit = sideNamesAlign(base.home, bets.home);
@@ -849,7 +888,7 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       leagueNameZh: /[\u4e00-\u9fff]/.test(match.leagueNameZh) ? match.leagueNameZh : hit.leagueNameZh || match.leagueNameZh,
       stats: keepBaseLive ? match.stats || hit.stats : match.stats || hit.stats,
       hasLiveOdds: Boolean(match.hasLiveOdds || hit.hasLiveOdds || match.market || match.referenceLine),
-      market: match.market || hit.market || null,
+      market: preferMarket(match.market, hit.market),
       referenceLine: match.referenceLine || hit.referenceLine,
     };
   });
@@ -895,7 +934,7 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
         score: (inplay && !primary.id.startsWith("ls-") ? inplay.away.score : primary.away.score) ?? drop.away.score,
       },
       hasLiveOdds: Boolean(liveSide.hasLiveOdds || drop.hasLiveOdds || liveSide.market || drop.market || liveSide.referenceLine || drop.referenceLine),
-      market: liveSide.market || drop.market || null,
+      market: preferMarket(liveSide.market, drop.market),
       referenceLine: liveSide.referenceLine || drop.referenceLine,
     };
   }

@@ -1,4 +1,19 @@
+export function ballerLeagueLabel(leagueBlob: string, teamBlob = ""): string | null {
+  const league = (leagueBlob || "").trim();
+  const teams = (teamBlob || "").trim();
+  const blob = `${league} ${teams}`.trim();
+  if (!blob) return null;
+  if (!/baller/i.test(blob) && !/英国baller/i.test(blob)) return null;
+  if (/\(\s*vi\s*\)|虚拟/i.test(blob)) return "英国Baller虚拟联赛(30分)";
+  if (/final\s*stage/i.test(league)) return "英国Baller联赛";
+  if (/30\s*min|30分/i.test(blob)) return "英国Baller联赛(30分)";
+  return "英国Baller联赛";
+}
+
 const LEAGUE_CANON: Array<[RegExp, string]> = [
+  [/vietnam\s*u-?19|越南冠u19|越u19|越南u19/i, "越南U19"],
+  [/ethiopia\s*higher\s*league\s*women|埃塞俄比亚联女足|埃塞女足/i, "埃塞女足"],
+  [/英格兰全国联/i, "英议联"],
   [/uae\s*division\s*1|uaedivision1|阿联酋甲/i, "阿联酋甲"],
   [/congo\s*premier\s*league|congopremierleague|刚果超/i, "刚果超"],
   [/qatar\s*stars\s*cup|qatarstarscup|卡塔尔星杯/i, "卡塔尔星杯"],
@@ -16,7 +31,6 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
   [/uae\s*u-?21\s*cup|uaeu21cup|阿联酋杯u21|阿联酋u21杯/i, "阿联酋U21杯"],
   [/uganda\s*premier\s*league|ugandapremierleague|乌干达超/i, "乌干达超"],
-  [/ballerle|baller\s*league\s*uk.*30\s*min|英国baller联赛\(30分\)/i, "英国Baller联赛(30分)"],
   [/indonesia(?:n)?\s*(?:liga\s*1|super league)|印尼超/i, "印尼超"],
   [/egypt(?:ian)?\s*premier(?:\s*league)?|埃及超级联赛|埃及超/i, "埃及超"],
   [/botola\s*pro|morocco(?:can)?\s*premier|摩洛哥超/i, "摩洛哥超"],
@@ -25,6 +39,8 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
 export function canonicalLeagueLabel(blob: string): string | null {
   const text = (blob || "").trim();
   if (!text) return null;
+  const baller = ballerLeagueLabel(text);
+  if (baller) return baller;
   for (const [pattern, zh] of LEAGUE_CANON) {
     if (pattern.test(text)) return zh;
   }

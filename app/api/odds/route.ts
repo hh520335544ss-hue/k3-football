@@ -96,7 +96,8 @@ export async function GET(request: Request) {
         return Response.json({ ok: false, error: "盘口来源无效", book: null, books: [] }, { status: 400, headers: LIVE_HEADERS });
       }
       const historyBook = books.find((item) => item.source === source || (source === "singbet" && item.source === "crown")) || market;
-      const history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook);
+      const finished = match?.state === "post" || peekBetsFootballMatch(id, token)?.state === "post";
+      const history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook, finished);
       const payout = impliedConfidence(historyBook?.mlLive?.homeEu, historyBook?.mlLive?.drawEu, historyBook?.mlLive?.awayEu);
       return Response.json({
         ok: true,
@@ -104,6 +105,9 @@ export async function GET(request: Request) {
         books,
         requested: book,
         history,
+        opening: history[0] || null,
+        closing: history.length ? history[history.length - 1] : null,
+        historyNote: history.length ? "" : "暂无变盘记录",
         payoutPct: payout?.payoutPct ?? null,
         source,
       }, { headers: LIVE_HEADERS });
