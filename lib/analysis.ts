@@ -728,7 +728,8 @@ export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<M
     if ((espnRecent.away?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = espnRecent.away;
   }
   if (!standings && standingHit) standings = standingHit;
-  if (betsToken && (h2h.length < 2 || (formHome?.matches.length || 0) < 5 || (formAway?.matches.length || 0) < 5)) {
+  const betsDetail = Boolean(match.id.startsWith("bf-") || match.betsEventId);
+  if (betsToken && (betsDetail || h2h.length < 2 || (formHome?.matches.length || 0) < 5 || (formAway?.matches.length || 0) < 5)) {
     const betsHistory = await loadBetsHistory(match, betsToken);
     if (betsHistory) {
       if (betsHistory.h2h.length > h2h.length) h2h = betsHistory.h2h;

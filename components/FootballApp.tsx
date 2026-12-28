@@ -2565,7 +2565,7 @@ const MatchRow = memo(function MatchRow({
         <div className="line-status">
           <span className="line-odds">{!oddsView && lines ? lines : ""}</span>
           <span className={`status ${live ? "live" : ht ? "ht" : match.state === "post" ? "ft" : interrupted ? "stop" : "pre"}`}>
-            {live ? (extraLive ? liveExtraBadge(match, minuteText || liveMinuteLabel(match)) : <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{/^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</>) : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完") : (interrupted || cancelled ? match.statusText : "未开")}
+            {live ? (extraLive ? liveExtraBadge(match, minuteText || liveMinuteLabel(match)) : <>{(minuteText || liveMinuteLabel(match)).replace(/'/g, "")}{(match.sport === "football" || !match.sport) && !/^(lsb-|bb-)/.test(match.id) && /^\d/.test(minuteText || liveMinuteLabel(match)) ? <i className="apos">'</i> : null}</>) : ht ? "中场" : match.state === "post" ? (finishBadge(match) || "完") : (interrupted || cancelled ? match.statusText : "未开")}
           </span>
           <span className="line-jump-inline">{!oddsView && jump ? jump : ""}</span>
         </div>

@@ -15,6 +15,7 @@ const ODDS_TTL_MS = 4_000;
 const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
 const LIVE_LIST_ODDS_TTL_MS = 20_000;
+const PRE_LIST_ODDS_TTL_MS = 8 * 60_000;
 const LIVE_LIST_ODDS_BUDGET_MS = 3200;
 const LIVE_LIST_ODDS_CONCURRENCY = 3;
 const LIVE_LIST_ODDS_CAP = 18;
@@ -872,10 +873,24 @@ export async function attachMarkets(
   return next;
 }
 
-async function loadBet365ListSummary(eventId: string, token: string): Promise<MarketBook | null> {
-  const cacheKey = `odds:list:bet365:c5:${eventId}:${token.slice(-4)}`;
-  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
-  if (cached) return cached.book;
+function listOddsCacheKey(eventId: string, token: string, live: boolean): string {
+  return `odds:list:bet365:c5:${live ? "live" : "pre"}:${eventId}:${token.slice(-4)}`;
+}
+
+function cachedListBook(eventId: string, token: string, live: boolean): MarketBook | null | undefined {
+  const hit = cacheGet<{ book: MarketBook | null }>(listOddsCacheKey(eventId, token, live));
+  if (hit) return hit.book;
+  if (!live) {
+    const legacy = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c5:${eventId}:${token.slice(-4)}`);
+    if (legacy) return legacy.book;
+  }
+  return undefined;
+}
+
+async function loadBet365ListSummary(eventId: string, token: string, live = true): Promise<MarketBook | null> {
+  const cacheKey = listOddsCacheKey(eventId, token, live);
+  const cached = cachedListBook(eventId, token, live);
+  if (cached !== undefined) return cached;
   if (betsCoolingDown()) return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
   try {
     const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
@@ -884,14 +899,27 @@ async function loadBet365ListSummary(eventId: string, token: string): Promise<Ma
     const book = sourceKey
       ? bookFromSummary({ results: { bet365: results[sourceKey] } }, "bet365", "football")
       : null;
-    const slim = book && (book.ahLive || book.ouLive || book.mlLive)
-      ? await attachCornerQuotes(book, eventId, "bet365", token, "football")
+    const usable = Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen));
+    const slim = usable && book
+      ? (live ? await attachCornerQuotes(book, eventId, "bet365", token, "football") : book)
       : null;
-    cacheSet(cacheKey, { book: slim }, LIVE_LIST_ODDS_TTL_MS);
+    cacheSet(cacheKey, { book: slim }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
     return slim;
   } catch {
     return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
   }
+}
+
+export function applyCachedPrematchBooks(matches: Match[], token: string): Match[] {
+  if (!token || !matches.length) return matches;
+  return matches.map((match) => {
+    if (match.market || (match.sport && match.sport !== "football")) return match;
+    if (match.state !== "pre" && match.state !== "in") return match;
+    const eventId = match.betsEventId || (match.id.startsWith("bf-") ? match.id.slice(3) : "");
+    if (!/^\d{1,12}$/.test(eventId)) return match;
+    const book = cachedListBook(eventId, token, match.state === "in");
+    return book ? applyMarket(match, book) : match;
+  });
 }
 
 function liveOddsRank(match: Match): number {
@@ -916,8 +944,8 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
       const rank = (match: Match) => (match.state === "in" ? 0 : isHotMatch(match) ? 1 : 2);
       return rank(a) - rank(b) || a.kickoff.localeCompare(b.kickoff);
     })
-    .filter((match) => match.state === "in" || Date.parse(match.kickoff) - now < 10 * 60 * 60_000)
-    .slice(0, 24);
+    .filter((match) => match.state === "in" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
+    .slice(0, 36);
   if (!targets.length) return;
   backfillBusy = true;
   void (async () => {
@@ -929,7 +957,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         cursor += 1;
         if (!match) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
-        const book = await loadBet365ListSummary(eventId, token);
+        const book = await loadBet365ListSummary(eventId, token, match.state === "in");
         if (book) patched.push(applyMarket(match, book));
       }
     };
@@ -953,9 +981,9 @@ export async function attachLiveBet365Summaries(matches: Match[], token: string)
   const books = new Map<string, MarketBook | null>();
   const pending = targets.filter((match) => {
     const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
-    const cached = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c5:${eventId}:${token.slice(-4)}`);
-    if (cached) {
-      books.set(match.id, cached.book);
+    const cached = cachedListBook(eventId, token, true);
+    if (cached !== undefined) {
+      books.set(match.id, cached);
       return false;
     }
     return true;

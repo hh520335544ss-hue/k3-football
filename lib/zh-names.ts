@@ -137,8 +137,19 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "avenir de la marsa": "马尔萨",
   "es hammam sousse": "哈马姆苏斯",
   "es hamam sousse": "哈马姆苏斯",
-  "borneo samarinda": "婆罗洲FC",
-  "borneo fc samarinda": "婆罗洲FC",
+  borneo: "婆罗洲",
+  "borneo fc": "婆罗洲",
+  "borneo samarinda": "婆罗洲",
+  "borneo fc samarinda": "婆罗洲",
+  博尔内奥: "婆罗洲",
+  "el qanah": "阿尔卡纳",
+  "al qanah": "阿尔卡纳",
+  qanah: "阿尔卡纳",
+  "olympic el qanah": "阿尔卡纳",
+  "olympic el qanah fc": "阿尔卡纳",
+  卡纳夫: "阿尔卡纳",
+  petrojet: "彼特捷德",
+  佩特洛捷特: "彼特捷德",
   "arema fc": "阿雷马",
   arema: "阿雷马",
   "zed fc": "泽德FC",
@@ -349,6 +360,21 @@ const TEAM_ZH_RAW: Record<string, string> = {
   kiyovu: "基约武",
   "difaa hassani d el jadida": "杰迪代防御",
   "difaa hassani el jadida": "杰迪代防御",
+  "difaa el jadida": "杰迪代防御",
+  dhj: "杰迪代防御",
+  迪法埃尔贾迪达: "杰迪代防御",
+  "police fc tt": "特立尼达警察",
+  "police tt": "特立尼达警察",
+  警察fctt: "特立尼达警察",
+  "警察fc tt": "特立尼达警察",
+  "wembley wanderers": "温布利流浪者",
+  "wembley rangers": "温布利流浪者",
+  "wembley rangers vi": "温布利流浪者",
+  韦姆布莱流浪者维: "温布利流浪者",
+  "diamond rock": "钻石岩",
+  "diamond rock fa": "钻石岩",
+  "the diamond rock fa": "钻石岩",
+  迪亚莫恩德罗克克法: "钻石岩",
   "nec fc bugolobi": "布戈洛比NEC",
   "nec bugolobi": "布戈洛比NEC",
   "al nassr": "利雅得胜利",
@@ -652,6 +678,7 @@ function squadMarks(name: string): { base: string; women: boolean; youth: string
   const base = name
     .replace(/U-?(1[5-9]|2[0-3])\b/gi, " ")
     .replace(/\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/gi, " ")
+    .replace(/\(\s*vi\s*\)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   return { base, women, youth: youth ? `U${youth[1]}` : "" };
@@ -805,8 +832,15 @@ export function shortenLeagueZh(name: string): string {
   if (!/[\u4e00-\u9fff]/.test(tidy)) return tidy;
   if (tidy.includes("超级杯")) return tidy.length <= 10 ? tidy : tidy.slice(0, 10);
   const youth = tidy.match(/U\d{2}/);
+  if (/[A-Za-z]{3,}/.test(tidy)) return tidy;
   if (!youth) return tidy.length <= 8 ? tidy : tidy.slice(0, 8);
-  if (tidy.length <= 8 && tidy.includes(youth[0])) return tidy;
+  if (tidy.length <= 8 && tidy.includes(youth[0])) {
+    if (tidy.includes("杯") && !tidy.endsWith("杯")) {
+      const head = tidy.replace(/U\d{2}/g, "").replace(/杯/g, "");
+      return `${head}${youth[0]}杯`;
+    }
+    return tidy;
+  }
   const cup = tidy.includes("杯") ? "杯" : "";
   const head = tidy.replace(/U\d{2}/g, "").replace(/杯/g, "").replace(/联赛|联/g, "");
   return `${head.slice(0, Math.max(2, 8 - youth[0].length - cup.length))}${youth[0]}${cup}`;

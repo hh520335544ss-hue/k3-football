@@ -14,6 +14,12 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/carling|carabao|efl cup|english league cup|联赛杯/i, "联赛杯"],
   [/liga\s*portugal\s*2|portugal\s*segunda(?:\s*liga)?|segunda\s*liga.*portugal|葡萄牙甲|葡甲/i, "葡甲"],
   [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
+  [/uae\s*u-?21\s*cup|uaeu21cup|阿联酋杯u21|阿联酋u21杯/i, "阿联酋U21杯"],
+  [/uganda\s*premier\s*league|ugandapremierleague|乌干达超/i, "乌干达超"],
+  [/ballerle|baller\s*league\s*uk.*30\s*min|英国baller联赛\(30分\)/i, "英国Baller联赛(30分)"],
+  [/indonesia(?:n)?\s*(?:liga\s*1|super league)|印尼超/i, "印尼超"],
+  [/egypt(?:ian)?\s*premier(?:\s*league)?|埃及超级联赛|埃及超/i, "埃及超"],
+  [/botola\s*pro|morocco(?:can)?\s*premier|摩洛哥超/i, "摩洛哥超"],
 ];
 
 export function canonicalLeagueLabel(blob: string): string | null {

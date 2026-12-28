@@ -154,6 +154,8 @@ export function finishBadge(match: Match): string {
 }
 
 export function isLiveExtraTime(match: Match): boolean {
+  if (match.sport && match.sport !== "football") return false;
+  if (/^(lsb-|bb-)/.test(match.id)) return false;
   if (match.state !== "in") return false;
   const clock = `${match.minute || ""} ${match.statusText || ""}`;
   if (match.period >= 5 || /点球|Pen|AP|PSO/i.test(clock)) return false;
@@ -171,6 +173,8 @@ export function liveExtraBadge(match: Match, minuteText = ""): string {
 }
 
 export function finishSubline(match: Match): string {
+  if (match.sport && match.sport !== "football") return "";
+  if (/^(lsb-|bb-)/.test(match.id)) return "";
   if (isLiveExtraTime(match)) {
     if (match.regularHome != null && match.regularAway != null) {
       return `90' ${match.regularHome}-${match.regularAway} · 加时进行中`;

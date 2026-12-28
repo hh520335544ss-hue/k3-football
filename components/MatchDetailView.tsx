@@ -1293,7 +1293,7 @@ function LineupPanel({ match, onOpenPlayer }: { match: MatchDetail; onOpenPlayer
     return (
       <div className="lineup-board">
         <SubstitutionTimeline match={match} />
-        <p className="empty-detail">{match.state === "pre" ? "官方首发尚未公布，一般赛前约 45–60 分钟更新" : "本场暂无首发阵容"}</p>
+        <p className="empty-detail">阵容未公布</p>
       </div>
     );
   }
@@ -1576,7 +1576,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
             <LastSixSide name={match.away.nameZh} stats={awaySix} />
           </div>
         ) : (
-          <p className="empty-detail">暂无近6场真实战绩</p>
+          <p className="empty-detail">暂无数据</p>
         )}
       </section>
       <section>
@@ -1707,7 +1707,7 @@ function LastSixSide({
   name: string;
   stats: { played: number; scored: number; conceded: number; over25: number; results: Array<"胜" | "平" | "负"> } | null;
 }) {
-  if (!stats) return <div className="last6-side"><strong>{name}</strong><p className="empty-detail">暂无近6场战绩</p></div>;
+  if (!stats) return <div className="last6-side"><strong>{name}</strong><p className="empty-detail">暂无数据</p></div>;
   const rate = Math.round((stats.over25 / stats.played) * 100);
   return (
     <div className="last6-side">
@@ -1944,6 +1944,47 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
       ) : null}
       <p className="analysis-summary">近{played}场 · 胜率 {Math.round((form.wins / played) * 100)}%</p>
       <p className="analysis-summary">场均进 { (goals.scored / played).toFixed(1) } · 失 { (goals.conceded / played).toFixed(1) }</p>
+      <VenueSplit form={form} />
+    </div>
+  );
+}
+
+function venueStats(form: TeamForm, homeVenue: boolean): { played: number; wins: number; draws: number; losses: number; scored: number; conceded: number } | null {
+  const rows = form.matches.filter((row) => {
+    const isHome = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
+    return homeVenue ? isHome : !isHome;
+  });
+  if (!rows.length) return null;
+  let wins = 0;
+  let draws = 0;
+  let losses = 0;
+  let scored = 0;
+  let conceded = 0;
+  for (const row of rows) {
+    const isHome = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
+    const gf = isHome ? row.homeScore : row.awayScore;
+    const ga = isHome ? row.awayScore : row.homeScore;
+    scored += gf;
+    conceded += ga;
+    const result = row.result || (gf > ga ? "胜" : gf < ga ? "负" : "平");
+    if (result === "胜") wins += 1;
+    else if (result === "负") losses += 1;
+    else draws += 1;
+  }
+  return { played: rows.length, wins, draws, losses, scored, conceded };
+}
+
+function VenueSplit({ form }: { form: TeamForm }) {
+  const home = venueStats(form, true);
+  const away = venueStats(form, false);
+  if (!home && !away) return null;
+  const line = (label: string, stats: { played: number; wins: number; draws: number; losses: number; scored: number; conceded: number } | null) => (
+    stats ? <p className="analysis-summary">{label} {stats.played}场 {stats.wins}胜{stats.draws}平{stats.losses}负 · 进{stats.scored}失{stats.conceded}</p> : <p className="analysis-summary">{label} 暂无数据</p>
+  );
+  return (
+    <div className="venue-split">
+      {line("主场", home)}
+      {line("客场", away)}
     </div>
   );
 }

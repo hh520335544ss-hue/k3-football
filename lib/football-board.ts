@@ -7,7 +7,7 @@ import { getLiveFast, peekLiveFast } from "./live-fast";
 import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
-import { attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
+import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
 import { rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
@@ -84,7 +84,8 @@ export async function loadAutoFootballBoard(options: {
     betsToken,
     apiFootballKey: footballKey,
   });
-  const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withMarkets, betsToken) : withMarkets;
+  const withCachedBooks = betsToken ? applyCachedPrematchBooks(withMarkets, betsToken) : withMarkets;
+  const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withCachedBooks, betsToken) : withCachedBooks;
   const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
   const overlaid = guarded;
   scheduleMarketBackfill(overlaid, betsToken);

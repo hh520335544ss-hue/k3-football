@@ -662,6 +662,17 @@ export function basketballStatusZh(detail: string | null | undefined): string {
   return text;
 }
 
+function basketballPeriodOf(event: Json, eps: string): number {
+  if (num(event.Tr1OT) != null || num(event.Tr2OT) != null || /^OT/i.test(eps) || /加时/.test(eps)) return 5;
+  const label = basketballStatusZh(eps);
+  const quarter = label.match(/第([1-4])节/);
+  if (quarter) return Number(quarter[1]);
+  for (const period of [4, 3, 2, 1]) {
+    if (num(event[`Tr1Q${period}`]) != null || num(event[`Tr2Q${period}`]) != null) return period;
+  }
+  return 0;
+}
+
 function basketballLiveLabel(event: Json, eps: string): string {
   const fromEps = eps && !/^(NS|FT)$/i.test(eps) ? basketballStatusZh(eps) : "";
   if (fromEps && fromEps !== "进行中") return fromEps;
@@ -789,7 +800,7 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     clockSeconds: null,
     clockSyncedAt: state === "in" ? Date.now() : null,
     timerRunning: state === "in" && eps !== "HT",
-    period: /^(Pen|P)$/i.test(eps) ? 5 : extraTimeLive ? (liveMinute > 105 ? 4 : 3) : state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
+    period: sport === "basketball" ? basketballPeriodOf(event, eps) : /^(Pen|P)$/i.test(eps) ? 5 : extraTimeLive ? (liveMinute > 105 ? 4 : 3) : state === "in" && /^\d/.test(eps) ? (Number.parseInt(eps, 10) > 45 ? 2 : 1) : 0,
     home: teamFrom(event.T1, homeScore, league, country),
     away: teamFrom(event.T2, awayScore, league, country),
     htHome: num(event.Trh1),
