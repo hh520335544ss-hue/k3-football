@@ -403,6 +403,22 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "nifas silk lafto sub city": "尼法斯丝绸拉夫托副城",
   "nifas silk lafto": "尼法斯丝绸拉夫托副城",
   尼法斯希尔克拉弗托下城: "尼法斯丝绸拉夫托副城",
+  "afad djekanou": "德耶卡努",
+  "academie de foot amadou diallo": "德耶卡努",
+  "academie de football amadou diallo": "德耶卡努",
+  阿法德德杰坎乌: "德耶卡努",
+  "fc mouna": "穆纳阿库普",
+  "mouna fc": "穆纳阿库普",
+  "fc mouna d akoupe": "穆纳阿库普",
+  "mouna d akoupe": "穆纳阿库普",
+  莫温阿: "穆纳阿库普",
+  穆纳: "穆纳阿库普",
+  "societe omnisports de l armee": "皇家军队",
+  "societe omnisport de l armee": "皇家军队",
+  "so armee": "皇家军队",
+  索西埃特奥姆尼斯波尔特斯拉尔梅埃: "皇家军队",
+  "zoman fc": "佐曼",
+  zoman: "佐曼",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -582,7 +598,7 @@ function tidyChinese(value: string): string {
     .replace(/盃/g, "杯")
     .replace(/(^|[\s·・])(FC|SC|CF|AFC|FK|SK)\b/gi, "$1")
     .replace(/移民局FC/g, "移民局§FC")
-    .replace(/([\u4e00-\u9fff])(FC|SC|CF|AFC|FK|SK)(?=女足|U\d{2}|$)/gi, "$1")
+    .replace(/([\u4e00-\u9fff])\s+(FC|SC|CF|AFC|FK|SK)(?=女足|U\d{2}|$)/gi, "$1$2")
     .replace(/移民局§FC/g, "移民局FC")
     .replace(/^(Al|AL)[\s-]+/g, "")
     .replace(/\s+/g, " ")
@@ -713,8 +729,8 @@ function withSquadMarks(name: string, marks: { women: boolean; youth: string }):
   if (marks.women && !next.includes("女")) next = spaced ? `${next} 女足` : `${next}女足`;
   if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = spaced || latinDisplayName(next.replace(/\s*女足$/, "")) ? `${next} ${marks.youth}` : `${next}${marks.youth}`;
   return next
-    .replace(/([A-Za-z0-9])女足/g, "$1 女足")
-    .replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2");
+    .replace(/([A-Za-z0-9])\s+女足/g, "$1女足")
+    .replace(/([A-Za-z0-9])\s+(U\d{2})\b/gi, "$1$2");
 }
 
 function bareChinese(value: string): string {
@@ -806,6 +822,10 @@ export function isEnglandPremier(blob: string): boolean {
   return /england|english|英格兰|\bcc:en\b|\bcc:gb\b/i.test(blob);
 }
 
+function compactClubMarks(name: string): string {
+  return name.replace(/([A-Za-z0-9])\s+女足/g, "$1女足").replace(/([A-Za-z0-9])\s+(U\d{2})\b/gi, "$1$2");
+}
+
 export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; sport?: string; home: { name: string; nameZh: string }; away: { name: string; nameZh: string } }>(match: T): T {
   const womenFixture = /\b(women|ladies)\b|女足|女子/i.test(`${match.leagueName} ${match.leagueNameZh}`);
   const markWomen = (name: string) => womenFixture && name && !name.includes("女") && /[\u4e00-\u9fff]/.test(name) ? `${name}女足` : name;
@@ -821,17 +841,19 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   const rawLeague = match.leagueNameZh === "阿曼1" || /oman 1st division/i.test(match.leagueName) ? "阿曼甲" : match.leagueNameZh;
   const teamBlob = `${match.home.name} ${match.home.nameZh} ${match.away.name} ${match.away.nameZh}`;
   const ballerLeague = ballerLeagueLabel(`${match.leagueName} ${rawLeague} ${match.leagueNameZh}`, teamBlob);
-  const labeledLeague = ballerLeague || canonicalLeagueLabel(`${match.leagueName} ${rawLeague}`);
+  const labeledLeague = ballerLeague || canonicalLeagueLabel(match.leagueName) || canonicalLeagueLabel(rawLeague) || canonicalLeagueLabel(`${match.leagueName} ${rawLeague}`);
   const leagueZh = labeledLeague
     || (/[\u4e00-\u9fff]/.test(rawLeague) && !/[A-Za-z]{3,}/.test(rawLeague)
       ? rawLeague
       : shortenLeagueZh(rawLeague) || rawLeague);
   const polished = labeledLeague || polishLeagueName(/[\u4e00-\u9fff]/.test(leagueZh) ? leagueZh : match.leagueNameZh, `${match.leagueName} ${match.leagueNameZh}`, match.sport || "");
+  const leagueLabel = tidyChinese((ballerLeague || polished).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"));
+  const womenLeague = womenFixture && leagueLabel && !/女/.test(leagueLabel) ? `${leagueLabel}女足` : leagueLabel;
   return {
     ...match,
-    leagueNameZh: tidyChinese((ballerLeague || polished).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")),
-    home: { ...match.home, nameZh: keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name) },
-    away: { ...match.away, nameZh: keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name) },
+    leagueNameZh: womenLeague,
+    home: { ...match.home, nameZh: compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name)) },
+    away: { ...match.away, nameZh: compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name)) },
   };
 }
 

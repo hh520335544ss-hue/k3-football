@@ -1,5 +1,5 @@
 import { shortLeagueTag } from "./leagues";
-import { formatSingaporeDate, formatSingaporeWeekday } from "./time";
+import { formatSingaporeDate, formatSingaporeWeekday, inFootballMatchday } from "./time";
 import type { Match } from "./types";
 
 export type HeatTier = 1 | 2 | 3;
@@ -14,7 +14,7 @@ interface HeatRule {
   reject?: RegExp;
 }
 
-const MINOR = /女足|女篮|女排|女子|女超|青年|预备|后备|U-?\d{2}|友谊|资格/;
+const MINOR = /女足|女篮|女排|女子|女超|青年|预备|后备|U-?\d{2}|友谊|资格|\bwomen\b|\bwoman\b|\bladies\b|\bfemale\b/i;
 
 const RULES: HeatRule[] = [
   { tier: 1, score: 100, zh: ["世界杯"], slugs: ["fifa.world"], pattern: /world cup|世界杯/i, country: /fifa|国际|世界杯|world/i, reject: /女|青年|u-?\d|预选/i },
@@ -70,7 +70,7 @@ function blobOf(match: Match): string {
 }
 
 function isMinor(match: Match): boolean {
-  return MINOR.test(`${match.leagueNameZh} ${match.leagueName}`);
+  return MINOR.test(`${match.leagueNameZh} ${match.leagueName} ${match.home.nameZh} ${match.away.nameZh} ${match.home.name} ${match.away.name}`);
 }
 
 function ruleHits(rule: HeatRule, match: Match, tag: string): boolean {
@@ -134,6 +134,15 @@ function byKickoff(a: Match, b: Match): number {
   return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
 }
 
+/** 今日赛程日：新加坡当天，以及次日 11:00 前的凌晨场。 */
+export function onTodaySlate(match: Match, today = formatSingaporeDate()): boolean {
+  return inFootballMatchday(match.singaporeDate, match.kickoffTime, today);
+}
+
+function slateRank(match: Match, today = formatSingaporeDate()): number {
+  return onTodaySlate(match, today) ? 0 : 1;
+}
+
 function liveThenKickoff(a: Match, b: Match): number {
   return Number(b.state === "in") - Number(a.state === "in") || byKickoff(a, b);
 }
@@ -151,7 +160,7 @@ export function arrangeInstantList(list: Match[], stars: string[], pinStars: boo
   }
   starred.sort(liveThenKickoff);
   const today = formatSingaporeDate();
-  focus.sort((a, b) => Number(b.singaporeDate === today) - Number(a.singaporeDate === today) || stateRank(a) - stateRank(b) || liveThenKickoff(a, b));
+  focus.sort((a, b) => slateRank(a, today) - slateRank(b, today) || Number(b.state === "in") - Number(a.state === "in") || heatScore(b) - heatScore(a) || stateRank(a) - stateRank(b) || liveThenKickoff(a, b));
   rest.sort(byKickoff);
   return [...starred, ...focus, ...rest];
 }
@@ -168,10 +177,15 @@ export function compareInstant(a: Match, b: Match): number {
   const group = bucket(a) - bucket(b);
   if (group) return group;
   if (bucket(a) === 0) {
+    const today = formatSingaporeDate();
+    const slate = slateRank(a, today) - slateRank(b, today);
+    if (slate) return slate;
     const live = Number(b.state === "in") - Number(a.state === "in");
     if (live) return live;
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
+    const state = stateRank(a) - stateRank(b);
+    if (state) return state;
   }
   return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
 }
@@ -203,7 +217,7 @@ export function pickFeaturedMatch(matches: Match[]): Match | null {
   const source = pool.length ? pool : matches;
   const today = formatSingaporeDate();
   return [...source].sort((a, b) => {
-    const day = Number(b.singaporeDate === today) - Number(a.singaporeDate === today);
+    const day = slateRank(a, today) - slateRank(b, today);
     if (day) return day;
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;

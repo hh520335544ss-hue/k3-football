@@ -1,7 +1,7 @@
 "use client";
 
 import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
-import { compareHotFirst, compareInstant, dailyHotLabels, heatScore, isHotMatch, pinStarredFirst } from "@/lib/heat";
+import { compareHotFirst, compareInstant, dailyHotLabels, heatScore, isHotMatch, onTodaySlate, pinStarredFirst } from "@/lib/heat";
 import { listMarketText } from "@/components/OddsBoard";
 import { shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeDate, formatSingaporeWeekday } from "@/lib/time";
@@ -14,33 +14,27 @@ import { depthTiltHandlers } from "@/components/DepthTilt";
 import { useEffect, useMemo, useState } from "react";
 
 function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
+  const today = formatSingaporeDate();
   const rank = (match: Match) => {
-    if (match.state === "in" && isHotMatch(match)) return 0;
-    if (match.state === "pre" && isHotMatch(match)) return 1;
-    if (match.state === "post" && isHotMatch(match)) return 2;
-    if (match.state === "in") return 3;
-    return 4;
+    const hot = isHotMatch(match);
+    const slate = onTodaySlate(match, today);
+    if (hot && slate && match.state === "in") return 0;
+    if (hot && slate && (match.state === "pre" || match.state === "post")) return 1;
+    if (hot && match.state === "in") return 2;
+    if (hot && match.state === "pre") return 3;
+    if (hot && match.state === "post") return 4;
+    if (match.state === "in") return 5;
+    return 6;
   };
   const rankA = rank(a);
   const rankB = rank(b);
   if (rankA !== rankB) return rankA - rankB;
-  if (rankA === 0) {
-    const hot = Number(isHotMatch(b)) - Number(isHotMatch(a));
-    if (hot) return hot;
+  if (rankA <= 4) {
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
     return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
   }
-  if (rankA === 1 || rankA === 2) {
-    const today = formatSingaporeDate();
-    const day = Number(b.singaporeDate === today) - Number(a.singaporeDate === today);
-    if (day) return day;
-    const heat = heatScore(b) - heatScore(a);
-    if (heat) return heat;
-    return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
-  }
-  const today = formatSingaporeDate();
-  const day = Number(b.singaporeDate === today) - Number(a.singaporeDate === today);
+  const day = Number(onTodaySlate(b, today)) - Number(onTodaySlate(a, today));
   return day || (footballChannel ? compareInstant(a, b) : compareHotFirst(a, b));
 }
 

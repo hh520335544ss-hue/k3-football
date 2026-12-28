@@ -191,3 +191,22 @@ export function telegramHaptic(kind: "light" | "selection" | "warning" | "succes
     /* some WebViews block haptics */
   }
 }
+
+/** 进球用 success，红牌用 warning；Telegram 不可用时回退到系统震动。 */
+export function alertHaptic(kind: "goal" | "red" | "other" = "other"): void {
+  const haptic = typeof window !== "undefined" ? window.Telegram?.WebApp?.HapticFeedback : undefined;
+  const notice = kind === "goal" ? "success" : "warning";
+  if (haptic?.notificationOccurred) {
+    try {
+      haptic.notificationOccurred(notice);
+      return;
+    } catch {
+      /* fall through to the browser vibrator */
+    }
+  }
+  try {
+    navigator.vibrate?.(kind === "red" ? [80, 40, 80] : [40, 30, 40]);
+  } catch {
+    /* some browsers block vibration */
+  }
+}

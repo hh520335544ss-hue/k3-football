@@ -65,7 +65,7 @@ import type {
   WatchResult,
 } from "@/lib/types";
 import { APP_NAME, APP_VERSION } from "@/lib/version";
-import { activateTelegramSession, setTelegramBackButton, syncTelegramChrome, telegramHaptic } from "@/lib/telegram";
+import { activateTelegramSession, alertHaptic, setTelegramBackButton, syncTelegramChrome, telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import { applyLiveTicks, mergeTickBatch, tickMatches } from "@/lib/live-ticks";
 import { closeDroppedLiveMatches } from "@/lib/live-guard";
@@ -145,13 +145,9 @@ interface EventBanner {
 
 type FlashKind = "goal" | "red" | "corner";
 
-function buzz() {
-  telegramHaptic("warning");
-  try {
-    navigator.vibrate?.([40, 30, 40]);
-  } catch {
-    /* some browsers block vibration */
-  }
+function buzz(kind: "goal" | "red" | "other" = "other") {
+  // 提示音函数里已经走 Telegram 震动；这里只补横幅出现、但本次没有播音的情况。
+  if (kind === "other") alertHaptic("other");
 }
 
 function inAlertScope(settings: AppSettings | null, match: Pick<Match, "id" | "leagueId" | "leagueSlug" | "leagueName" | "leagueNameZh"> | null, stars: string[]): boolean {
@@ -352,9 +348,11 @@ export function FootballApp() {
   const showEventBanner = useCallback((banner: EventBanner) => {
     const rank = (kind: EventBanner["kind"]) => (kind === "ft" ? 5 : kind === "goal" ? 4 : kind === "red" ? 2 : 1);
     setEventBanner((prev) => (prev && rank(prev.kind) > rank(banner.kind) ? prev : banner));
-    if (alertsHear(settingsRef.current, banner.match, starsRef.current)) buzz();
+    if (alertsHear(settingsRef.current, banner.match, starsRef.current)) buzz(banner.kind === "goal" || banner.kind === "red" ? banner.kind : "other");
     if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
-    bannerTimer.current = window.setTimeout(() => setEventBanner(null), banner.kind === "ft" ? 12000 : banner.kind === "goal" ? 4000 : 4500);
+    const followed = starsRef.current.includes(banner.match.id);
+    const hold = banner.kind === "ft" ? 12000 : followed && (banner.kind === "goal" || banner.kind === "red") ? 7000 : banner.kind === "goal" ? 4500 : 5000;
+    bannerTimer.current = window.setTimeout(() => setEventBanner(null), hold);
   }, []);
 
   const announceFullTime = useCallback((previous: Match[] | undefined, next: Match[]) => {
@@ -962,7 +960,6 @@ export function FootballApp() {
           fired.current.add(fireKey);
           pushToast(`红牌强提醒 · ${match.home.nameZh} ${scoreText(match)} ${match.away.nameZh}`);
           try { playStrongRedAlert(); } catch { /* autoplay may be blocked */ }
-          telegramHaptic("warning");
         }
       }
       if (prevReds != null && reds > prevReds && watched && match.state !== "pre") {
@@ -1159,7 +1156,7 @@ export function FootballApp() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return matches.filter((match) => {
-      if (filter === "all" && match.state === "post") return false;
+      if (filter === "all" && match.state === "post" && !isHotMatch(match)) return false;
       if (filter === "live" && match.state !== "in") return false;
       if (filter === "live" && liveQuick === "odds" && !hasQuotedMarket(listBooks[match.id] ? { ...match, market: listBooks[match.id] } : match, crown[match.id])) return false;
       if (filter === "live" && liveQuick === "late" && !liveMinuteReached(match, 75)) return false;
@@ -1206,6 +1203,7 @@ export function FootballApp() {
 
   const toggleStar = useCallback((id: string) => {
     telegramHaptic("light");
+    unlockAlertAudio();
     setStars((prev) => {
       const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
       saveStars(next);
@@ -1255,19 +1253,37 @@ export function FootballApp() {
 
   useEffect(() => {
     const onPreview = (event: Event) => {
-      if (selectedRef.current) return;
-      const detail = (event as CustomEvent<{ side?: "home" | "away"; penalty?: boolean }>).detail || {};
+      const detail = (event as CustomEvent<{ side?: "home" | "away"; penalty?: boolean; replay?: boolean }>).detail || {};
       const demo = tickDemoMatches(createDemoMatches(), demoTick).find((match) => match.id === (detail.penalty ? "demo-pen" : "demo-1"));
       if (!demo) return;
-      if (!settings?.demoMode) setSettings((prev) => (prev ? { ...prev, demoMode: true } : prev));
-      void openMatch(demo);
-      window.setTimeout(() => {
-        window.dispatchEvent(new CustomEvent("k3-preview-goal", { detail }));
-      }, 480);
+      if (!selectedRef.current) {
+        if (!settings?.demoMode) setSettings((prev) => (prev ? { ...prev, demoMode: true } : prev));
+        void openMatch(demo);
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent("k3-preview-goal", { detail: { ...detail, replay: true } }));
+        }, 480);
+        return;
+      }
+      if (!detail.replay) return;
+      const side = detail.side === "away" ? "away" : "home";
+      const homeScore = side === "home" ? Math.max(demo.home.score ?? 0, 1) : (demo.home.score ?? 0);
+      const awayScore = side === "away" ? Math.max(demo.away.score ?? 0, 1) : (demo.away.score ?? 0);
+      showEventBanner({
+        id: `preview-goal:${demo.id}:${side}`,
+        kind: "goal",
+        match: { ...demo, home: { ...demo.home, score: homeScore }, away: { ...demo.away, score: awayScore } },
+        minute: demo.minute || demo.statusText || "进行中",
+        homeScore,
+        awayScore,
+        side,
+      });
+      if (alertsHear(settingsRef.current, demo, starsRef.current)) {
+        try { playGoalWhistle(); } catch { /* autoplay may be blocked until a tap */ }
+      }
     };
     window.addEventListener("k3-preview-goal", onPreview);
     return () => window.removeEventListener("k3-preview-goal", onPreview);
-  }, [demoTick, openMatch, settings?.demoMode]);
+  }, [demoTick, openMatch, settings?.demoMode, showEventBanner]);
   const starMatchById = useCallback((id: string) => {
     toggleStar(id);
   }, [toggleStar]);
@@ -1479,9 +1495,9 @@ export function FootballApp() {
     const controllers = new Set<AbortController>();
     async function worker() {
       while (!cancelled) {
-        const needsBook = (item: Match) => (item.hasLiveOdds || Boolean(item.market)) && listBooksRef.current[item.id] === undefined && (listView === "odds" || moveOnly || !listMarketText(item, crownRef.current[item.id]));
-        const match = listedRef.current.find((item) => needsBook(item) && Boolean(item.market) && !inflight.has(item.id))
-          || listedRef.current.find((item) => needsBook(item) && !inflight.has(item.id));
+        const needsBook = (item: Match) => !item.id.startsWith("demo-") && (item.hasLiveOdds || Boolean(item.market)) && listBooksRef.current[item.id] === undefined && (listView === "odds" || moveOnly || !listMarketText(item, crownRef.current[item.id]));
+        const match = listedRef.current.find((item) => needsBook(item) && !item.id.startsWith("demo-") && Boolean(item.market) && !inflight.has(item.id))
+          || listedRef.current.find((item) => needsBook(item) && !item.id.startsWith("demo-") && !inflight.has(item.id));
         if (!match) {
           await new Promise((resolve) => window.setTimeout(resolve, 400));
           if (!listedRef.current.some((item) => needsBook(item))) return;
@@ -1523,7 +1539,7 @@ export function FootballApp() {
   }, [hydrateBooks, listView, moveOnly, settings, date, oddsHydrateStamp]);
   useEffect(() => {
     if (!settings) return;
-    const pending = watchedLive.filter((match) => listBooksRef.current[match.id] === undefined && !match.market);
+    const pending = watchedLive.filter((match) => !match.id.startsWith("demo-") && listBooksRef.current[match.id] === undefined && !match.market);
     if (!pending.length) return;
     let cancelled = false;
     const headers = sportHeaders(settings);
@@ -1614,7 +1630,7 @@ export function FootballApp() {
         >
           <TeamCrest logo={eventBanner.match.home.logo} name={eventBanner.match.home.nameZh} size={22} />
           <span className="event-banner-main">
-            <b>{eventBanner.kind === "ft" ? `完场比分 ${eventBanner.homeScore}:${eventBanner.awayScore}` : eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore} · ${eventBanner.minute || eventBanner.match.minute || "进行中"}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}</b>
+            <b>{`${stars.includes(eventBanner.match.id) ? "关注 · " : ""}${eventBanner.kind === "ft" ? `完场比分 ${eventBanner.homeScore}:${eventBanner.awayScore}` : eventBanner.kind === "goal" ? `进球! ${eventBanner.side === "away" ? "客队" : "主队"} ${eventBanner.homeScore}:${eventBanner.awayScore} · ${eventBanner.minute || eventBanner.match.minute || "进行中"}` : `${eventBanner.kind === "red" ? "红牌" : "角球"} · ${eventBanner.minute || "进行中"}`}`}</b>
             <em>{eventBanner.kind === "corner"
               ? `${eventBanner.match.home.nameZh} 角${eventBanner.match.corners?.home ?? eventBanner.match.home.corners ?? "—"}-${eventBanner.match.corners?.away ?? eventBanner.match.away.corners ?? "—"} ${eventBanner.match.away.nameZh}`
               : `${eventBanner.match.home.nameZh} ${eventBanner.homeScore}:${eventBanner.awayScore} ${eventBanner.match.away.nameZh}`}</em>

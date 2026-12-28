@@ -61,6 +61,9 @@ export async function GET(request: Request) {
   }
   const url = new URL(request.url);
   const id = url.searchParams.get("id") || "";
+  if (/^demo-[a-z0-9-]{1,32}$/i.test(id)) {
+    return Response.json({ ok: true, book: null, books: [], reason: "演练场次没有盘口" }, { headers: LIVE_HEADERS });
+  }
   if (!validOddsMatchId(id)) {
     return Response.json({ ok: false, error: "比赛编号无效", book: null, books: [] }, { status: 400, headers: LIVE_HEADERS });
   }
@@ -91,13 +94,26 @@ export async function GET(request: Request) {
       || await loadSelectedBook(eventId, token, "football", book, live);
     if (url.searchParams.get("history") === "1") {
       const sourceParam = (url.searchParams.get("source") || market?.source || "bet365").trim().toLowerCase();
-      const source = ["crown", "singbet", "bet365", "sbobet", "188bet", "macauslot"].includes(sourceParam) ? sourceParam : "";
-      if (!source) {
-        return Response.json({ ok: false, error: "盘口来源无效", book: null, books: [] }, { status: 400, headers: LIVE_HEADERS });
-      }
-      const historyBook = books.find((item) => item.source === source || (source === "singbet" && item.source === "crown")) || market;
+      const allowed = ["crown", "singbet", "bet365", "sbobet", "188bet", "macauslot"];
+      const marketSource = (market?.source || "").trim().toLowerCase();
+      const source = allowed.includes(sourceParam)
+        ? (sourceParam === "singbet" ? "crown" : sourceParam)
+        : allowed.includes(marketSource)
+          ? (marketSource === "singbet" ? "crown" : marketSource)
+          : "bet365";
+      const historyBook = books.find((item) => item.source === source) || market;
       const finished = match?.state === "post" || peekBetsFootballMatch(id, token)?.state === "post";
-      const history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook, finished);
+      let history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook, finished);
+      let historyNote = history.length ? "" : "暂无变盘记录";
+      let historySource = source;
+      if (!history.length && source === "crown") {
+        const fallback = await loadBookOddsHistory(eventId, token, "bet365", match?.kickoff || "", "football", books.find((item) => item.source === "bet365") || historyBook, finished);
+        if (fallback.length) {
+          history = fallback;
+          historySource = "bet365";
+          historyNote = "皇冠暂无独立变盘，以下为 Bet365 变盘记录";
+        }
+      }
       const payout = impliedConfidence(historyBook?.mlLive?.homeEu, historyBook?.mlLive?.drawEu, historyBook?.mlLive?.awayEu);
       return Response.json({
         ok: true,
@@ -107,9 +123,9 @@ export async function GET(request: Request) {
         history,
         opening: history[0] || null,
         closing: history.length ? history[history.length - 1] : null,
-        historyNote: history.length ? "" : "暂无变盘记录",
+        historyNote,
         payoutPct: payout?.payoutPct ?? null,
-        source,
+        source: historySource,
       }, { headers: LIVE_HEADERS });
     }
     return Response.json({ ok: true, book: market, books, requested: book }, { headers: LIVE_HEADERS });

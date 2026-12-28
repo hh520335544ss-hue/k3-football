@@ -461,6 +461,13 @@ export function TeamCrest({ logo, name, size = 48, eager = false }: { logo?: str
           loading={eager || size >= 40 ? "eager" : "lazy"}
           decoding="async"
           referrerPolicy="no-referrer"
+          onLoad={(event) => {
+            const image = event.currentTarget;
+            if (image.naturalWidth > 0 && image.naturalWidth <= 2 && image.naturalHeight <= 2) {
+              failedCrests.add(src);
+              setFailed(true);
+            }
+          }}
           onError={() => {
             const proxy = crestProxy(logo || "");
             if (proxy && src !== proxy && !failedCrests.has(proxy)) {

@@ -5,6 +5,7 @@ import { teamNameZh } from "./teams-zh";
 import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-names";
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
+import { playerNameZh } from "./player-zh";
 import { normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
@@ -537,6 +538,8 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   if (countryMatches(country, /阿联酋|united arab emirates|uae/i) && /pro league/i.test(league)) return "阿联酋超";
   if (countryMatches(country, /约旦|jordan/i) && /pro league/i.test(league)) return "约旦超";
   if (countryMatches(country, /马来西亚|malaysia/i) && /super league/i.test(league)) return "马来超";
+  if (countryMatches(country, /埃及|egypt/i) && /premier league/i.test(league) && /women|woman|ladies|女/i.test(league)) return "埃及女超";
+  if (countryMatches(country, /埃及|egypt/i) && /division\s*1|1st division/i.test(league)) return "埃及甲";
   if (countryMatches(country, /埃及|egypt/i) && /premier league/i.test(league)) return "埃及超";
   if (countryMatches(country, /威尔士|wales/i) && /premier league/i.test(league)) return "威超";
   if (countryMatches(country, /布基纳|burkina/i) && /ligue 1/i.test(league)) return "布基纳超";
@@ -727,7 +730,10 @@ function teamFrom(raw: unknown, score: number | null, league = "", country = "")
   if (english && hasHan(mapped)) rememberTeamNamePair(english, mapped);
   const nameZh = womenAmericaName(english || localized, mapped, league, country);
   const img = str(team.Img ?? team.ImgUrl ?? team.image).trim();
-  const logo = img && !/^(null|undefined|none|n\/a|0)$/i.test(img) ? `${LOGO}/${img.replace(/^\/+/, "")}` : "";
+  const teamId = str(team.ID);
+  // LiveScore 偶发给出会 404 的 teambadge 路径；马哈拉的真实队徽在 enet/{id}.png。
+  const logoPath = img === "teambadge/ghazl-al-mehalla.png" && teamId === "102108" ? "enet/102108.png" : img;
+  const logo = logoPath && !/^(null|undefined|none|n\/a|0)$/i.test(logoPath) ? `${LOGO}/${logoPath.replace(/^\/+/, "")}` : "";
   return {
     id: str(team.ID) || english,
     name: english,
@@ -857,6 +863,28 @@ function overlayLiveScore(base: Match, live: Match): Match {
   };
 }
 
+/** 日期接口偶发提前给出滚球分钟；未进 live 列表且离开球还早时，保持未开赛。 */
+export function keepUnstartedUntilLive(match: Match, liveIds: Set<string> | null, now = Date.now()): Match {
+  if (!liveIds || liveIds.has(match.id) || match.state !== "in") return match;
+  const kickoff = Date.parse(match.kickoff);
+  if (!Number.isFinite(kickoff) || kickoff - now <= 15 * 60_000) return match;
+  const home = match.home.score ?? 0;
+  const away = match.away.score ?? 0;
+  if (home !== 0 || away !== 0) return match;
+  return {
+    ...match,
+    state: "pre",
+    minute: "",
+    statusText: "未开",
+    clockSeconds: null,
+    clockSyncedAt: null,
+    timerRunning: false,
+    period: 0,
+    home: { ...match.home, score: null },
+    away: { ...match.away, score: null },
+  };
+}
+
 function sortMatches(matches: Match[]): Match[] {
   return matches.sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
@@ -882,10 +910,13 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
       Promise.allSettled([livePromise, nextPromise]),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
     ]);
+    let quickLiveIds: Set<string> | null = null;
     if (extras) {
       const [liveResult, nextResult] = extras;
       if (includeLive && liveResult.status === "fulfilled" && liveResult.value) {
+        quickLiveIds = new Set<string>();
         for (const match of flattenStages(liveResult.value, sportId)) {
+          quickLiveIds.add(match.id);
           const previous = mergedQuick.get(match.id);
           mergedQuick.set(match.id, previous ? overlayLiveScore(previous, match) : match);
         }
@@ -899,7 +930,9 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
       }
     }
     return sortMatches(
-      [...mergedQuick.values()].filter((match) => inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (includeLive && match.state === "in")),
+      [...mergedQuick.values()]
+        .map((match) => keepUnstartedUntilLive(match, quickLiveIds))
+        .filter((match) => inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (includeLive && match.state === "in")),
     );
   }
   const [dayResult, liveResult, nextResult] = await Promise.allSettled([dayPromise, livePromise, nextPromise]);
@@ -907,8 +940,11 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
   const day = dayResult.value;
   const merged = new Map<string, Match>();
   for (const match of flattenStages(day, sportId)) merged.set(match.id, match);
+  let liveIds: Set<string> | null = null;
   if (includeLive && liveResult.status === "fulfilled" && liveResult.value) {
+    liveIds = new Set<string>();
     for (const match of flattenStages(liveResult.value, sportId)) {
+      liveIds.add(match.id);
       const previous = merged.get(match.id);
       merged.set(match.id, previous ? overlayLiveScore(previous, match) : match);
     }
@@ -921,7 +957,9 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
     }
   }
   return sortMatches(
-    [...merged.values()].filter((match) => inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (includeLive && match.state === "in")),
+    [...merged.values()]
+      .map((match) => keepUnstartedUntilLive(match, liveIds))
+      .filter((match) => inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (includeLive && match.state === "in")),
   );
 }
 
@@ -1280,7 +1318,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
       unnamed: unnamed || undefined,
       assist,
       text: type === "goal"
-        ? (assist ? `进球（助攻：${assist}）` : "进球")
+        ? (assist ? `进球（助攻：${playerNameZh(assist)}）` : "进球")
         : type === "penalty" ? "点球" : type === "own-goal" ? "乌龙" : type === "yellow" ? "黄牌" : type === "red" ? "红牌" : "换人",
       scoring: type === "goal" || type === "penalty" || type === "own-goal",
     });
@@ -1301,7 +1339,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
     const goal = events.find((event) => event.scoring && event.minute === assist.minute && event.teamId === assist.teamId && !event.assist);
     if (goal) {
       goal.assist = assist.player;
-      if (goal.type === "goal") goal.text = `进球（助攻：${assist.player}）`;
+      if (goal.type === "goal") goal.text = `进球（助攻：${playerNameZh(assist.player)}）`;
     }
   }
   events.sort((a, b) => minuteSort(a.minute) - minuteSort(b.minute));

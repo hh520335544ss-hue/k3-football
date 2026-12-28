@@ -77,11 +77,28 @@ function minuteOf(row: Json, state: MatchState): { minute: string; statusText: s
   return { ...clock, clockSyncedAt: Date.now() };
 }
 
+function shotSide(onTarget: number | null, offTarget: number | null): number | null {
+  if (onTarget == null && offTarget == null) return null;
+  if (onTarget != null && offTarget != null) return onTarget + offTarget;
+  if (onTarget != null) return onTarget;
+  return offTarget;
+}
+
+function shotTotals(stats: Json): [number | null, number | null] {
+  const onTarget = pair(stats.on_target || stats.shots_on_target);
+  const offTarget = pair(stats.off_target || stats.shots_off_target);
+  const shots: [number | null, number | null] = [shotSide(onTarget[0], offTarget[0]), shotSide(onTarget[1], offTarget[1])];
+  if (shots[0] != null && onTarget[0] != null && shots[0] < onTarget[0]) shots[0] = onTarget[0];
+  if (shots[1] != null && onTarget[1] != null && shots[1] < onTarget[1]) shots[1] = onTarget[1];
+  return shots;
+}
+
 function statsOf(row: Json): MatchStats | null {
   const stats = asRecord(row.stats);
   if (!Object.keys(stats).length) return null;
   const corners = pair(stats.corners);
-  const shots = pair(stats.shots || stats.goalattempts);
+  // BetsAPI 的 shots 经常其实是射偏；总射门按射正 + 射偏计，两项都缺时保持空值。
+  const shots = shotTotals(stats);
   const onTarget = pair(stats.on_target || stats.shots_on_target);
   const fouls = pair(stats.fouls);
   const possession = pair(stats.possession_rt || stats.possession);
@@ -705,7 +722,9 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
       },
       leagueName: current.leagueName || live.leagueName,
       leagueNameZh: current.leagueNameZh || live.leagueNameZh,
-      hasLiveOdds: Boolean(current.hasLiveOdds || live.hasLiveOdds),
+      market: preferMarket(current.market, live.market),
+      referenceLine: current.referenceLine || live.referenceLine,
+      hasLiveOdds: Boolean(current.hasLiveOdds || live.hasLiveOdds || current.market || live.market),
     });
   }
   return next.map(settleLiveMatch);

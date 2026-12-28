@@ -1,3 +1,5 @@
+import { alertHaptic } from "./telegram";
+
 export type AlertMode = "all" | "stars" | "major" | "mute";
 
 const ALERT_MODE_KEY = "lvyin.alertMode";
@@ -47,29 +49,21 @@ function tone(ctx: AudioContext, frequency: number, start: number, duration: num
 }
 
 export function playGoalWhistle(): void {
+  alertHaptic("goal");
   const ctx = context();
   if (!ctx) return;
   const now = ctx.currentTime;
   tone(ctx, 1860, now, 0.16, "square", 0.045);
   tone(ctx, 1480, now + 0.12, 0.22, "square", 0.04);
-  try {
-    navigator.vibrate?.([35, 40, 35]);
-  } catch {
-    /* vibration may be blocked */
-  }
 }
 
 export function playRedCardChime(): void {
+  alertHaptic("red");
   const ctx = context();
   if (!ctx) return;
   const now = ctx.currentTime;
   tone(ctx, 420, now, 0.14, "triangle", 0.07);
   tone(ctx, 280, now + 0.16, 0.22, "sawtooth", 0.05);
-  try {
-    navigator.vibrate?.([80]);
-  } catch {
-    /* vibration may be blocked */
-  }
 }
 
 export function playStrongRedAlert(): void {
@@ -80,11 +74,7 @@ export function playStrongRedAlert(): void {
     tone(ctx, 240, now + 0.14, 0.28, "sawtooth", 0.08);
     tone(ctx, 180, now + 0.42, 0.22, "square", 0.07);
   }
-  try {
-    navigator.vibrate?.([120, 40, 160, 40, 180]);
-  } catch {
-    /* vibration may be blocked */
-  }
+  alertHaptic("red");
 }
 
 export function playCornerChime(): void {

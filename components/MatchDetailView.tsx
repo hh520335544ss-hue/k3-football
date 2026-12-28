@@ -1403,7 +1403,7 @@ function PlayerSheet({
           <button type="button" onClick={onClose}>关闭</button>
         </div>
         <div className="player-sheet-hero">
-          {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : null}
+          {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : <span className="player-sheet-photo fallback">{player.jersey || "·"}</span>}
           <div>
             <strong>{playerNameZh(player.name)}{player.captain ? <i className="player-captain">队长</i> : null}</strong>
             {playerNameZh(player.name) !== player.name ? <em>{player.name}</em> : null}

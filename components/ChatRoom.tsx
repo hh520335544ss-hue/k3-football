@@ -114,6 +114,7 @@ export function ChatRoom({
   const [text, setText] = useState("");
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
+  const [failedGiftArt, setFailedGiftArt] = useState<string[]>([]);
   useEffect(() => {
     if (!giftOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -140,7 +141,10 @@ export function ChatRoom({
 
   useEffect(() => {
     let cancelled = false;
+    let inflight = false;
     const pull = () => {
+      if (inflight) return;
+      inflight = true;
       safeFetchJson<{ messages?: ChatMessage[] }>(`/api/chat/${encodeURIComponent(match.id)}`, { cache: "no-store" }, "聊球暂时无法刷新")
         .then((json) => {
           if (cancelled) return;
@@ -150,6 +154,9 @@ export function ChatRoom({
         })
         .catch(() => {
           if (!cancelled) setError("聊球暂时无法刷新");
+        })
+        .finally(() => {
+          inflight = false;
         });
     };
     pull();
@@ -166,7 +173,7 @@ export function ChatRoom({
       .slice(-4)
       .map((event) => ({
         id: `sys-${event.minute}-${event.type}-${event.player}`,
-        text: `${event.minute} ${event.text}${event.player ? ` · ${playerNameZh(event.player)}` : ""}`,
+        text: `${event.minute} ${event.text.replace(/助攻：([^）]+)）/g, (_, name: string) => `助攻：${playerNameZh(name.trim())}）`)}${event.player ? ` · ${playerNameZh(event.player)}` : ""}`,
       }));
   }, [match.events]);
 
@@ -341,7 +348,14 @@ export function ChatRoom({
             <div className="gift-grid">
               {GIFTS.map((gift) => (
                 <button key={gift.id} className={giftId === gift.id ? "on" : ""} onClick={() => setGiftId(gift.id)}>
-                  {giftArt(gift.id) ? <img className="gift-thumb" src={giftArt(gift.id)} alt="" /> : <em>{gift.emoji}</em>}
+                  {giftArt(gift.id) && !failedGiftArt.includes(gift.id) ? (
+                    <img
+                      className="gift-thumb"
+                      src={giftArt(gift.id)}
+                      alt=""
+                      onError={() => setFailedGiftArt((prev) => (prev.includes(gift.id) ? prev : [...prev, gift.id]))}
+                    />
+                  ) : <em>{gift.emoji}</em>}
                   <b>{gift.name}</b>
                   <span>{gift.cost === 0 ? "免费" : `${gift.cost} 币`}</span>
                 </button>
@@ -385,6 +399,12 @@ export function PitchDanmaku({ messages, enabled }: { messages: ChatMessage[]; e
   );
 }
 
+function GiftBannerArt({ src, emoji }: { src: string; emoji: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="gift-banner-emoji">{emoji}</span>;
+  return <img className="gift-banner-art" src={src} alt="" onError={() => setFailed(true)} />;
+}
+
 export function GiftComboBanner({ message }: { message: ChatMessage | null }) {
   if (!message || message.kind !== "gift") return null;
   const gift = giftById(message.giftId || "");
@@ -393,7 +413,7 @@ export function GiftComboBanner({ message }: { message: ChatMessage | null }) {
   const combo = message.giftQty || 1;
   return (
     <div className={`gift-banner ${big ? "big" : ""}`} key={message.id}>
-      {art ? <img className="gift-banner-art" src={art} alt="" /> : <span className="gift-banner-emoji">{gift?.emoji || "🎁"}</span>}
+      {art ? <GiftBannerArt src={art} emoji={gift?.emoji || "🎁"} /> : <span className="gift-banner-emoji">{gift?.emoji || "🎁"}</span>}
       <span>{message.nickname} 送出 {gift?.name || message.text}</span>
       <b className="gift-combo-badge">×{combo}</b>
     </div>

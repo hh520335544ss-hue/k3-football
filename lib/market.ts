@@ -1147,9 +1147,10 @@ export async function loadBookOddsHistory(
       );
       if (num(payload.success) === 0) continue;
       const odds = asRecord(asRecord(payload.results).odds || payload.results);
-      const ahRows = asArray(odds[`${prefix}_2`]).map(asRecord);
-      const ouRows = asArray(odds[`${prefix}_3`]).map(asRecord);
-      const mlRows = asArray(odds[`${prefix}_1`]).map(asRecord);
+      const byTime = (rows: Json[]) => [...rows].sort((a, b) => (num(a.add_time) || 0) - (num(b.add_time) || 0));
+      const ahRows = byTime(asArray(odds[`${prefix}_2`]).map(asRecord));
+      const ouRows = byTime(asArray(odds[`${prefix}_3`]).map(asRecord));
+      const mlRows = byTime(asArray(odds[`${prefix}_1`]).map(asRecord));
       const stamps = [...ahRows, ...ouRows, ...mlRows]
         .map((row) => num(row.add_time) || 0)
         .filter((value) => value > 0);
@@ -1160,21 +1161,37 @@ export async function loadBookOddsHistory(
         let best = -1;
         for (const row of rows) {
           const stamp = num(row.add_time) || 0;
+          // 只取该时刻及之前的盘，绝不回退到数组首条（上游常把最新/终盘放在第 0 条）。
           if (stamp && stamp <= at && stamp >= best) {
             hit = row;
             best = stamp;
           }
         }
-        return hit || rows[0] || null;
+        return hit;
       };
-      const points = unique.map((at, index) => {
+      const kickMs = Date.parse(kickoff);
+      const rawPoints = unique.map((at) => {
         const ah = latestAt(ahRows, at);
         const ou = latestAt(ouRows, at);
         const ml = latestAt(mlRows, at);
         const timeStr = str(ah?.time_str || ou?.time_str || ml?.time_str);
-        return pointFromRows(ah, ou, ml, at, historyMinute(at, kickoff, index, timeStr, finished, index === unique.length - 1));
+        return { at, timeStr, point: pointFromRows(ah, ou, ml, at, "") };
       });
+      const prematchIndex = rawPoints.findIndex((row) => {
+        const scored = row.point.scoreHome != null && row.point.scoreAway != null && !(row.point.scoreHome === 0 && row.point.scoreAway === 0);
+        const liveClock = /^\d/.test(row.timeStr.trim());
+        const afterKick = Number.isFinite(kickMs) && row.at * 1000 >= kickMs;
+        return !scored && !liveClock && !afterKick;
+      });
+      const ordered = prematchIndex > 0
+        ? [rawPoints[prematchIndex], ...rawPoints.filter((_, index) => index !== prematchIndex)]
+        : rawPoints;
+      const points = ordered.map((row, index) => ({
+        ...row.point,
+        minute: historyMinute(row.at, kickoff, index, row.timeStr, finished, index === ordered.length - 1),
+      }));
       const sampled = sampleHistory(points);
+      if (sampled.length) sampled[0] = { ...sampled[0], minute: "初盘" };
       if (finished && sampled.length) sampled[sampled.length - 1] = { ...sampled[sampled.length - 1], minute: "终盘" };
       cacheSet(cacheKey, sampled, BETS_ODDS_TTL_MS);
       return sampled;

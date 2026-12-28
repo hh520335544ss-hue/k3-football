@@ -24,6 +24,31 @@ async function finishFootball(matches: Match[], tab: string) {
   return enrichFootballRanks(await enrichFootballStats(scoped));
 }
 
+let lastLiveScoreBoard: Match[] = [];
+let lastEspnBoard: Match[] = [];
+
+function withBudget<T>(promise: Promise<T>, ms: number, fallback: () => T): Promise<T> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback());
+    }, ms);
+    promise.then((value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    }).catch(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(fallback());
+    });
+  });
+}
+
 async function overlayLiveClocks(matches: Match[], token: string) {
   if (!matches.some((match) => match.state === "in")) return matches;
   try {
@@ -57,17 +82,27 @@ export async function loadAutoFootballBoard(options: {
   const betsToken = options.betsToken;
   const footballKey = options.footballKey || serverApiFootballKey();
   const includeLive = dateParam === today;
+  const betsPromise = betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]);
+  const liveScorePromise = loadLiveScoreBoard("soccer", dateParam, includeLive).then((rows) => {
+    if (rows.length) lastLiveScoreBoard = rows;
+    return rows;
+  });
+  const espnPromise = loadScoreboard(dateParam, includeLive).then((board) => {
+    if (board.matches.length) lastEspnBoard = board.matches;
+    return board;
+  });
+  const freeBudgetMs = betsToken ? 6_000 : 12_000;
   const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
-    betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]),
-    loadLiveScoreBoard("soccer", dateParam, includeLive),
-    loadScoreboard(dateParam, includeLive),
+    betsPromise,
+    withBudget(liveScorePromise, freeBudgetMs, () => lastLiveScoreBoard),
+    withBudget(espnPromise, freeBudgetMs, () => ({ matches: lastEspnBoard })),
   ]);
   const keptBets = betsToken ? lastBetsFootballBoard(dateParam, betsToken) : [];
   const betsMatches = betsResult.status === "fulfilled" && betsResult.value.length
     ? betsResult.value
     : keptBets;
-  const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : [];
-  const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : [];
+  const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : lastLiveScoreBoard;
+  const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : lastEspnBoard;
   if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
     throw new Error("live source unreachable");
   }
@@ -97,7 +132,7 @@ export async function loadAutoFootballBoard(options: {
     betsToken && !betsMatches.length && (betsResult.status === "rejected" || betsCoolingDown()) ? "足球实时源暂时不可用，已回退公开赛程" : "",
     betsToken && betsResult.status === "fulfilled" && !betsMatches.length ? "本页暂无实时场次，已显示公开赛程" : "",
     liveScoreResult.status === "rejected" ? "全球即时源暂时不可用，已显示公开场次" : "",
-    espnResult.status === "rejected" ? "公开补充源暂时不可用" : espnResult.status === "fulfilled" ? espnResult.value.warning || "" : "",
+    espnResult.status === "rejected" ? "公开补充源暂时不可用" : espnResult.status === "fulfilled" ? ("warning" in espnResult.value ? espnResult.value.warning || "" : "") : "",
   ].filter(Boolean).join("；") || undefined;
   return {
     ok: true,

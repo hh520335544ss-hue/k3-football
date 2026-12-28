@@ -4,9 +4,9 @@ import { peekLiveFastRaw, refreshLiveFast } from "./live-fast";
 import { formatSingaporeDate } from "./time";
 import type { ScoreboardPayload } from "./types";
 
-const BOARD_INTERVAL_MS = 45_000;
+const BOARD_INTERVAL_MS = 20_000;
 const LIVE_INTERVAL_MS = 18_000;
-const BOARD_TIMEOUT_MS = 55_000;
+const BOARD_TIMEOUT_MS = 32_000;
 const LIVE_TIMEOUT_MS = 12_000;
 
 const globalWarm = globalThis as typeof globalThis & {

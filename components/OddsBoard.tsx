@@ -347,7 +347,10 @@ export function OddsBoard({
   useEffect(() => {
     if (oddsView !== "move") return;
     let cancelled = false;
-    const source = book?.source || (bookChoice === "crown-bet365" ? "bet365" : bookChoice);
+    const rawSource = (book?.source || "").trim().toLowerCase();
+    const source = ["crown", "singbet", "bet365", "sbobet", "188bet", "macauslot"].includes(rawSource)
+      ? (rawSource === "singbet" ? "crown" : rawSource)
+      : bookChoice === "crown-bet365" ? "bet365" : bookChoice;
     const headers: Record<string, string> = {};
     if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
     setMoveNote("正在读取变盘记录…");
@@ -356,7 +359,7 @@ export function OddsBoard({
         if (cancelled) return;
         const rows = Array.isArray(json.history) ? json.history : [];
         setMoveHistory(rows);
-        setMoveNote(rows.length ? "" : (json.historyNote || "暂无变盘记录"));
+        setMoveNote(rows.length ? (json.historyNote || "") : (json.historyNote || "暂无变盘记录"));
       })
       .catch(() => {
         if (!cancelled) {

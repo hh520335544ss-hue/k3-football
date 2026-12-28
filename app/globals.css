@@ -3040,13 +3040,14 @@ body, .app, .detail, .panel, .home-tab, .insights-tab, .library-tab, .profile-ta
   font-size: 12px;
 }
 .odds-note { margin: 4px 0; color: var(--muted); font-size: 12px; }
-.odds-table-wrap { overflow-x: auto; }
-.odds-grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
-.odds-grid th, .odds-grid td { border: 1px solid var(--strip); padding: 7px 4px; text-align: center; }
+.odds-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.odds-grid { width: 100%; min-width: 348px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+.odds-grid th, .odds-grid td { border: 1px solid var(--strip); padding: 7px 3px; text-align: center; }
 .odds-grid th { color: var(--muted); font-weight: 650; background: var(--strip); }
 .odds-grid .book-name { text-align: left; font-weight: 700; white-space: nowrap; }
 .quote-pack { padding: 0 !important; }
-.quote-pack span { display: inline-block; width: 33.33%; padding: 7px 2px; box-sizing: border-box; }
+.quote-pack span { display: inline-block; width: 33.33%; padding: 7px 1px; box-sizing: border-box; white-space: nowrap; font-size: 11px; line-height: 1.25; vertical-align: middle; }
+.quote-pack .line-moved { padding: 1px 4px; white-space: nowrap; }
 .water-up { color: var(--red); font-weight: 750; }
 .water-down { color: var(--green); font-weight: 750; }
 .odds-confidence {
@@ -3190,8 +3191,8 @@ body, .app, .detail, .panel, .home-tab, .insights-tab, .library-tab, .profile-ta
 .event-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .event-banner-main b, .event-banner-main em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app.detail-open .event-banner {
-  top: auto;
-  bottom: calc(12px + var(--safe-bottom));
+  top: calc(8px + var(--safe-top));
+  bottom: auto;
 }
 .event-banner-main b { font-size: 12px; }
 .event-banner-main em { font-style: normal; font-size: 13px; font-weight: 750; }

@@ -59,6 +59,10 @@ const TEAM_ALIAS: Record<string, string> = {
   diamondrockfa: "diamondrock",
   thediamondrockfa: "diamondrock",
   钻石岩: "diamondrock",
+  dulwichhamlet: "dulwichhamlet",
+  dulwich: "dulwichhamlet",
+  达维奇: "dulwichhamlet",
+  达威奇: "dulwichhamlet",
 };
 
 export function aliasTeamKey(name: string): string {
