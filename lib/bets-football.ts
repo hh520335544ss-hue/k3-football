@@ -562,7 +562,7 @@ function maybeSameFixture(left: Match, right: Match): boolean {
   if (left.singaporeDate && right.singaporeDate && left.singaporeDate !== right.singaporeDate && !kickoffWithinHours(left.kickoff, right.kickoff, 6)) return false;
   const leftPair = pairAlias(left);
   const rightPair = pairAlias(right);
-  if (leftPair && leftPair === rightPair && gendersAgree(matchGenderLabels(left), matchGenderLabels(right))) return true;
+  if (leftPair && leftPair === rightPair && genderCompatible(left, right)) return true;
   return sameBetsFixture(left, right);
 }
 
@@ -781,9 +781,18 @@ function oneSideCrossSource(base: Match, bets: Match): boolean {
   return homeHit ? !sideClearlyDifferent(base.away, bets.away) : !sideClearlyDifferent(base.home, bets.home);
 }
 
+function liveOrphan(match: Match): boolean {
+  return match.leagueSlug === "live" || match.leagueNameZh === "滚球";
+}
+
+function genderCompatible(left: Match, right: Match): boolean {
+  if (gendersAgree(matchGenderLabels(left), matchGenderLabels(right))) return true;
+  return liveOrphan(left) || liveOrphan(right);
+}
+
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
-  if (!gendersAgree(matchGenderLabels(base), matchGenderLabels(bets))) return false;
+  if (!genderCompatible(base, bets)) return false;
   const kickA = Date.parse(base.kickoff);
   const kickB = Date.parse(bets.kickoff);
   const sameDay = Boolean(base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate);

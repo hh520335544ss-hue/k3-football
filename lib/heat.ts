@@ -1,5 +1,5 @@
 import { shortLeagueTag } from "./leagues";
-import { formatSingaporeWeekday } from "./time";
+import { formatSingaporeDate, formatSingaporeWeekday } from "./time";
 import type { Match } from "./types";
 
 export type HeatTier = 1 | 2 | 3;
@@ -23,6 +23,7 @@ const RULES: HeatRule[] = [
   { tier: 1, score: 98, zh: ["亚洲杯"], slugs: ["afc.asian.cup"], pattern: /asian cup|亚洲杯/i, country: /afc|亚洲|亚洲杯/i, reject: /女|青年|u-?\d|预选/i },
   { tier: 1, score: 98, zh: ["非洲杯"], slugs: ["caf.nations"], pattern: /africa cup|非洲杯|afcon/i, country: /caf|非洲|非洲杯/i, reject: /女|青年|u-?\d|预选/i },
   { tier: 1, score: 96, zh: ["欧冠"], slugs: ["uefa.champions"], pattern: /champions league|欧冠/i, country: /uefa|欧洲|欧冠/i, reject: /女|青年|u-?\d|篮球|资格|afc|亚冠|非冠|中北美|caf|concacaf|篮冠|grp\./i },
+  { tier: 1, score: 95, zh: ["亚冠精英", "亚冠"], slugs: ["afc.champions"], pattern: /afc champions|亚冠精英|亚冠/i, country: /afc|亚洲|亚冠/i, reject: /女|青年|u-?\d|二级|two/i },
   { tier: 1, score: 94, zh: ["英超"], slugs: ["eng.1"], pattern: /english premier league|英格兰超级|英超/i, country: /英格兰|england|英超/i, reject: /女|青年|u-?\d|championship|英冠|伊拉克|iraq|埃及|egypt|印度|india|俄罗斯|russia|乌克兰|ukraine|苏格兰|scotland|威尔士|wales/i },
   { tier: 1, score: 93, zh: ["美职篮", "NBA"], slugs: ["nba"], pattern: /\bnba\b|美职篮/i, country: /nba|美职篮|美国|usa|united states/i, reject: /女|发展|g league|夏季/i },
   { tier: 1, score: 92, zh: ["西甲"], slugs: ["esp.1"], pattern: /laliga|la liga|西甲/i, country: /西班牙|spain|西甲/i, reject: /女|青年|u-?\d|laliga 2|西乙/i },
@@ -125,7 +126,7 @@ export type InstantSection = "star" | "focus" | "schedule";
 
 export function instantSection(match: Match, stars: string[], pinStars: boolean): InstantSection {
   if (pinStars && stars.includes(match.id)) return "star";
-  if (isHotMatch(match) && (match.state === "in" || match.state === "pre")) return "focus";
+  if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) return "focus";
   return "schedule";
 }
 
@@ -145,11 +146,12 @@ export function arrangeInstantList(list: Match[], stars: string[], pinStars: boo
   const rest: Match[] = [];
   for (const match of list) {
     if (starredIds.has(match.id)) starred.push(match);
-    else if (isHotMatch(match) && (match.state === "in" || match.state === "pre")) focus.push(match);
+    else if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) focus.push(match);
     else rest.push(match);
   }
   starred.sort(liveThenKickoff);
-  focus.sort(liveThenKickoff);
+  const today = formatSingaporeDate();
+  focus.sort((a, b) => Number(b.singaporeDate === today) - Number(a.singaporeDate === today) || stateRank(a) - stateRank(b) || liveThenKickoff(a, b));
   rest.sort(byKickoff);
   return [...starred, ...focus, ...rest];
 }
@@ -157,7 +159,7 @@ export function arrangeInstantList(list: Match[], stars: string[], pinStars: boo
 /** 即时：热门置顶，然后进行中，再按开球时间列出全部未开，完场放在最后。 */
 export function compareInstant(a: Match, b: Match): number {
   const bucket = (match: Match) => {
-    if (isHotMatch(match) && (match.state === "in" || match.state === "pre")) return 0;
+    if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) return 0;
     if (match.state === "in") return 1;
     if (match.state === "pre") return 2;
     if (match.state === "post") return 3;
@@ -199,7 +201,10 @@ export function pickFeaturedMatch(matches: Match[]): Match | null {
   const upcomingHot = hot.filter((match) => match.state === "in" || match.state === "pre");
   const pool = upcomingHot.length ? upcomingHot : hot.length ? hot : matches.filter((match) => match.state === "in" || match.state === "pre");
   const source = pool.length ? pool : matches;
+  const today = formatSingaporeDate();
   return [...source].sort((a, b) => {
+    const day = Number(b.singaporeDate === today) - Number(a.singaporeDate === today);
+    if (day) return day;
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
     const state = stateRank(a) - stateRank(b);

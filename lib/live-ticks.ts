@@ -34,7 +34,11 @@ export function tickMatches(match: Match, tick: LiveTick): boolean {
   if (tick.id === match.id) return true;
   if (match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`)) return true;
   if (!tick.homeName && !tick.awayName && !tick.homeNameZh && !tick.awayNameZh) return false;
-  if (!gendersAgree(matchGenderLabels(match), [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh])) return false;
+  const tickLabels = [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh];
+  if (!gendersAgree(matchGenderLabels(match), tickLabels)) {
+    const espnOrphan = /^\d{6,}$/.test(tick.id) || (/^bf-\d{6,}$/.test(tick.id) && !match.betsEventId);
+    if (!espnOrphan) return false;
+  }
   const home = [match.home.name, match.home.nameZh];
   const away = [match.away.name, match.away.nameZh];
   const tickHome = [tick.homeName, tick.homeNameZh || ""];

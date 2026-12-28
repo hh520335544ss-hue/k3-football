@@ -146,6 +146,7 @@ interface EventBanner {
 type FlashKind = "goal" | "red" | "corner";
 
 function buzz() {
+  telegramHaptic("warning");
   try {
     navigator.vibrate?.([40, 30, 40]);
   } catch {

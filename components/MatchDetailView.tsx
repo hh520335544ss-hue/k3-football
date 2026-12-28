@@ -1403,21 +1403,25 @@ function PlayerSheet({
           <button type="button" onClick={onClose}>关闭</button>
         </div>
         <div className="player-sheet-hero">
-          {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : <span className="player-sheet-photo fallback">{player.jersey || "·"}</span>}
+          {player.photo ? <img className="player-sheet-photo" src={player.photo} alt="" /> : null}
           <div>
             <strong>{playerNameZh(player.name)}{player.captain ? <i className="player-captain">队长</i> : null}</strong>
             {playerNameZh(player.name) !== player.name ? <em>{player.name}</em> : null}
-            <p>{[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
+            {[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).length ? (
+              <p>{[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
+            ) : null}
           </div>
         </div>
         <div className="player-sheet-team">
           <TeamCrest logo={side === "home" ? match.home.logo : match.away.logo} name={side === "home" ? match.home.nameZh : match.away.nameZh} size={22} />
           <span>{side === "home" ? match.home.nameZh : match.away.nameZh}</span>
         </div>
-        <div className="player-sheet-events">
-          <b>本场事件</b>
-          {lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>本场暂无事件记录</p>}
-        </div>
+        {lines.length ? (
+          <div className="player-sheet-events">
+            <b>本场事件</b>
+            {lines.map((line) => <p key={line}>{line}</p>)}
+          </div>
+        ) : null}
       </div>
     </div>
   );

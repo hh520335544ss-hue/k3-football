@@ -31,6 +31,11 @@ export async function GET(request: Request) {
 
   const stream = new ReadableStream({
     start(controller) {
+      try {
+        controller.enqueue(encoder.encode(`: connected\n\n`));
+      } catch {
+        shutdown();
+      }
       const send = (event: string, data: unknown) => {
         try {
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadBetsInplay } from "./bets-football";
 import { aliasTeamsMatch } from "./fixture-alias";
-import { isWomenLabel, teamNamesMatch } from "./fixture-match";
+import { espnLeagueIsWomen, isWomenLabel, teamNamesMatch } from "./fixture-match";
 import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
 import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
@@ -134,12 +134,40 @@ function tickIsWomen(tick: LiveTick): boolean {
   return [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh].some((name) => isWomenLabel(name || ""));
 }
 
-function sameMatch(a: LiveTick, b: LiveTick): boolean {
-  if (a.id === b.id) return true;
-  if (tickIsWomen(a) !== tickIsWomen(b)) return false;
+function namesAlignLooseGender(a: LiveTick, b: LiveTick): boolean {
   const direct = tickNamesAlign(a, b, "home", "home") && tickNamesAlign(a, b, "away", "away");
   const swapped = tickNamesAlign(a, b, "home", "away") && tickNamesAlign(a, b, "away", "home");
   return direct || swapped;
+}
+
+function espnNumericId(id: string): boolean {
+  return /^\d{6,}$/.test(id);
+}
+
+function sameMatch(a: LiveTick, b: LiveTick): boolean {
+  if (a.id === b.id) return true;
+  if (tickIsWomen(a) !== tickIsWomen(b)) {
+    const unmarked = tickIsWomen(a) ? b : a;
+    if (!espnNumericId(unmarked.id)) return false;
+    return namesAlignLooseGender(a, b);
+  }
+  return namesAlignLooseGender(a, b);
+}
+
+function markWomenTick(tick: LiveTick, women: boolean): LiveTick {
+  if (!women) return tick;
+  const mark = (name: string) => {
+    const text = (name || "").trim();
+    if (!text || isWomenLabel(text)) return text;
+    return `${text} W`;
+  };
+  return {
+    ...tick,
+    homeName: mark(tick.homeName),
+    awayName: mark(tick.awayName),
+    homeNameZh: localizeTeamName(mark(tick.homeName), tick.homeNameZh),
+    awayNameZh: localizeTeamName(mark(tick.awayName), tick.awayNameZh),
+  };
 }
 
 function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
@@ -148,8 +176,13 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const winner = scoreB > scoreA || (scoreB === scoreA && minuteValue(b.minute) > minuteValue(a.minute)) ? b : a;
   const other = winner === a ? b : a;
   const clocked = a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner;
+  const named = tickIsWomen(a) && !tickIsWomen(b) ? a : tickIsWomen(b) && !tickIsWomen(a) ? b : winner;
   return {
     ...winner,
+    homeName: named.homeName || winner.homeName,
+    awayName: named.awayName || winner.awayName,
+    homeNameZh: named.homeNameZh || winner.homeNameZh,
+    awayNameZh: named.awayNameZh || winner.awayNameZh,
     id: a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id,
     minute: clocked.minute || winner.minute,
     statusText: clocked.statusText || winner.statusText,
@@ -188,7 +221,8 @@ async function fetchEspnLive(): Promise<LiveTick[]> {
       const away = competitors.find((row) => str(row.homeAway) === "away") || competitors[1];
       if (!home || !away) continue;
       const clock = str(asRecord(comp.status).displayClock || status.shortDetail || status.detail);
-      ticks.push({
+      const women = espnLeagueIsWomen(str(event.uid), `${str(comp.altGameNote)} ${str(event.name)} ${str(event.shortName)}`);
+      ticks.push(markWomenTick({
         id: str(event.id),
         homeName: str(asRecord(home.team).displayName || asRecord(home.team).name),
         awayName: str(asRecord(away.team).displayName || asRecord(away.team).name),
@@ -208,7 +242,7 @@ async function fetchEspnLive(): Promise<LiveTick[]> {
         clockSeconds: null,
         clockSyncedAt: Date.now(),
         timerRunning: true,
-      });
+      }, women));
     }
     return ticks;
   } finally {

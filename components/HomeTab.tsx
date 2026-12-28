@@ -17,8 +17,9 @@ function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
   const rank = (match: Match) => {
     if (match.state === "in" && isHotMatch(match)) return 0;
     if (match.state === "pre" && isHotMatch(match)) return 1;
-    if (match.state === "in") return 2;
-    return 3;
+    if (match.state === "post" && isHotMatch(match)) return 2;
+    if (match.state === "in") return 3;
+    return 4;
   };
   const rankA = rank(a);
   const rankB = rank(b);
@@ -30,7 +31,10 @@ function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
     if (heat) return heat;
     return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
   }
-  if (rankA === 1) {
+  if (rankA === 1 || rankA === 2) {
+    const today = formatSingaporeDate();
+    const day = Number(b.singaporeDate === today) - Number(a.singaporeDate === today);
+    if (day) return day;
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
     return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
