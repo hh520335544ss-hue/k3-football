@@ -37,7 +37,7 @@ export function buildMomentum(match: Match): MomentumBucket[] {
   let awayGoals = 0;
   for (let minute = 0; minute <= end; minute += 1) {
     for (const event of match.events) {
-      if (minuteValue(event.minute) !== minute) continue;
+      if (!/\d/.test(event.minute || "") || minuteValue(event.minute) !== minute) continue;
       if (event.type === "goal" || event.type === "penalty" || event.type === "own-goal") {
         if (event.teamId === match.home.id) homeGoals += 1;
         else awayGoals += 1;
@@ -48,7 +48,7 @@ export function buildMomentum(match: Match): MomentumBucket[] {
     let home = (5.4 + possessionHome / 11 + shotsHome / 7 + cornersHome / 6 + homeGoals * 1.4) * waveHome;
     let away = (5.4 + (100 - possessionHome) / 11 + shotsAway / 7 + cornersAway / 6 + awayGoals * 1.4) * waveAway;
     for (const event of match.events) {
-      if (minuteValue(event.minute) !== minute) continue;
+      if (!/\d/.test(event.minute || "") || minuteValue(event.minute) !== minute) continue;
       const weight = event.type === "goal" || event.type === "penalty" || event.type === "own-goal" ? 6.2 : event.type === "red" ? 3.1 : event.type === "yellow" ? 2.1 : event.type === "corner" ? 2.8 : 1.4;
       if (event.teamId === match.home.id) home += weight;
       else away += weight;
@@ -136,7 +136,9 @@ export function livePhaseStep(match: Match, step: number): { phase: PitchPhase; 
 }
 
 export function latestKeyEvent(match: Match): MatchEvent | undefined {
-  return [...match.events].sort((a, b) => minuteValue(b.minute) - minuteValue(a.minute))[0];
+  return [...match.events]
+    .filter((event) => /\d/.test(event.minute || ""))
+    .sort((a, b) => minuteValue(b.minute) - minuteValue(a.minute))[0];
 }
 
 export function eventLabel(match: Match, event: MatchEvent, indexFromStart: number, scoreAfter: string): string {

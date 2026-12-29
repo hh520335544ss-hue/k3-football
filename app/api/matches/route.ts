@@ -14,10 +14,10 @@ import { withBoardCache } from "@/lib/board-response-cache";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
 import { closeDroppedLiveMatches, guardFootballBoard } from "@/lib/live-guard";
-import { boardCacheKey, loadBoardSwr } from "@/lib/board-swr";
+import { BOARD_FRESH_MS, boardCacheKey, loadBoardSwr, peekBoardBytes, refreshBoardInBackground } from "@/lib/board-swr";
 import { overlayTodayLive } from "@/lib/live-overlay";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
-import { withoutStaleLive } from "@/lib/live-fresh";
+import { stampAgeMs, withoutStaleLive } from "@/lib/live-fresh";
 import { enrichFootballRanks } from "@/lib/analysis";
 import { enrichFootballStats } from "@/lib/match-stats";
 
@@ -28,6 +28,38 @@ const LIVE_HEADERS = { "Cache-Control": "no-store, no-cache, must-revalidate, ma
 
 function liveJson(body: unknown, status = 200) {
   return Response.json(body, { status, headers: LIVE_HEADERS });
+}
+
+function refreshHostedSnapshot(date: string, key: string, fetchedAt: string): void {
+  if (stampAgeMs(fetchedAt) <= BOARD_FRESH_MS) return;
+  const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
+  const footballKey = serverApiFootballKey();
+  void refreshBoardInBackground(key, () => loadAutoFootballBoard({
+    date,
+    tab: "",
+    betsToken,
+    footballKey,
+  })).catch(() => undefined);
+}
+
+function snapshotResponse(request: Request, key: string, started: number, date: string): Response | null {
+  const peekStarted = Date.now();
+  const bytes = peekBoardBytes(key);
+  const peekMs = Date.now() - peekStarted;
+  if (!bytes) return null;
+  refreshHostedSnapshot(date, key, bytes.fetchedAt);
+  const acceptsGzip = (request.headers.get("accept-encoding") || "").includes("gzip");
+  const totalMs = Date.now() - started;
+  console.info(`[matches] snapshot peek=${peekMs}ms total=${totalMs}ms gzip=${acceptsGzip ? 1 : 0} bytes=${bytes.json.length} age=${stampAgeMs(bytes.fetchedAt)}ms`);
+  return new Response(bytes.json, {
+    status: 200,
+    headers: {
+      ...LIVE_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+      "Server-Timing": `peek;dur=${peekMs}, total;dur=${totalMs}`,
+      Vary: "Accept-Encoding",
+    },
+  });
 }
 
 const SPORTS = new Set<SportId>(["football", "basketball", "esports", "tennis", "baseball", "volleyball", "table_tennis", "badminton"]);
@@ -67,6 +99,21 @@ export async function GET(request: Request) {
   const sport = url.searchParams.get("sport") || "football";
   const date = url.searchParams.get("date") || formatSingaporeDate();
   const todayBoard = sport === "football" && date === formatSingaporeDate();
+  // Deploy reconciliation (v2.7.3): serve the prebuilt board snapshot directly, before the
+  // deploy-only response cache + live overlay, which re-parse and re-encode the whole JSON.
+  // Falls through to the response cache when no snapshot exists yet (cold start).
+  const providerParam = url.searchParams.get("provider") || "auto";
+  const tabParam = url.searchParams.get("tab") || "";
+  if (sport === "football" && providerParam === "auto" && (!tabParam || tabParam === "all") && isValidYmd(date)) {
+    const snapshot = snapshotResponse(request, boardCacheKey({
+      sport: "football",
+      date,
+      tab: "",
+      provider: "auto",
+      tokenHint: "hosted:hosted",
+    }), Date.now(), date);
+    if (snapshot) return snapshot;
+  }
   const cached = await withBoardCache(key, () => loadMatches(request), { todayBoard });
   // A cached body may predate the latest live-fast snapshot: re-apply the live overlay on the way out
   // so every live tick shows up in today's /api/matches with state "in".
@@ -118,10 +165,23 @@ async function loadMatches(request: Request) {
     return liveJson({ ok: false, error: "列表类型无效" }, 400);
   }
   const fetchedAt = new Date().toISOString();
+  const requestStarted = Date.now();
   const personalFootball = headerKey(request, "x-api-football-key", 80);
   const personalSports = headerKey(request, "x-api-sports-key");
   const personalPanda = headerKey(request, "x-pandascore-key");
   const personalBets = headerKey(request, "x-betsapi-token");
+  const fullBoard = !tab || tab === "all";
+  if (sportParam === "football" && provider === "auto" && !personalFootball && !personalBets && fullBoard) {
+    const snapshot = snapshotResponse(request, boardCacheKey({
+      sport: "football",
+      date: dateParam,
+      tab: "",
+      provider: "auto",
+      tokenHint: "hosted:hosted",
+    }), requestStarted, dateParam);
+    if (snapshot) return snapshot;
+  }
+  const keysStarted = Date.now();
   const [hostedFootball, hostedSports, hostedPanda, hostedBets] = await Promise.all([
     hostedPaidKey(request, serverApiFootballKey()),
     hostedPaidKey(request, process.env.API_SPORTS_KEY?.trim() || serverApiFootballKey()),
@@ -226,22 +286,33 @@ async function loadMatches(request: Request) {
 
     const betsToken = personalBets || hostedBets;
     const tokenHint = `${personalBets ? personalBets.slice(-4) : "hosted"}:${personalFootball ? personalFootball.slice(-4) : "hosted"}`;
-    const payload = await loadBoardSwr(boardCacheKey({
+    const cacheKey = boardCacheKey({
       sport: "football",
       date: dateParam,
       tab,
       provider,
       tokenHint,
-    }), () => loadAutoFootballBoard({
+    });
+    const payload = await loadBoardSwr(cacheKey, () => loadAutoFootballBoard({
       date: dateParam,
       tab,
       betsToken,
       footballKey: personalFootball || hostedFootball,
       fetchedAt,
     }), () => loadFastFootballBoard(dateParam));
+    const boardMs = Date.now() - requestStarted;
+    if (!personalFootball && !personalBets && fullBoard) {
+      const snapshot = snapshotResponse(request, cacheKey, requestStarted, dateParam);
+      if (snapshot) return snapshot;
+    }
+    const overlayStarted = Date.now();
     const marked = withoutStaleLive(payload);
     const liveBoard = dateParam === today ? await overlayTodayLive(marked, betsToken, dateParam) : marked;
-    return liveJson(withoutStaleLive(liveBoard));
+    const overlayMs = Date.now() - overlayStarted;
+    const encodeStarted = Date.now();
+    const response = liveJson(withoutStaleLive(liveBoard));
+    console.info(`[matches] miss keys=${keysStarted - requestStarted}ms board=${boardMs}ms overlay=${overlayMs}ms encode=${Date.now() - encodeStarted}ms total=${Date.now() - requestStarted}ms`);
+    return response;
   } catch (error) {
     if (sportParam === "football" && provider !== "espn" && hostedFootball) {
       try {

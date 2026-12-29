@@ -19,8 +19,10 @@ const PRE_LIST_ODDS_TTL_MS = 8 * 60_000;
 const PRE_LIST_ODDS_MISS_TTL_MS = 75_000;
 const CORNER_PRE_TTL_MS = 15 * 60_000;
 const CORNER_LIVE_TTL_MS = 90_000;
-const CORNER_ROUND_MIN = 8;
+const CORNER_ROUND_MIN = 12;
 const CORNER_ROUND_IDLE = 24;
+const CORNER_MISS_TTL_MS = 8 * 60_000;
+const CORNER_ATTEMPT_CAP = 32;
 const LIVE_LIST_ODDS_BUDGET_MS = 3200;
 const LIVE_LIST_ODDS_CONCURRENCY = 3;
 const LIVE_LIST_ODDS_CAP = 18;
@@ -466,26 +468,40 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
   });
 }
 
-async function attachCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<MarketBook> {
-  if (sport !== "football") return { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null };
-  if (book.cornerOpen || book.cornerLive) return book;
+async function lookupCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<{ book: MarketBook; status: "hit" | "empty" | "failed" }> {
+  if (sport !== "football") return { book: { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null }, status: "empty" };
+  if (book.cornerOpen || book.cornerLive) return { book, status: "hit" };
   const aliases = source === "crown" ? ["crown", "singbet"] : [source];
+  let sawEmpty = false;
+  let failed = false;
   for (const alias of aliases) {
     try {
       const payload = await fetchBetsApi(
         `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=4`,
         token,
       );
-      if (num(payload.success) === 0) continue;
+      if (num(payload.success) === 0) {
+        failed = true;
+        continue;
+      }
       const odds = asRecord(asRecord(payload.results).odds || payload.results);
       const corner = cornerEnds(odds["1_4"]);
-      if (!corner.open && !corner.live) continue;
-      return { ...book, cornerOpen: corner.open, cornerLive: corner.live, cornerKind: corner.kind };
+      if (!corner.open && !corner.live) {
+        sawEmpty = true;
+        continue;
+      }
+      return { book: { ...book, cornerOpen: corner.open, cornerLive: corner.live, cornerKind: corner.kind }, status: "hit" };
     } catch {
-      /* corner market is optional */
+      failed = true;
     }
   }
-  return { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null };
+  const next = { ...book, cornerOpen: book.cornerOpen ?? null, cornerLive: book.cornerLive ?? null };
+  if (sawEmpty) return { book: next, status: "empty" };
+  return { book: next, status: failed ? "failed" : "empty" };
+}
+
+async function attachCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<MarketBook> {
+  return (await lookupCornerQuotes(book, eventId, source, token, sport)).book;
 }
 
 function sourcesForBook(book: OddsBookId | undefined): string[] {
@@ -895,6 +911,18 @@ function cornerCacheKey(eventId: string, token: string): string {
   return `odds:corner:bet365:${eventId}:${token.slice(-4)}`;
 }
 
+function cornerMissKey(eventId: string, token: string): string {
+  return `odds:corner-miss:bet365:${eventId}:${token.slice(-4)}`;
+}
+
+function cornerRecentlyMissed(eventId: string, token: string): boolean {
+  return Boolean(cacheGet<true>(cornerMissKey(eventId, token)));
+}
+
+function rememberCornerMiss(eventId: string, token: string): void {
+  cacheSet(cornerMissKey(eventId, token), true, CORNER_MISS_TTL_MS);
+}
+
 function bookHasPrice(book: MarketBook | null | undefined): boolean {
   return Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen));
 }
@@ -1039,22 +1067,37 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
     .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
-    .slice(0, quota);
+    .filter((match) => !cornerRecentlyMissed(match.betsEventId || match.id.replace(/^bf-/, ""), token))
+    .slice(0, Math.max(quota, CORNER_ATTEMPT_CAP));
   if (!targets.length) return;
   cornerBusy = true;
   void (async () => {
     const patched: Match[] = [];
+    let filled = 0;
+    let empty = 0;
+    let failed = 0;
+    const started = Date.now();
     try {
       for (const match of targets) {
-        if (betsCoolingDown()) break;
+        if (betsCoolingDown() || filled >= quota) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         if (!match.market) continue;
-        const withCorners = await attachCornerQuotes(match.market, eventId, "bet365", token, "football");
-        if (!withCorners.cornerOpen && !withCorners.cornerLive) continue;
-        rememberCornerBook(eventId, token, match.state === "in", withCorners);
-        patched.push(applyMarket(match, withCorners));
+        const lookup = await lookupCornerQuotes(match.market, eventId, "bet365", token, "football");
+        if (lookup.status === "failed") {
+          failed += 1;
+          continue;
+        }
+        if (lookup.status !== "hit") {
+          rememberCornerMiss(eventId, token);
+          empty += 1;
+          continue;
+        }
+        rememberCornerBook(eventId, token, match.state === "in", lookup.book);
+        patched.push(applyMarket(match, lookup.book));
+        filled += 1;
       }
       patchBoardMarkets(patched);
+      console.info(`[corners] quota=${quota} tried=${filled + empty + failed} filled=${filled} empty=${empty} failed=${failed} ${Date.now() - started}ms`);
     } finally {
       cornerBusy = false;
     }

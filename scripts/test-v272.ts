@@ -1,5 +1,7 @@
 import { commentaryLine, buildTimeline } from "../lib/commentary";
 import { unnamedEventAction } from "../lib/finish";
+import { ensureGoalEvents } from "../lib/goal-fallback";
+import { latestKeyEvent } from "../lib/match-visual";
 import { localizeMatchNames, localizeTeamName } from "../lib/zh-names";
 import type { Match } from "../lib/types";
 
@@ -50,8 +52,44 @@ const goal = timeline.find((item) => item.kind === "goal");
 check("timeline title", goal?.title === "进球", goal?.title || "");
 check("timeline team", goal?.teamName === "北方联FC", goal?.teamName || "");
 
+const placeholder = ensureGoalEvents({
+  id: "bf-13663364",
+  state: "post",
+  minute: "",
+  statusText: "完场",
+  home: { id: "h", name: "Simba", nameZh: "辛巴体育", score: 4 },
+  away: { id: "a", name: "Cosmopolitan", nameZh: "科斯莫波利坦", score: 0 },
+  events: [],
+} as unknown as Match);
+check("placeholder count", placeholder.events.length === 4, String(placeholder.events.length));
+check("placeholder no 90", placeholder.events.every((event) => event.minute === "" && event.text === "进球（时间未公布）"), JSON.stringify(placeholder.events[0]));
+const placeholderLine = commentaryLine(placeholder, placeholder.events[0], 4, 0);
+check("placeholder commentary", placeholderLine.includes("进球（时间未公布）") && !placeholderLine.includes("第90分钟"), placeholderLine);
+const placeholderTimeline = buildTimeline(placeholder, []).find((item) => item.kind === "goal");
+check("placeholder timeline", placeholderTimeline?.title === "进球（时间未公布）" && placeholderTimeline.minute === "—", `${placeholderTimeline?.title} ${placeholderTimeline?.minute}`);
+check("placeholder not latest", latestKeyEvent(placeholder) == null, latestKeyEvent(placeholder)?.minute || "none");
+
+const translated: Array<[string, string]> = [
+  ["CFCI", "孟买CFCI"],
+  ["ES Ben Aknoun U20", "本阿克农 U20"],
+  ["KCCA", "坎帕拉议会"],
+  ["GC Mascara", "马斯卡拉"],
+  ["JSM Tiaret", "蒂亚雷特"],
+  ["NRB Teleghma", "特莱格马"],
+  ["CR Beni Thour", "贝尼图尔"],
+  ["Operário MS", "奥佩拉里奥MS"],
+  ["AS Camberene", "坎贝伦"],
+  ["AS Nordia Jerusalem U19", "耶路撒冷诺迪亚 U19"],
+  ["SKAF Khemis Miliana U20", "海米斯米利亚纳 U20"],
+  ["JS Omrane", "奥姆兰"],
+];
+for (const [english, zh] of translated) {
+  const got = localizeTeamName(english);
+  check(`name ${english}`, got === zh, got);
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);
 }
-console.log("ok v2.7.2 names and timeline");
+console.log("ok v2.7.3 names and timeline");

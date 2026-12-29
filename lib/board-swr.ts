@@ -1,7 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFile } from "node:fs";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { gzipSync } from "node:zlib";
 import { BOARD_MAX_AGE_MS, stampAgeMs } from "./live-fresh";
+import { rememberMatchSnapshots } from "./match-snapshot";
+import { rememberMatchIds } from "./paid-access";
 import type { Match, ScoreboardPayload } from "./types";
 
 interface Slot {
@@ -10,6 +13,16 @@ interface Slot {
   staleUntil: number;
   inflight?: Promise<ScoreboardPayload>;
   inflightAt?: number;
+  json?: string;
+  gzip?: Buffer;
+  encodedAt?: string;
+  encodedStale?: boolean;
+}
+
+export interface BoardBytes {
+  json: string;
+  gzip: Buffer;
+  fetchedAt: string;
 }
 
 const globalBoard = globalThis as typeof globalThis & {
@@ -21,7 +34,8 @@ const pending = globalBoard.__k3BoardPending ?? new Map<string, Promise<Scoreboa
 globalBoard.__k3BoardStore = store;
 globalBoard.__k3BoardPending = pending;
 const MAX_SLOTS = 40;
-const FRESH_MS = 20_000;
+export const BOARD_FRESH_MS = 20_000;
+const FRESH_MS = BOARD_FRESH_MS;
 const REFRESH_TIMEOUT_MS = 40_000;
 const COLD_WAIT_MS = 2_200;
 const DISK_PATH = "/tmp/k3-football-board.json";
@@ -29,6 +43,7 @@ const DISK_WRITE_GAP_MS = 20_000;
 let diskLoaded = false;
 let diskTimer: ReturnType<typeof setTimeout> | null = null;
 let lastDiskWrite = 0;
+let diskWriting = false;
 let refreshSeq = 0;
 
 function sourceRank(value: ScoreboardPayload | undefined): number {
@@ -38,16 +53,33 @@ function sourceRank(value: ScoreboardPayload | undefined): number {
   return 0;
 }
 
+function encodeBoard(value: ScoreboardPayload): Pick<Slot, "json" | "gzip" | "encodedAt" | "encodedStale"> {
+  const started = Date.now();
+  const stale = stampAgeMs(value.fetchedAt) > BOARD_MAX_AGE_MS;
+  const payload = { ...value, cached: true, stale };
+  const json = JSON.stringify(payload);
+  const gzip = gzipSync(json);
+  const spent = Date.now() - started;
+  if (spent >= 20) console.info(`[matches] encode ${spent}ms bytes=${json.length} gzip=${gzip.length}`);
+  return { json, gzip, encodedAt: value.fetchedAt, encodedStale: stale };
+}
+
 function remember(key: string, value: ScoreboardPayload): void {
   const previous = store.get(key);
   if (previous && stampAgeMs(previous.value.fetchedAt) < stampAgeMs(value.fetchedAt) - 1_000) return;
   // 快速公开赛程不能盖掉刚写好的 BetsAPI 盘，否则昨日列表会丢掉已合并的场次盘口。
   if (previous?.value?.matches?.length && sourceRank(value) < sourceRank(previous.value) && stampAgeMs(previous.value.fetchedAt) < 180_000) return;
+  const encoded = value.matches?.length ? encodeBoard(value) : {};
+  if (value.matches?.length) {
+    rememberMatchIds(value.matches);
+    rememberMatchSnapshots(value.matches);
+  }
   store.delete(key);
   store.set(key, {
     value,
     freshUntil: Date.now() + FRESH_MS,
     staleUntil: Date.now() + BOARD_MAX_AGE_MS,
+    ...encoded,
   });
   while (store.size > MAX_SLOTS) {
     const oldest = store.keys().next().value;
@@ -67,18 +99,29 @@ function scheduleDisk(): void {
 }
 
 function persistDisk(): void {
+  if (diskWriting) return;
   try {
+    const started = Date.now();
     const rows = [...store.entries()].map(([key, slot]) => [key, slot.value]);
     mkdirSync(dirname(DISK_PATH), { recursive: true });
-    writeFileSync(DISK_PATH, JSON.stringify(rows));
+    const body = JSON.stringify(rows);
+    const spent = Date.now() - started;
+    if (spent >= 20) console.info(`[matches] disk-encode ${spent}ms bytes=${body.length} slots=${rows.length}`);
     lastDiskWrite = Date.now();
+    diskWriting = true;
+    writeFile(DISK_PATH, body, () => {
+      diskWriting = false;
+    });
   } catch {
-    /* disk snapshot is best-effort */
+    diskWriting = false;
   }
 }
 
 function hydrateDisk(): void {
+  if (diskLoaded) return;
+  diskLoaded = true;
   try {
+    const started = Date.now();
     const rows = JSON.parse(readFileSync(DISK_PATH, "utf8")) as Array<[string, ScoreboardPayload]>;
     for (const [key, value] of rows) {
       if (!key || !value?.matches) continue;
@@ -86,10 +129,13 @@ function hydrateDisk(): void {
       if (current?.value?.matches?.length) continue;
       if (current?.value?.fetchedAt && stampAgeMs(current.value.fetchedAt) <= stampAgeMs(value.fetchedAt)) continue;
       store.set(key, { value, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
+      rememberMatchIds(value.matches);
+      rememberMatchSnapshots(value.matches);
     }
-    diskLoaded = true;
+    const spent = Date.now() - started;
+    if (spent >= 20) console.info(`[matches] disk-hydrate ${spent}ms slots=${rows.length}`);
   } catch {
-    diskLoaded = true;
+    /* no snapshot yet */
   }
 }
 
@@ -195,9 +241,28 @@ export function patchBoardMarkets(matches: Match[]): void {
       changed = true;
       return { ...match, market: hit.market, referenceLine: hit.referenceLine, hasLiveOdds: true };
     });
-    if (changed) store.set(key, { ...slot, value: { ...slot.value, matches: next } });
+    if (changed) {
+      const value = { ...slot.value, matches: next };
+      store.set(key, { ...slot, value, ...encodeBoard(value) });
+    }
   }
   scheduleDisk();
+}
+
+export function peekBoardBytes(key: string): BoardBytes | null {
+  hydrateDisk();
+  const hit = store.get(key);
+  if (!hit?.value?.matches?.length) return null;
+  const stale = stampAgeMs(hit.value.fetchedAt) > BOARD_MAX_AGE_MS;
+  if (!hit.json || !hit.gzip || hit.encodedAt !== hit.value.fetchedAt || hit.encodedStale !== stale) {
+    const encoded = encodeBoard(hit.value);
+    hit.json = encoded.json;
+    hit.gzip = encoded.gzip;
+    hit.encodedAt = encoded.encodedAt;
+    hit.encodedStale = encoded.encodedStale;
+  }
+  if (!hit.json || !hit.gzip) return null;
+  return { json: hit.json, gzip: hit.gzip, fetchedAt: hit.value.fetchedAt };
 }
 
 export async function loadBoardSwr(

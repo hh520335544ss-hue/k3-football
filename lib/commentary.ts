@@ -61,7 +61,7 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const score = `${shownHome}-${shownAway}`;
   if (event.type === "goal") {
     const assist = event.assist ? `（助攻：${playerDisplayName(event.assist)}）` : "";
-    if (event.unnamed && /第.+分钟 进球/.test(event.text || "")) {
+    if (event.unnamed && (/第.+分钟 进球/.test(event.text || "") || /时间未公布/.test(event.text || ""))) {
       return `⚽ ${event.text}，当前比分 ${score}`;
     }
     return `${minute} 【进球】${who}${player ? ` ${player} 进球` : unnamedGoal}${assist}，当前比分 ${score}`;
@@ -250,7 +250,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       const unnamed = unnamedEventAction(event.type === "penalty" ? "penalty" : event.type === "own-goal" ? "own-goal" : "goal");
       const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
       const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
-      const goalTitle = event.unnamed && /第.+分钟 进球/.test(event.text || "")
+      const goalTitle = event.unnamed && (/第.+分钟 进球/.test(event.text || "") || /时间未公布/.test(event.text || ""))
         ? event.text
         : event.type === "goal" && assist
         ? `${player && player !== unnamed ? `${player} ` : ""}进球（助攻：${assist}）`

@@ -495,7 +495,9 @@ function usePitchPhase(match: Match) {
 }
 
 function latestEvent(match: Match) {
-  return [...match.events].sort((a, b) => minuteValue(b.minute) - minuteValue(a.minute))[0];
+  return [...match.events]
+    .filter((event) => /\d/.test(event.minute || ""))
+    .sort((a, b) => minuteValue(b.minute) - minuteValue(a.minute))[0];
 }
 
 function seedPhase(match: Match) {
@@ -865,8 +867,8 @@ function MomentumChart({ match, momentum }: { match: Match; momentum: ReturnType
   const played = momentumEndMinute(match);
   const end = Math.max(90, currentMinute(match), played);
   const ticks = [0, 15, 30, 45, 60, 75, 90].filter((tick) => tick <= end);
-  const homeEvents = match.events.filter((event) => event.teamId === match.home.id);
-  const awayEvents = match.events.filter((event) => event.teamId === match.away.id);
+  const homeEvents = match.events.filter((event) => event.teamId === match.home.id && /\d/.test(event.minute || ""));
+  const awayEvents = match.events.filter((event) => event.teamId === match.away.id && /\d/.test(event.minute || ""));
   return (
     <section className="momentum">
       <div className="momentum-head">
