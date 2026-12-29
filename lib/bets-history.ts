@@ -1,6 +1,7 @@
 import { fetchBetsApi } from "./bets-client";
 import { betsLeagueZh } from "./bets-football";
 import { cacheGet, cacheSet } from "./cache";
+import { sameClubIdentity } from "./history-side";
 import type { HistoryMatch, Match, TeamForm } from "./types";
 import { localizeTeamName } from "./zh-names";
 
@@ -11,6 +12,11 @@ export interface BetsHistoryPayload {
   formHome: TeamForm | null;
   formAway: TeamForm | null;
 }
+
+export type BetsHistoryLoad =
+  | { status: "ok"; payload: BetsHistoryPayload }
+  | { status: "empty" }
+  | { status: "failed" };
 
 function asRecord(value: unknown): Json {
   return value && typeof value === "object" ? (value as Json) : {};
@@ -52,26 +58,24 @@ function historyLeague(row: Json): string {
   return betsLeagueZh(str(league.name), str(league.zh_name), str(league.cc));
 }
 
-function sameLabel(left: string, right: string): boolean {
-  const a = left.replace(/\s+/g, "").toLowerCase();
-  const b = right.replace(/\s+/g, "").toLowerCase();
-  return Boolean(a && b && a === b);
+function historyContext(row: Json, match?: Match): string {
+  const league = asRecord(row.league);
+  return `${str(league.name)} ${str(league.zh_name)} ${str(league.cc)} ${historyLeague(row)} ${match?.leagueName || ""} ${match?.leagueNameZh || ""}`;
 }
 
-function perspectiveIsHome(home: Json, away: Json, perspective: Match["home"], item: HistoryMatch): boolean | null {
+function perspectiveIsHome(home: Json, away: Json, perspective: Match["home"]): boolean | null {
   const homeId = str(home.id);
   const awayId = str(away.id);
   if (perspective.id && homeId && homeId === perspective.id) return true;
   if (perspective.id && awayId && awayId === perspective.id) return false;
-  const names = [perspective.name, perspective.nameZh].filter(Boolean);
-  const homeNames = [str(home.name), str(home.zh_name), item.homeZh];
-  const awayNames = [str(away.name), str(away.zh_name), item.awayZh];
-  if (names.some((name) => homeNames.some((label) => sameLabel(name, label)))) return true;
-  if (names.some((name) => awayNames.some((label) => sameLabel(name, label)))) return false;
+  const homeHit = sameClubIdentity({ id: homeId, name: str(home.name) }, perspective);
+  const awayHit = sameClubIdentity({ id: awayId, name: str(away.name) }, perspective);
+  if (homeHit && !awayHit) return true;
+  if (awayHit && !homeHit) return false;
   return null;
 }
 
-function toHistory(row: Json, perspective?: Match["home"]): HistoryMatch | null {
+function toHistory(row: Json, match: Match, perspective?: Match["home"]): HistoryMatch | null {
   const home = asRecord(row.home);
   const away = asRecord(row.away);
   const scores = scorePair(str(row.ss));
@@ -80,18 +84,23 @@ function toHistory(row: Json, perspective?: Match["home"]): HistoryMatch | null 
   const awayName = str(away.name);
   if (!homeName || !awayName) return null;
   const half = halfScore(row);
+  const context = historyContext(row, match);
   const item: HistoryMatch = {
     date: historyDate(row.time),
     competition: historyLeague(row),
-    homeZh: localizeTeamName(homeName, str(home.zh_name)),
-    awayZh: localizeTeamName(awayName, str(away.zh_name)),
+    homeZh: localizeTeamName(homeName, str(home.zh_name), context),
+    awayZh: localizeTeamName(awayName, str(away.zh_name), context),
     homeScore: scores[0],
     awayScore: scores[1],
     htHome: half.htHome,
     htAway: half.htAway,
+    homeId: str(home.id),
+    awayId: str(away.id),
+    homeName,
+    awayName,
   };
   if (!perspective) return item;
-  const isHome = perspectiveIsHome(home, away, perspective, item);
+  const isHome = perspectiveIsHome(home, away, perspective);
   if (isHome == null) return item;
   const scored = isHome ? item.homeScore : item.awayScore;
   const conceded = isHome ? item.awayScore : item.homeScore;
@@ -100,16 +109,9 @@ function toHistory(row: Json, perspective?: Match["home"]): HistoryMatch | null 
 }
 
 function formFromRows(rows: HistoryMatch[], team: Match["home"]): TeamForm | null {
-  const matches = rows.filter((row) => row.homeScore != null && row.awayScore != null).slice(0, 10);
+  const matches = rows.filter((row) => row.homeScore != null && row.awayScore != null && row.result).slice(0, 10);
   if (!matches.length) return null;
-  const results = matches.map((row) => {
-    if (row.result) return row.result;
-    const home = sameLabel(row.homeZh, team.nameZh) || sameLabel(row.homeZh, team.name);
-    const scored = home ? row.homeScore : row.awayScore;
-    const conceded = home ? row.awayScore : row.homeScore;
-    return scored > conceded ? "胜" : scored < conceded ? "负" : "平";
-  });
-  for (let index = 0; index < matches.length; index += 1) matches[index] = { ...matches[index], result: results[index] };
+  const results = matches.map((row) => row.result as "胜" | "平" | "负");
   return {
     nameZh: team.nameZh,
     results,
@@ -123,21 +125,17 @@ function formFromRows(rows: HistoryMatch[], team: Match["home"]): TeamForm | nul
 
 export function parseBetsHistory(payload: unknown, match: Match): BetsHistoryPayload | null {
   const results = asRecord(asRecord(payload).results || payload);
-  const h2h = asArray(results.h2h).map(asRecord).map((row) => toHistory(row)).filter((row): row is HistoryMatch => Boolean(row)).slice(0, 10);
+  const h2h = asArray(results.h2h).map(asRecord).map((row) => toHistory(row, match)).filter((row): row is HistoryMatch => Boolean(row)).slice(0, 10);
   const formHome = formFromRows(
-    asArray(results.home).map(asRecord).map((row) => toHistory(row, match.home)).filter((row): row is HistoryMatch => Boolean(row)),
+    asArray(results.home).map(asRecord).map((row) => toHistory(row, match, match.home)).filter((row): row is HistoryMatch => Boolean(row)),
     match.home,
   );
   const formAway = formFromRows(
-    asArray(results.away).map(asRecord).map((row) => toHistory(row, match.away)).filter((row): row is HistoryMatch => Boolean(row)),
+    asArray(results.away).map(asRecord).map((row) => toHistory(row, match, match.away)).filter((row): row is HistoryMatch => Boolean(row)),
     match.away,
   );
   if (!h2h.length && !formHome && !formAway) return null;
   return { h2h, formHome, formAway };
-}
-
-function historyTtl(match: Match): number {
-  return match.state === "pre" ? 60 * 60_000 : 10 * 60_000;
 }
 
 function eventIdOf(match: Match): string {
@@ -148,24 +146,44 @@ async function fetchHistory(eventId: string, token: string, chinese: boolean): P
   return fetchBetsApi(`/v1/event/history?event_id=${encodeURIComponent(eventId)}&qty=10`, token, chinese);
 }
 
-export async function loadBetsHistory(match: Match, token: string): Promise<BetsHistoryPayload | null> {
+export async function loadBetsHistoryResult(match: Match, token: string): Promise<BetsHistoryLoad> {
   const eventId = eventIdOf(match);
-  if (!token || !/^\d{1,12}$/.test(eventId)) return null;
-  const cacheKey = `bets:history:v2:${eventId}:${match.state === "pre" ? "pre" : "live"}`;
-  const cached = cacheGet<BetsHistoryPayload>(cacheKey);
+  if (!token || !/^\d{1,12}$/.test(eventId)) return { status: "empty" };
+  const cacheKey = `bets:history:v3:${eventId}`;
+  const cached = cacheGet<BetsHistoryLoad>(cacheKey);
   if (cached) return cached;
   try {
     let parsed: BetsHistoryPayload | null = null;
+    let failed = false;
     try {
       parsed = parseBetsHistory(await fetchHistory(eventId, token, true), match);
     } catch {
+      failed = true;
       parsed = null;
     }
-    if (!parsed) parsed = parseBetsHistory(await fetchHistory(eventId, token, false), match);
-    if (!parsed) return null;
-    cacheSet(cacheKey, parsed, historyTtl(match));
-    return parsed;
+    if (!parsed) {
+      try {
+        parsed = parseBetsHistory(await fetchHistory(eventId, token, false), match);
+        failed = false;
+      } catch {
+        failed = true;
+      }
+    }
+    if (parsed) {
+      const ok = { status: "ok" as const, payload: parsed };
+      cacheSet(cacheKey, ok, 60 * 60_000);
+      return ok;
+    }
+    if (failed) return { status: "failed" };
+    const empty = { status: "empty" as const };
+    cacheSet(cacheKey, empty, 60 * 60_000);
+    return empty;
   } catch {
-    return null;
+    return { status: "failed" };
   }
+}
+
+export async function loadBetsHistory(match: Match, token: string): Promise<BetsHistoryPayload | null> {
+  const loaded = await loadBetsHistoryResult(match, token);
+  return loaded.status === "ok" ? loaded.payload : null;
 }

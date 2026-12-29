@@ -102,7 +102,8 @@ check("generic suffix still matches", sameHistoryClub(
   { name: "Sharjah FC", nameZh: "沙迦" },
 ));
 rememberTeamNamePair("Al-Nasr SC", "迪拜胜利");
-check("source chinese beats cached club alias", localizeTeamName("Al Nasr", "开罗纳萨") === "开罗纳萨", localizeTeamName("Al Nasr", "开罗纳萨"));
+check("egypt source chinese stays cairo nasr", localizeTeamName("Al Nasr", "开罗纳萨", "埃及超") === "开罗纳萨", localizeTeamName("Al Nasr", "开罗纳萨", "埃及超"));
+check("remembered club name beats dictionary", localizeTeamName("Sharjah Cultural Club") === "沙迦", localizeTeamName("Sharjah Cultural Club"));
 
 if (failed) {
   console.error(`${failed} failed`);

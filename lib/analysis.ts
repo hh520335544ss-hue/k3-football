@@ -6,6 +6,7 @@ import { loadStandings } from "./standings";
 import { teamNameZh } from "./teams-zh";
 import { localizeTeamName } from "./zh-names";
 import { loadBetsHistory } from "./bets-history";
+import { chooseHomologousAnalysis, resultForTeam, sameClubIdentity, summarizeH2hByIdentity } from "./history-side";
 import type { HistoryMatch, Match, MatchAnalysis, StandingCompare, TeamForm } from "./types";
 
 const HOST = "https://prod-public-api.livescore.com/v1/api/app";
@@ -102,15 +103,11 @@ export function sameHistoryClub(
   left: { id?: string; name?: string; nameZh?: string },
   right: { id?: string; name?: string; nameZh?: string },
 ): boolean {
-  if (left.id && right.id && left.id === right.id) return true;
+  if (sameClubIdentity(left, right)) return true;
   const leftEn = left.name || "";
   const rightEn = right.name || "";
-  if (/[a-z]/i.test(leftEn) && /[a-z]/i.test(rightEn)) {
-    return strictNamesMatch(leftEn, rightEn) || strictNamesMatch(teamNameZh(leftEn), teamNameZh(rightEn));
-  }
-  const leftNames = [left.nameZh || "", left.name || "", teamNameZh(left.name || ""), teamNameZh(left.nameZh || "")].filter(Boolean);
-  const rightNames = [right.nameZh || "", right.name || "", teamNameZh(right.name || ""), teamNameZh(right.nameZh || "")].filter(Boolean);
-  return leftNames.some((name) => rightNames.some((other) => strictNamesMatch(name, other)));
+  if (/[a-z]/i.test(leftEn) && /[a-z]/i.test(rightEn)) return strictNamesMatch(leftEn, rightEn);
+  return false;
 }
 
 function teamNames(team: { id?: string; name?: string; nameZh?: string }): string[] {
@@ -265,8 +262,8 @@ function parseStageEvents(payload: Json | null, competition: string): StageEvent
         awayId: str(away.ID),
         homeName,
         awayName,
-        homeZh: localizeTeamName(homeName, /[\u4e00-\u9fff]/.test(str(home.Nm)) ? str(home.Nm) : ""),
-        awayZh: localizeTeamName(awayName, /[\u4e00-\u9fff]/.test(str(away.Nm)) ? str(away.Nm) : ""),
+        homeZh: localizeTeamName(homeName, /[\u4e00-\u9fff]/.test(str(home.Nm)) ? str(home.Nm) : "", competitionLabel),
+        awayZh: localizeTeamName(awayName, /[\u4e00-\u9fff]/.test(str(away.Nm)) ? str(away.Nm) : "", competitionLabel),
         homeScore,
         awayScore,
         htHome: num(event.Trh1),
@@ -328,12 +325,14 @@ function toHistory(event: StageEvent, perspective?: Match["home"], match?: Match
     awayScore: event.awayScore,
     htHome: event.htHome,
     htAway: event.htAway,
+    homeId: event.homeId,
+    awayId: event.awayId,
+    homeName: event.homeName,
+    awayName: event.awayName,
   };
   if (!perspective) return row;
-  const isHome = sameHistoryClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, perspective);
-  const scored = isHome ? event.homeScore : event.awayScore;
-  const conceded = isHome ? event.awayScore : event.homeScore;
-  row.result = scored > conceded ? "胜" : scored < conceded ? "负" : "平";
+  const result = resultForTeam(row, perspective);
+  if (result) row.result = result;
   return row;
 }
 
@@ -343,8 +342,9 @@ function formFrom(events: StageEvent[], team: Match["home"], currentEid: string,
     .sort((a, b) => `${b.sortDate}${b.eid}`.localeCompare(`${a.sortDate}${a.eid}`))
     .slice(0, 10);
   if (!recent.length) return null;
-  const matches = recent.map((event) => toHistory(event, team, match));
-  const results = matches.map((row) => row.result || "平");
+  const matches = recent.map((event) => toHistory(event, team, match)).filter((row) => row.result);
+  if (!matches.length) return null;
+  const results = matches.map((row) => row.result as "胜" | "平" | "负");
   return {
     nameZh: team.nameZh,
     results,
@@ -432,47 +432,7 @@ function h2hFrom(events: StageEvent[], match: Match, currentEid: string): Histor
 }
 
 function summarizeH2h(rows: HistoryMatch[], match: Match): MatchAnalysis["h2hSummary"] {
-  if (!rows.length) return null;
-  let homeWins = 0;
-  let draws = 0;
-  let awayWins = 0;
-  let goals = 0;
-  let over25 = 0;
-  let btts = 0;
-  let htPlayed = 0;
-  let htGoals = 0;
-  for (const row of rows) {
-    goals += row.homeScore + row.awayScore;
-    if (row.homeScore + row.awayScore > 2.5) over25 += 1;
-    if (row.homeScore > 0 && row.awayScore > 0) btts += 1;
-    if (row.htHome != null && row.htAway != null) {
-      htPlayed += 1;
-      if (row.htHome + row.htAway > 0) htGoals += 1;
-    }
-    if (row.homeScore === row.awayScore) {
-      draws += 1;
-      continue;
-    }
-    const winnerHome = row.homeScore > row.awayScore;
-    const winnerIsCurrentHome = winnerHome
-      ? namesMatch(row.homeZh, match.home.nameZh) || namesMatch(row.homeZh, match.home.name)
-      : namesMatch(row.awayZh, match.home.nameZh) || namesMatch(row.awayZh, match.home.name);
-    if (winnerIsCurrentHome) homeWins += 1;
-    else awayWins += 1;
-  }
-  return {
-    homeWins,
-    draws,
-    awayWins,
-    avgGoals: Math.round((goals / rows.length) * 10) / 10,
-    over25Rate: Math.round((over25 / rows.length) * 100),
-    bttsRate: Math.round((btts / rows.length) * 100),
-    played: rows.length,
-    over25,
-    btts,
-    htPlayed,
-    htGoals,
-  };
+  return summarizeH2hByIdentity(rows, match);
 }
 
 function espnDate(iso: string): string {
@@ -539,7 +499,7 @@ function espnForm(summary: Json, match: Match): { home: TeamForm | null; away: T
       const awayScore = num(event.awayTeamScore);
       if (homeScore == null || awayScore == null) continue;
       const atHome = str(event.atVs) !== "@";
-      const opponentZh = localizeTeamName(opponent);
+      const opponentZh = localizeTeamName(opponent, "", str(event.leagueName) || str(event.competitionName) || match.leagueNameZh);
       const scored = atHome ? homeScore : awayScore;
       const conceded = atHome ? awayScore : homeScore;
       const resultRaw = str(event.gameResult).toUpperCase();
@@ -552,6 +512,10 @@ function espnForm(summary: Json, match: Match): { home: TeamForm | null; away: T
         homeScore,
         awayScore,
         result,
+        homeName: atHome ? team.name : opponent,
+        awayName: atHome ? opponent : team.name,
+        homeId: atHome ? team.id : "",
+        awayId: atHome ? "" : team.id,
       });
     }
     if (!matches.length) return null;
@@ -586,10 +550,14 @@ function espnH2h(summary: Json, match: Match): HistoryMatch[] {
     rows.push({
       date: espnDate(str(event.date)),
       competition: competitionZh(str(event.competitionName) || match.leagueNameZh),
-      homeZh: localizeTeamName(homeName),
-      awayZh: localizeTeamName(awayName),
+      homeZh: localizeTeamName(homeName, "", match.leagueNameZh || match.leagueName),
+      awayZh: localizeTeamName(awayName, "", match.leagueNameZh || match.leagueName),
       homeScore,
       awayScore,
+      homeName,
+      awayName,
+      homeId: str(asRecord(home?.team).id),
+      awayId: str(asRecord(away?.team).id),
     });
   }
   return rows.slice(0, 10);
@@ -680,24 +648,13 @@ async function resolveAnalysisMatch(match: Match): Promise<Match> {
 }
 
 export function mergeBetsHistory(match: Match, analysis: MatchAnalysis | null, history: { h2h: HistoryMatch[]; formHome: TeamForm | null; formAway: TeamForm | null } | null): MatchAnalysis | null {
-  if (!history) return analysis;
-  const base = analysis || { standings: null, h2h: [], h2hSummary: null, formHome: null, formAway: null };
-  const h2h = history.h2h.length ? history.h2h : base.h2h;
-  const formHome = history.formHome?.matches.length ? history.formHome : base.formHome;
-  const formAway = history.formAway?.matches.length ? history.formAway : base.formAway;
-  return {
-    standings: base.standings,
-    h2h,
-    h2hSummary: summarizeH2h(h2h, match),
-    formHome,
-    formAway,
-  };
+  return chooseHomologousAnalysis(match, analysis, history);
 }
 
 export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<MatchAnalysis> {
   const historyPromise = betsToken ? loadBetsHistory(match, betsToken) : Promise.resolve(null);
   const source = await resolveAnalysisMatch(match);
-  const cacheKey = `analysis:v8:${match.id}:${match.betsEventId || ""}:${source.home.id}:${source.away.id}:${betsToken ? "paid" : "free"}`;
+  const cacheKey = `analysis:v9:${match.id}:${match.betsEventId || ""}:${source.home.id}:${source.away.id}:${betsToken ? "paid" : "free"}`;
   const cached = cacheGet<MatchAnalysis>(cacheKey);
   if (cached) return cached;
 

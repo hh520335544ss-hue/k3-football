@@ -645,7 +645,12 @@ export function FootballApp() {
     const pull = async () => {
       try {
         const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法刷新");
-        if (!cancelled && json.ok && json.match) setDetail(ensureGoalEvents(json.match));
+        if (!cancelled && json.ok && json.match) {
+          setDetail((prev) => {
+            if (json.match?.analysisPending && prev?.analysis && !prev.analysisPending) return prev;
+            return ensureGoalEvents(json.match as MatchDetail);
+          });
+        }
       } catch {
         /* keep the last good detail */
       }
@@ -1234,11 +1239,22 @@ export function FootballApp() {
       return;
     }
     try {
-      const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${match.id}`, { cache: "no-store", headers: settings ? sportHeaders(settings) : {} }, "比赛详情暂时无法读取");
+      const headers = settings ? sportHeaders(settings) : {};
+      const json = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${match.id}`, { cache: "no-store", headers }, "比赛详情暂时无法读取");
       if (seq !== openSeq.current) return;
       if (json.ok && json.match) {
         rememberDetail(json.match);
         setDetail(ensureGoalEvents(json.match));
+        if (json.match.analysisPending) {
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+          if (seq !== openSeq.current) return;
+          const retry = await safeFetchJson<{ ok?: boolean; match?: MatchDetail }>(`/api/matches/${match.id}`, { cache: "no-store", headers: { ...headers, "x-k3-analysis-retry": "1" } }, "比赛详情暂时无法读取");
+          if (seq !== openSeq.current) return;
+          if (retry.ok && retry.match) {
+            rememberDetail(retry.match);
+            setDetail(ensureGoalEvents(retry.match));
+          }
+        }
       } else if (!cachedDetail) {
         setDetail({ ...snap, commentary: [] });
       }
@@ -3056,5 +3072,6 @@ function mergeLiveDetail(detail: MatchDetail, live: Match): MatchDetail {
     market: detail.market || live.market || null,
     referenceLine: detail.referenceLine || live.referenceLine,
     analysis: detail.analysis,
+    analysisPending: detail.analysisPending,
   };
 }

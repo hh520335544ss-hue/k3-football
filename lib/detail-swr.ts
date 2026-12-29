@@ -24,6 +24,7 @@ function staleFor(state: string | undefined): number {
 }
 
 function analysisReady(value: MatchDetail): boolean {
+  if (value.analysisPending) return false;
   const analysis = value.analysis;
   if (!analysis) return false;
   const formCount = (analysis.formHome?.matches.length || 0) + (analysis.formAway?.matches.length || 0);

@@ -48,6 +48,7 @@ function match(partial: Partial<Match> & Pick<Match, "id" | "home" | "away">): M
 check("classify live", classifyBetsRequest("/v3/events/inplay?sport_id=1") === "live");
 check("classify list", classifyBetsRequest("/v3/events/upcoming?sport_id=1&day=20261229") === "list");
 check("classify detail", classifyBetsRequest("/v1/event/view?event_id=1") === "detail");
+check("classify history", classifyBetsRequest("/v1/event/history?event_id=1&qty=10") === "history");
 check("classify odds", classifyBetsRequest("/v2/event/odds/summary?event_id=1") === "odds");
 check("classify corner", classifyBetsRequest("/v2/event/odds?event_id=1&source=bet365&odds_market=4") === "corner");
 
@@ -68,7 +69,7 @@ check("low keeps today odds", betsBudgetAllows("odds", today));
 check("low keeps detail", betsBudgetAllows("detail"));
 
 setBetsBudgetForTest({ remaining: 300, limit: 3600 });
-check("critical live only", betsBudgetAllows("live") && !betsBudgetAllows("list", today) && !betsBudgetAllows("detail") && !betsBudgetAllows("odds", today) && !betsBudgetAllows("corner"));
+check("critical live only", betsBudgetAllows("live") && !betsBudgetAllows("list", today) && !betsBudgetAllows("detail") && !betsBudgetAllows("history") && !betsBudgetAllows("odds", today) && !betsBudgetAllows("corner"));
 
 setBetsBudgetForTest({ remaining: 0, limit: 3600, cooldownUntil: Date.now() + 60_000 });
 check("exhausted blocks live", !betsBudgetAllows("live"));

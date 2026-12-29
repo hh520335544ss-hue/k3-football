@@ -194,6 +194,10 @@ export interface HistoryMatch {
   result?: "胜" | "平" | "负";
   handicap?: number | null;
   overUnder?: number | null;
+  homeId?: string;
+  awayId?: string;
+  homeName?: string;
+  awayName?: string;
 }
 
 export interface TeamForm {
@@ -278,6 +282,7 @@ export interface MatchIntel {
 export interface MatchDetail extends Match {
   commentary: string[];
   analysis?: MatchAnalysis | null;
+  analysisPending?: boolean;
   intel?: MatchIntel | null;
   lineups?: {
     homeFormation: string;

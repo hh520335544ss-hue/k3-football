@@ -1,6 +1,6 @@
 type Json = Record<string, unknown>;
 
-export type BetsKind = "live" | "list" | "detail" | "odds" | "corner" | "other";
+export type BetsKind = "live" | "list" | "detail" | "history" | "odds" | "corner" | "other";
 
 const HOST = "https://api.b365api.com";
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
@@ -11,6 +11,7 @@ const DEFAULT_LIMIT = 3600;
 const LOW_RATIO = 0.25;
 const LIVE_ONLY_RATIO = 0.10;
 const MINUTE_CAP = 50;
+const HISTORY_MINUTE_CAP = 3;
 const MINUTE_MS = 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
 const ACQUIRE_TIMEOUT_MS = 8_000;
@@ -21,6 +22,7 @@ const KIND_RANK: Record<BetsKind, number> = {
   live: 0,
   list: 1,
   detail: 2,
+  history: 2,
   odds: 3,
   other: 3,
   corner: 4,
@@ -48,6 +50,7 @@ interface BetsApiState {
   hourKey: string;
   hourCounts: Record<BetsKind, number>;
   minuteAt: number[];
+  historyMinuteAt: number[];
   hourTimer?: ReturnType<typeof setInterval>;
   progressAt: number;
   fetchTimeoutMs: number;
@@ -56,7 +59,7 @@ interface BetsApiState {
 const globalBets = globalThis as typeof globalThis & { __k3BetsApi?: BetsApiState };
 
 function emptyCounts(): Record<BetsKind, number> {
-  return { live: 0, list: 0, detail: 0, odds: 0, corner: 0, other: 0 };
+  return { live: 0, list: 0, detail: 0, history: 0, odds: 0, corner: 0, other: 0 };
 }
 
 function createState(): BetsApiState {
@@ -77,6 +80,7 @@ function createState(): BetsApiState {
     hourKey: "",
     hourCounts: emptyCounts(),
     minuteAt: [],
+    historyMinuteAt: [],
     progressAt: 0,
     fetchTimeoutMs: FETCH_TIMEOUT_MS,
   };
@@ -89,6 +93,8 @@ export function betsApiSingleton(): BetsApiState {
   state.nextHoldId ??= 1;
   state.fetchTimeoutMs ??= FETCH_TIMEOUT_MS;
   state.progressAt ??= 0;
+  state.historyMinuteAt ??= [];
+  state.hourCounts.history ??= 0;
   return state;
 }
 
@@ -112,11 +118,17 @@ function currentHourKey(now = Date.now()): string {
 function pruneMinute(now = Date.now()): void {
   const state = betsApiSingleton();
   while (state.minuteAt.length && now - state.minuteAt[0] >= MINUTE_MS) state.minuteAt.shift();
+  while (state.historyMinuteAt.length && now - state.historyMinuteAt[0] >= MINUTE_MS) state.historyMinuteAt.shift();
 }
 
 function minuteCount(now = Date.now()): number {
   pruneMinute(now);
   return betsApiSingleton().minuteAt.length;
+}
+
+function historyMinuteCount(now = Date.now()): number {
+  pruneMinute(now);
+  return betsApiSingleton().historyMinuteAt.length;
 }
 
 function headerNumber(headers: Headers, name: string): number | null {
@@ -129,9 +141,9 @@ function headerNumber(headers: Headers, name: string): number | null {
 function logHour(key: string): void {
   const state = betsApiSingleton();
   const counts = state.hourCounts;
-  const total = counts.live + counts.list + counts.detail + counts.odds + counts.corner + counts.other;
+  const total = counts.live + counts.list + counts.detail + counts.history + counts.odds + counts.corner + counts.other;
   const remaining = state.headerRemaining ?? state.remaining;
-  console.info(`[betsapi] hourly hour=${key} live=${counts.live} list=${counts.list} detail=${counts.detail} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit}`);
+  console.info(`[betsapi] hourly hour=${key} live=${counts.live} list=${counts.list} detail=${counts.detail} history=${counts.history} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit}`);
 }
 
 export function logBetsProgress(now = Date.now()): void {
@@ -140,9 +152,9 @@ export function logBetsProgress(now = Date.now()): void {
   pruneMinute(now);
   reapExpiredSlots(now);
   const counts = state.hourCounts;
-  const total = counts.live + counts.list + counts.detail + counts.odds + counts.corner + counts.other;
+  const total = counts.live + counts.list + counts.detail + counts.history + counts.odds + counts.corner + counts.other;
   const remaining = state.headerRemaining ?? state.remaining;
-  console.info(`[betsapi] progress hour=${state.hourKey || currentHourKey(now)} live=${counts.live} list=${counts.list} detail=${counts.detail} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit} active=${state.active} waiters=${state.waiters.length} inflight=${state.inflight.size} minute=${state.minuteAt.length}`);
+  console.info(`[betsapi] progress hour=${state.hourKey || currentHourKey(now)} live=${counts.live} list=${counts.list} detail=${counts.detail} history=${counts.history} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit} active=${state.active} waiters=${state.waiters.length} inflight=${state.inflight.size} minute=${state.minuteAt.length}`);
   state.progressAt = now;
 }
 
@@ -185,7 +197,9 @@ function noteCall(kind: BetsKind): void {
   rollHour();
   state.hourCounts[kind] += 1;
   state.upstreamCalls += 1;
-  state.minuteAt.push(Date.now());
+  const now = Date.now();
+  state.minuteAt.push(now);
+  if (kind === "history") state.historyMinuteAt.push(now);
 }
 
 export function classifyBetsRequest(path: string): BetsKind {
@@ -194,7 +208,9 @@ export function classifyBetsRequest(path: string): BetsKind {
   if (lower.includes("/events/upcoming") || lower.includes("/events/ended")) return "list";
   if (lower.includes("odds_market=4") && !lower.includes("1,2,3")) return "corner";
   if (lower.includes("/odds")) return "odds";
-  if (lower.includes("/event/view") || lower.includes("/event/lineup") || lower.includes("/event/history") || lower.includes("/event/stats")) return "detail";
+  if (lower.includes("/event/history") && lower.includes("qty=10")) return "history";
+  if (lower.includes("/event/history")) return "detail";
+  if (lower.includes("/event/view") || lower.includes("/event/lineup") || lower.includes("/event/stats")) return "detail";
   return "other";
 }
 
@@ -221,6 +237,7 @@ function isTodayDate(date: string): boolean {
 function minuteAllows(kind: BetsKind): boolean {
   const used = minuteCount();
   if (used >= MINUTE_CAP) return false;
+  if (kind === "history") return historyMinuteCount() < HISTORY_MINUTE_CAP;
   if (kind === "corner" && used >= 42) return false;
   if ((kind === "odds" || kind === "other") && used >= 46) return false;
   if (kind === "detail" && used >= 48) return false;
@@ -270,7 +287,7 @@ export function betsBudgetSnapshot(): { remaining: number | null; limit: number;
   };
 }
 
-export function setBetsBudgetForTest(next: { remaining: number | null; limit?: number; resetAt?: number; cooldownUntil?: number; minuteCalls?: number }): void {
+export function setBetsBudgetForTest(next: { remaining: number | null; limit?: number; resetAt?: number; cooldownUntil?: number; minuteCalls?: number; historyMinuteCalls?: number }): void {
   const state = betsApiSingleton();
   state.remaining = next.remaining;
   state.headerRemaining = next.remaining;
@@ -280,6 +297,10 @@ export function setBetsBudgetForTest(next: { remaining: number | null; limit?: n
   if (next.minuteCalls != null) {
     const now = Date.now();
     state.minuteAt = Array.from({ length: next.minuteCalls }, () => now);
+  }
+  if (next.historyMinuteCalls != null) {
+    const now = Date.now();
+    state.historyMinuteAt = Array.from({ length: next.historyMinuteCalls }, () => now);
   }
 }
 
@@ -297,6 +318,7 @@ export function resetBetsBudgetForTest(): void {
   state.hourCounts = emptyCounts();
   state.hourKey = "";
   state.minuteAt = [];
+  state.historyMinuteAt = [];
   state.active = 0;
   state.holds = [];
   state.waiters = [];

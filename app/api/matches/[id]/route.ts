@@ -1,5 +1,7 @@
 import { applyAnalysisRanks, loadMatchAnalysis, mergeBetsHistory } from "@/lib/analysis";
-import { loadBetsHistory } from "@/lib/bets-history";
+import { loadBetsHistoryResult } from "@/lib/bets-history";
+import { cacheGet, cacheSet } from "@/lib/cache";
+import { analysisHasHistory } from "@/lib/history-side";
 import { buildLiveCommentary } from "@/lib/commentary";
 import { loadBetsFootballDetail } from "@/lib/bets-football";
 import { loadApiFootballDetail, serverApiFootballKey } from "@/lib/api-football";
@@ -93,18 +95,36 @@ async function finishFootballDetail(
   const earlySnap = findMatchSnapshot(loaded);
   const earlyEventId = loaded.betsEventId || earlySnap?.betsEventId || (loaded.id.startsWith("bf-") ? loaded.id.slice(3) : "");
   if (earlyEventId) loaded.betsEventId = earlyEventId;
-  const historyPromise = token && earlyEventId ? withBudget(loadBetsHistory(loaded, token), 8000, null) : Promise.resolve(null);
+  const historyPromise = token && earlyEventId
+    ? withBudget(loadBetsHistoryResult(loaded, token), 8000, { status: "failed" as const })
+    : Promise.resolve({ status: "empty" as const });
   const analysisPromise = withBudget(loadMatchAnalysis(loaded, token), 12000, null);
   const filled = await withBudget(backfillMatchDetail(loaded, token), 4200, loaded);
   const snap = findMatchSnapshot(filled);
   const betsEventId = filled.betsEventId || snap?.betsEventId || earlyEventId || (filled.id.startsWith("bf-") ? filled.id.slice(3) : "");
   if (betsEventId) filled.betsEventId = betsEventId;
-  const [enriched, analysisRaw, history] = await Promise.all([
+  const [enriched, analysisRaw, historyLoad] = await Promise.all([
     withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 2800, filled),
     analysisPromise,
     historyPromise,
   ]);
-  const analysis = mergeBetsHistory(filled, analysisRaw, history);
+  const retrying = request.headers.get("x-k3-analysis-retry") === "1";
+  const stableKey = `analysis:stable:v9:${filled.id}:${filled.betsEventId || betsEventId || ""}`;
+  const cachedStable = cacheGet<MatchDetail["analysis"]>(stableKey);
+  const history = historyLoad.status === "ok" ? historyLoad.payload : null;
+  let analysis = cachedStable || mergeBetsHistory(filled, analysisRaw, history);
+  const expectHistory = Boolean(token && (filled.betsEventId || betsEventId));
+  const historyFailed = historyLoad.status === "failed";
+  let analysisPending = false;
+  if (cachedStable && analysisHasHistory(cachedStable)) {
+    analysis = cachedStable;
+  } else if (expectHistory && historyFailed && !retrying) {
+    analysisPending = true;
+  } else if (analysisHasHistory(analysis)) {
+    cacheSet(stableKey, analysis, 60 * 60_000);
+  } else if (expectHistory && !retrying && !analysisHasHistory(analysis)) {
+    analysisPending = true;
+  }
   const merged = ensureGoalEvents(reconcileEventSides({
     ...filled,
     ...enriched,
@@ -121,6 +141,7 @@ async function finishFootballDetail(
     ...merged,
     ...ranked,
     analysis,
+    analysisPending,
     commentary,
   });
   const guarded = closeZombieMatch(match);
@@ -171,7 +192,14 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, token);
-      if (fallback) return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
+      if (fallback) {
+        try {
+          const match = localizeMatchNames(await finishFootballDetail(fallback, request, hostedBets, footballKey));
+          return liveJson({ ok: true, match: closeZombieMatch(match), fetchedAt: new Date().toISOString() });
+        } catch {
+          return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
+        }
+      }
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
     }
   }

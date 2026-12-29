@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Match, MatchAnalysis, MarketBook, TeamForm } from "@/lib/types";
+import { rowGoalsForTeam } from "@/lib/history-side";
 
 type ModelPill = "rules" | "intent" | "euroasia" | "xg";
 
@@ -20,16 +21,19 @@ function poisson(lambda: number, k: number): number {
   return Math.exp(-lambda) * (lambda ** k) / fact;
 }
 
-function formGoals(form: TeamForm | null | undefined): { gf: number; ga: number; n: number } | null {
+function formGoals(form: TeamForm | null | undefined, team: Match["home"]): { gf: number; ga: number; n: number } | null {
   if (!form?.matches.length) return null;
   let gf = 0;
   let ga = 0;
+  let n = 0;
   for (const row of form.matches) {
-    const home = row.homeZh === form.nameZh;
-    gf += home ? row.homeScore : row.awayScore;
-    ga += home ? row.awayScore : row.homeScore;
+    const goals = rowGoalsForTeam(row, team);
+    if (!goals) continue;
+    gf += goals.scored;
+    ga += goals.conceded;
+    n += 1;
   }
-  return { gf, ga, n: form.matches.length };
+  return n ? { gf, ga, n } : null;
 }
 
 export function ModelBoard({
@@ -41,8 +45,8 @@ export function ModelBoard({
 }) {
   const [pill, setPill] = useState<ModelPill>("rules");
   const book: MarketBook | null = match.market || null;
-  const homeForm = formGoals(analysis?.formHome);
-  const awayForm = formGoals(analysis?.formAway);
+  const homeForm = formGoals(analysis?.formHome, match.home);
+  const awayForm = formGoals(analysis?.formAway, match.away);
   const model = useMemo(() => {
     const homeAttack = homeForm ? homeForm.gf / homeForm.n : analysis?.standings?.home.goalsFor != null && analysis.standings.home.played
       ? analysis.standings.home.goalsFor / analysis.standings.home.played

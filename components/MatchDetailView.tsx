@@ -41,6 +41,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, InjuryItem, LineupPlayer, MarketBook, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
+import { h2hResultForHome, rowGoalsForTeam, summarizeH2hByIdentity, teamWasHome } from "@/lib/history-side";
 import { loadCleanWatchPref, loadSpeedModePref, loadWakeLockPref, saveCleanWatchPref, saveSpeedModePref, saveWakeLockPref, wakeLockSupported } from "@/lib/storage";
 import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
 
@@ -408,7 +409,7 @@ export function MatchDetailView({
       <WatchAlertDrawer matchId={match.id} />
 
       {tab === "intel" && <IntelPanel match={detail} />}
-      {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
+      {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} pending={Boolean(detail.analysisPending)} />}
       {tab === "odds" && (
         <>
           <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />
@@ -1524,27 +1525,31 @@ function lastSix(form: TeamForm | null | undefined): HistoryMatch[] {
   return (form?.matches || []).slice(0, 6);
 }
 
-function lastSixStats(form: TeamForm | null | undefined): { played: number; scored: number; conceded: number; over25: number; results: Array<"胜" | "平" | "负"> } | null {
+function lastSixStats(form: TeamForm | null | undefined, team: Match["home"]): { played: number; scored: number; conceded: number; over25: number; results: Array<"胜" | "平" | "负"> } | null {
   const rows = lastSix(form);
   if (!rows.length || !form) return null;
   let scored = 0;
   let conceded = 0;
+  let counted = 0;
   for (const row of rows) {
-    const home = sameClubName(row.homeZh, form.nameZh);
-    scored += home ? row.homeScore : row.awayScore;
-    conceded += home ? row.awayScore : row.homeScore;
+    const goals = rowGoalsForTeam(row, team);
+    if (!goals) continue;
+    scored += goals.scored;
+    conceded += goals.conceded;
+    counted += 1;
   }
+  if (!counted) return null;
   return {
     played: rows.length,
-    scored: scored / rows.length,
-    conceded: conceded / rows.length,
+    scored: scored / counted,
+    conceded: conceded / counted,
     over25: rows.filter((row) => row.homeScore + row.awayScore > 2.5).length,
     results: rows.flatMap((row) => (row.result === "胜" || row.result === "平" || row.result === "负" ? [row.result] : [])),
   };
 }
 
 function sameVenueH2h(row: HistoryMatch, match: Match): boolean {
-  return sameClubName(row.homeZh, match.home.nameZh) && sameClubName(row.awayZh, match.away.nameZh);
+  return teamWasHome(row, match.home) === true && teamWasHome(row, match.away) === false;
 }
 
 function VenueWeatherBar({ match }: { match: Match }) {
@@ -1674,18 +1679,18 @@ function IntelPanel({ match }: { match: MatchDetail }) {
   );
 }
 
-function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {
+function AnalysisPanel({ match, analysis, pending = false }: { match: Match; analysis?: MatchAnalysis | null; pending?: boolean }) {
   const halves = match.stats?.halves;
   const hasHalves = Boolean(halves?.first || halves?.second);
   const [period, setPeriod] = useState<"full" | "first" | "second">("full");
   const [h2hScope, setH2hScope] = useState<"all" | "venue">("all");
-  if (analysis === undefined) return <p className="empty-detail">正在读取赛前分析…</p>;
+  if (pending || analysis === undefined) return <p className="empty-detail">加载中</p>;
   const statsMatch = period === "full" || !hasHalves
     ? match
     : { ...match, stats: (period === "first" ? halves?.first : halves?.second) || match.stats };
   const stats = liveStatRows(statsMatch);
-  const homeSix = lastSixStats(analysis?.formHome);
-  const awaySix = lastSixStats(analysis?.formAway);
+  const homeSix = lastSixStats(analysis?.formHome, match.home);
+  const awaySix = lastSixStats(analysis?.formAway, match.away);
   const ouHome = recentOuHit(analysis?.formHome);
   const ouAway = recentOuHit(analysis?.formAway);
   const h2hRows = (analysis?.h2h || []).filter((row) => h2hScope === "all" || sameVenueH2h(row, match));
@@ -1721,7 +1726,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
         <h3>近期战绩</h3>
         {analysis?.formHome || analysis?.formAway ? (
           <>
-            <FormBoard homeName={match.home.nameZh} awayName={match.away.nameZh} home={analysis?.formHome || null} away={analysis?.formAway || null} />
+            <FormBoard home={match.home} away={match.away} homeForm={analysis?.formHome || null} awayForm={analysis?.formAway || null} />
             {ouHome || ouAway ? (
               <div className="ou-hit">
                 {ouHome ? <p><b>{match.home.nameZh}</b> 近{ouHome.n}场大球 {ouHome.over}/{ouHome.n} ({ouHome.overPct}%) · 小球 {ouHome.under}/{ouHome.n} ({ouHome.underPct}%)</p> : null}
@@ -1854,41 +1859,11 @@ function LastSixSide({
 }
 
 function summarizeVisibleH2h(rows: HistoryMatch[], match: Match): MatchAnalysis["h2hSummary"] {
-  if (!rows.length) return null;
-  let homeWins = 0;
-  let draws = 0;
-  let awayWins = 0;
-  let goals = 0;
-  let over25 = 0;
-  let btts = 0;
-  let htPlayed = 0;
-  let htGoals = 0;
-  for (const row of rows) {
-    goals += row.homeScore + row.awayScore;
-    if (row.homeScore + row.awayScore > 2.5) over25 += 1;
-    if (row.homeScore > 0 && row.awayScore > 0) btts += 1;
-    if (row.htHome != null && row.htAway != null) {
-      htPlayed += 1;
-      if (row.htHome + row.htAway > 0) htGoals += 1;
-    }
-    const badge = h2hBadge(row, match);
-    if (badge === "平") draws += 1;
-    else if (badge === "胜") homeWins += 1;
-    else awayWins += 1;
-  }
-  return {
-    homeWins,
-    draws,
-    awayWins,
-    avgGoals: Math.round((goals / rows.length) * 10) / 10,
-    over25Rate: Math.round((over25 / rows.length) * 100),
-    bttsRate: Math.round((btts / rows.length) * 100),
-    played: rows.length,
-    over25,
-    btts,
-    htPlayed,
-    htGoals,
-  };
+  return summarizeH2hByIdentity(rows, match);
+}
+
+function h2hBadge(row: HistoryMatch, match: Match): "胜" | "平" | "负" | null {
+  return h2hResultForHome(row, match);
 }
 
 function HistoryLine({ row, mark }: { row: HistoryMatch; mark?: string }) {
@@ -1934,21 +1909,6 @@ function uniqueRows(rows: HistoryMatch[]): HistoryMatch[] {
   return out;
 }
 
-function sameClubName(left: string, right: string): boolean {
-  const a = left.replace(/\s+/g, "");
-  const b = right.replace(/\s+/g, "");
-  if (!a || !b) return false;
-  return a === b || (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a)));
-}
-
-function h2hBadge(row: HistoryMatch, match: Match): "胜" | "平" | "负" {
-  if (row.homeScore === row.awayScore) return "平";
-  const homeWon = row.homeScore > row.awayScore;
-  const currentHomeIsHistoricalHome = sameClubName(row.homeZh, match.home.nameZh) || sameClubName(row.homeZh, match.home.name);
-  const currentAwayIsHistoricalHome = sameClubName(row.homeZh, match.away.nameZh) || sameClubName(row.homeZh, match.away.name);
-  const currentHomeWon = currentHomeIsHistoricalHome ? homeWon : currentAwayIsHistoricalHome ? !homeWon : homeWon;
-  return currentHomeWon ? "胜" : "负";
-}
 
 function H2hCard({
   match,
@@ -1977,19 +1937,20 @@ function H2hCard({
       <span className="form-dots" aria-label="历史交锋胜平负">
         {rows.slice(0, 10).map((row, index) => {
           const badge = h2hBadge(row, match);
+          if (!badge) return null;
           return <i key={`h2h-dot-${row.date}-${index}`} className={`form-dot ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`} title={badge}>{badge}</i>;
         })}
       </span>
       <div className="form-spark" aria-label={`历史交锋近${Math.min(10, rows.length)}场进失球`}>
         {rows.slice(0, 10).map((row, index) => {
-          const currentHomeIsHistoricalHome = sameClubName(row.homeZh, match.home.nameZh) || sameClubName(row.homeZh, match.home.name);
-          const scored = currentHomeIsHistoricalHome ? row.homeScore : row.awayScore;
-          const conceded = currentHomeIsHistoricalHome ? row.awayScore : row.homeScore;
+          const goals = rowGoalsForTeam(row, match.home);
+          const scored = goals?.scored ?? row.homeScore;
+          const conceded = goals?.conceded ?? row.awayScore;
           const peak = Math.max(scored, conceded, 1);
           const badge = h2hBadge(row, match);
           return (
             <span className="form-spark-col" key={`h2h-spark-${row.date}-${index}`}>
-              <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>
+              {badge ? <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i> : null}
               <span className="form-spark-bars">
                 <b className="for" style={{ height: `${(scored / peak) * 100}%` }} title={`进 ${scored}`} />
                 <b className="against" style={{ height: `${(conceded / peak) * 100}%` }} title={`失 ${conceded}`} />
@@ -2014,7 +1975,7 @@ function H2hCard({
               <span className="h2h-date">{row.date || "日期待定"}</span>
               <span className="h2h-league">{row.competition || "近期赛事"}</span>
               <b>{row.homeZh} {row.homeScore}-{row.awayScore} {row.awayZh}</b>
-              <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>
+              {badge ? <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i> : null}
             </p>
           );
         })}
@@ -2023,18 +1984,11 @@ function H2hCard({
   );
 }
 
-function rowGoals(row: HistoryMatch, teamName: string): { scored: number; conceded: number } {
-  const home = sameClubName(row.homeZh, teamName) || row.homeZh === teamName;
-  return {
-    scored: home ? row.homeScore : row.awayScore,
-    conceded: home ? row.awayScore : row.homeScore,
-  };
-}
-
-function formGoals(form: TeamForm, limit = form.matches.length): { scored: number; conceded: number; wins: number; played: number } {
+function formGoals(form: TeamForm, team: Match["home"], limit = form.matches.length): { scored: number; conceded: number; wins: number; played: number } {
   const rows = form.matches.slice(0, limit);
   return rows.reduce((acc, row, index) => {
-    const goals = rowGoals(row, form.nameZh);
+    const goals = rowGoalsForTeam(row, team);
+    if (!goals) return acc;
     const result = row.result || form.results[index] || (goals.scored > goals.conceded ? "胜" : goals.scored < goals.conceded ? "负" : "平");
     return {
       scored: acc.scored + goals.scored,
@@ -2045,13 +1999,13 @@ function formGoals(form: TeamForm, limit = form.matches.length): { scored: numbe
   }, { scored: 0, conceded: 0, wins: 0, played: 0 });
 }
 
-function formWindowText(form: TeamForm, limit: number): string {
-  const stats = formGoals(form, limit);
+function formWindowText(form: TeamForm, team: Match["home"], limit: number): string {
+  const stats = formGoals(form, team, limit);
   if (!stats.played) return `近${limit}场 暂无数据`;
   return `近${stats.played}场 胜率 ${Math.round((stats.wins / stats.played) * 100)}% · 场均进 ${(stats.scored / stats.played).toFixed(1)} · 失 ${(stats.conceded / stats.played).toFixed(1)}`;
 }
 
-function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
+function FormSide({ title, form, team }: { title: string; form: TeamForm | null; team: Match["home"] }) {
   if (!form?.matches.length) return <div className="form-side"><strong>{title}</strong><p className="empty-detail">暂无数据</p></div>;
   const played = form.matches.length;
   return (
@@ -2059,16 +2013,18 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
       <strong>{title}</strong>
       <span className="form-dots" aria-label={`${title} 近${Math.min(10, played)}场胜平负`}>
         {form.matches.slice(0, 10).map((row, index) => {
-          const result = row.result || form.results[index] || "平";
+          const result = row.result || form.results[index] || "";
+          if (!result) return null;
           return <i key={`${title}-dot-${row.date}-${index}`} className={`form-dot ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`} title={result}>{result}</i>;
         })}
       </span>
       {form.matches.length ? (
         <div className="form-spark" aria-label={`${title} 近${Math.min(10, form.matches.length)}场进失球`}>
           {form.matches.slice(0, 10).map((row, index) => {
-            const homeSide = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
-            const scored = homeSide ? row.homeScore : row.awayScore;
-            const conceded = homeSide ? row.awayScore : row.homeScore;
+            const goals = rowGoalsForTeam(row, team);
+            if (!goals) return null;
+            const scored = goals.scored;
+            const conceded = goals.conceded;
             const peak = Math.max(scored, conceded, 1);
             const result = row.result || (scored > conceded ? "胜" : scored < conceded ? "负" : "平");
             return (
@@ -2084,16 +2040,17 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
           })}
         </div>
       ) : null}
-      <p className="analysis-summary">{formWindowText(form, 5)}</p>
-      <p className="analysis-summary">{formWindowText(form, 10)}</p>
-      <VenueSplit form={form} />
+      <p className="analysis-summary">{formWindowText(form, team, 5)}</p>
+      <p className="analysis-summary">{formWindowText(form, team, 10)}</p>
+      <VenueSplit form={form} team={team} />
     </div>
   );
 }
 
-function venueStats(form: TeamForm, homeVenue: boolean): { played: number; wins: number; draws: number; losses: number; scored: number; conceded: number } | null {
+function venueStats(form: TeamForm, team: Match["home"], homeVenue: boolean): { played: number; wins: number; draws: number; losses: number; scored: number; conceded: number } | null {
   const rows = form.matches.filter((row) => {
-    const isHome = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
+    const isHome = teamWasHome(row, team);
+    if (isHome == null) return false;
     return homeVenue ? isHome : !isHome;
   });
   if (!rows.length) return null;
@@ -2103,12 +2060,11 @@ function venueStats(form: TeamForm, homeVenue: boolean): { played: number; wins:
   let scored = 0;
   let conceded = 0;
   for (const row of rows) {
-    const isHome = sameClubName(row.homeZh, form.nameZh) || row.homeZh === form.nameZh;
-    const gf = isHome ? row.homeScore : row.awayScore;
-    const ga = isHome ? row.awayScore : row.homeScore;
-    scored += gf;
-    conceded += ga;
-    const result = row.result || (gf > ga ? "胜" : gf < ga ? "负" : "平");
+    const goals = rowGoalsForTeam(row, team);
+    if (!goals) continue;
+    scored += goals.scored;
+    conceded += goals.conceded;
+    const result = row.result || (goals.scored > goals.conceded ? "胜" : goals.scored < goals.conceded ? "负" : "平");
     if (result === "胜") wins += 1;
     else if (result === "负") losses += 1;
     else draws += 1;
@@ -2116,9 +2072,9 @@ function venueStats(form: TeamForm, homeVenue: boolean): { played: number; wins:
   return { played: rows.length, wins, draws, losses, scored, conceded };
 }
 
-function VenueSplit({ form }: { form: TeamForm }) {
-  const home = venueStats(form, true);
-  const away = venueStats(form, false);
+function VenueSplit({ form, team }: { form: TeamForm; team: Match["home"] }) {
+  const home = venueStats(form, team, true);
+  const away = venueStats(form, team, false);
   if (!home && !away) return null;
   const line = (label: string, stats: { played: number; wins: number; draws: number; losses: number; scored: number; conceded: number } | null) => (
     stats ? <p className="analysis-summary">{label} {stats.played}场 {stats.wins}胜{stats.draws}平{stats.losses}负 · 进{stats.scored}失{stats.conceded}</p> : <p className="analysis-summary">{label} 暂无数据</p>
@@ -2146,25 +2102,25 @@ function CompareBar({ label, home, away, homeText, awayText }: { label: string; 
   );
 }
 
-function FormBoard({ homeName, awayName, home, away }: { homeName: string; awayName: string; home: TeamForm | null; away: TeamForm | null }) {
-  const homeGoals = home ? formGoals(home) : null;
-  const awayGoals = away ? formGoals(away) : null;
-  const homePlayed = home?.matches.length || 0;
-  const awayPlayed = away?.matches.length || 0;
+function FormBoard({ home, away, homeForm, awayForm }: { home: Match["home"]; away: Match["away"]; homeForm: TeamForm | null; awayForm: TeamForm | null }) {
+  const homeGoals = homeForm ? formGoals(homeForm, home) : null;
+  const awayGoals = awayForm ? formGoals(awayForm, away) : null;
+  const homePlayed = homeForm?.matches.length || 0;
+  const awayPlayed = awayForm?.matches.length || 0;
   return (
     <div className="form-board">
       <div className="form-compare">
-        <FormSide title={homeName} form={home} />
-        <FormSide title={awayName} form={away} />
+        <FormSide title={home.nameZh} form={homeForm} team={home} />
+        <FormSide title={away.nameZh} form={awayForm} team={away} />
       </div>
       {homePlayed || awayPlayed ? (
         <div className="compare-stack">
           <CompareBar
             label="胜率"
-            home={homePlayed ? (home?.wins || 0) / homePlayed : 0}
-            away={awayPlayed ? (away?.wins || 0) / awayPlayed : 0}
-            homeText={homePlayed ? `${Math.round(((home?.wins || 0) / homePlayed) * 100)}%` : "—"}
-            awayText={awayPlayed ? `${Math.round(((away?.wins || 0) / awayPlayed) * 100)}%` : "—"}
+            home={homePlayed ? (homeForm?.wins || 0) / homePlayed : 0}
+            away={awayPlayed ? (awayForm?.wins || 0) / awayPlayed : 0}
+            homeText={homePlayed ? `${Math.round(((homeForm?.wins || 0) / homePlayed) * 100)}%` : "—"}
+            awayText={awayPlayed ? `${Math.round(((awayForm?.wins || 0) / awayPlayed) * 100)}%` : "—"}
           />
           <CompareBar
             label="场均进球"
