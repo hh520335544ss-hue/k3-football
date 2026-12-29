@@ -11,10 +11,14 @@ export function unnamedEventLabel(home: boolean | null, type: MatchEvent["type"]
   return `${side}事件`;
 }
 
+function fragmentPlayerName(name: string): boolean {
+  return /[()[\]{}]/.test(name) || /\)\s*[-–—]/.test(name) || /[-–—]\s*$/.test(name);
+}
+
 export function eventHasNamedPlayer(event: MatchEvent): boolean {
   if (event.unnamed) return false;
   const name = (event.player || event.playerOn || event.playerOff || "").trim();
-  if (!name || UNNAMED_LABEL.test(name)) return false;
+  if (!name || name.length < 2 || UNNAMED_LABEL.test(name) || fragmentPlayerName(name)) return false;
   return true;
 }
 

@@ -1613,50 +1613,58 @@ function eventMentions(text: string, names: string[]): boolean {
 const EVENT_DETAIL = /^(shot|header|penalty|own goal|free kick|volley|tap in|goal|yellow card|red card|substitution|assist)$/i;
 
 function cleanEventPerson(value: string): string {
-  return value
-    .replace(/^\(+|\)+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return value.replace(/\s+/g, " ").trim();
 }
 
-function looksLikePerson(value: string, teamNames: string[]): boolean {
+function foldEventName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+}
+
+export function usableEventPerson(value: string, teamNames: string[] = []): string {
   const name = cleanEventPerson(value);
-  if (!name || name.length < 2 || EVENT_DETAIL.test(name)) return false;
-  if (/^(home|away|主队|客队)$/i.test(name)) return false;
-  if (teamNames.some((team) => team && name.toLowerCase() === team.toLowerCase())) return false;
-  return /[A-Za-z\u4e00-\u9fff]/.test(name);
+  if (!name || name.length < 2) return "";
+  if (/[()[\]{}]/.test(name) || /[-–—]/.test(name)) return "";
+  if (EVENT_DETAIL.test(name)) return "";
+  if (/^(home|away|主队|客队|双方)$/i.test(name)) return "";
+  const folded = foldEventName(name);
+  if (folded.length < 2) return "";
+  if (teamNames.some((team) => {
+    const other = foldEventName(team || "");
+    return Boolean(other) && (folded === other || (other.length >= 4 && folded.includes(other)));
+  })) return "";
+  if (!/[A-Za-z\u4e00-\u9fff]/.test(name)) return "";
+  return name;
 }
 
-function playersFromEventText(text: string, teamNames: string[]): { player: string; playerOn: string; playerOff: string; assist: string } {
+export function playersFromEventText(text: string, teamNames: string[]): { player: string; playerOn: string; playerOff: string; assist: string } {
   const empty = { player: "", playerOn: "", playerOff: "", assist: "" };
   const parts = text.split(/\s+-\s+/).map((part) => part.trim()).filter(Boolean);
   const body = parts.filter((part) => !/^\d+(?:\+\d+)?'?$/.test(part) && !/^\d+(?:st|nd|rd|th)\b/i.test(part) && !/goal|card|substitution|换人|进球|黄牌|红牌/i.test(part));
   const assistHit = text.match(/assist(?:ed by)?[:\s-]+([^()]+?)(?:\s+-\s+|$)/i);
-  const assist = assistHit && looksLikePerson(assistHit[1], teamNames) ? cleanEventPerson(assistHit[1]) : "";
+  const assist = assistHit ? usableEventPerson(assistHit[1], teamNames) : "";
   const subHit = text.match(/substitution[:\s-]+(.+?)\s+(?:for|on for|replaces|↔|\/)\s+(.+)$/i)
     || text.match(/(.+?)\s+(?:replaces|换下)\s+(.+)$/i);
-  if (subHit && looksLikePerson(subHit[1], teamNames)) {
-    return {
-      player: cleanEventPerson(subHit[1]),
-      playerOn: cleanEventPerson(subHit[1]),
-      playerOff: looksLikePerson(subHit[2], teamNames) ? cleanEventPerson(subHit[2]) : "",
-      assist: "",
-    };
-  }
-  for (const part of body) {
-    const paren = part.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
-    if (paren && looksLikePerson(paren[1], teamNames)) {
-      return { player: cleanEventPerson(paren[1]), playerOn: "", playerOff: "", assist };
+  if (subHit) {
+    const playerOn = usableEventPerson(subHit[1], teamNames);
+    const playerOff = usableEventPerson(subHit[2], teamNames);
+    if (playerOn || playerOff) {
+      return { player: playerOn, playerOn, playerOff, assist: "" };
     }
   }
-  const teamThenPlayer = text.match(/\(([^)]+)\)\s*-\s*([^()-]+?)\s*$/);
-  if (teamThenPlayer && looksLikePerson(teamThenPlayer[2], teamNames)) {
-    return { player: cleanEventPerson(teamThenPlayer[2]), playerOn: "", playerOff: "", assist };
+  for (const part of body) {
+    const paren = part.match(/^([^()]+?)\s*\(([^)]+)\)\s*$/);
+    if (!paren) continue;
+    const player = usableEventPerson(paren[1], teamNames);
+    if (player) return { player, playerOn: "", playerOff: "", assist };
+  }
+  const teamThenPlayer = text.match(/\(([^)]+)\)\s*-\s*([^()]+?)\s*$/);
+  if (teamThenPlayer) {
+    const player = usableEventPerson(teamThenPlayer[2], teamNames);
+    if (player) return { player, playerOn: "", playerOff: "", assist };
   }
   const tail = body[body.length - 1] || "";
-  if (tail && !/^\(.+\)$/.test(tail) && looksLikePerson(tail, teamNames)) {
-    return { player: cleanEventPerson(tail), playerOn: "", playerOff: "", assist };
-  }
+  const player = /^\([^)]*\)$/.test(tail) ? "" : usableEventPerson(tail, teamNames);
+  if (player) return { player, playerOn: "", playerOff: "", assist };
   return { ...empty, assist };
 }
 
@@ -1694,11 +1702,11 @@ function eventsFromView(row: Json, homeId: string, awayId: string, homeNames: st
     const away = side === "away";
     const sideKnown = side !== "";
     const parsed = playersFromEventText(text, teamNames);
-    const named = str(item.player || item.player_name) || parsed.player;
+    const named = usableEventPerson(str(item.player || item.player_name), teamNames) || parsed.player;
     const unnamed = !named;
     const player = named || (sideKnown ? `${away ? "客队" : "主队"}${type === "yellow" ? "黄牌" : type === "red" ? "红牌" : type === "sub" ? "换人" : "进球"}` : `双方${type === "yellow" ? "黄牌" : type === "red" ? "红牌" : type === "sub" ? "换人" : "进球"}`);
-    const subOn = str(item.player_in || item.playerOn) || parsed.playerOn;
-    const subOff = str(item.player_out || item.playerOff) || parsed.playerOff;
+    const subOn = usableEventPerson(str(item.player_in || item.playerOn), teamNames) || parsed.playerOn;
+    const subOff = usableEventPerson(str(item.player_out || item.playerOff), teamNames) || parsed.playerOff;
     out.push({
       minute: minuteNum ? `${minuteNum.replace(/'/g, "")}'` : "",
       type,

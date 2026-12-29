@@ -951,20 +951,77 @@ export async function loadLiveBet365Book(eventId: string, token: string): Promis
 }
 
 let backfillBusy = false;
+let cornerBusy = false;
 
-export function scheduleMarketBackfill(matches: Match[], token: string): void {
-  if (!token || backfillBusy || !matches.length) return;
+function hasPriceMarket(match: Match): boolean {
+  const market = match.market;
+  return Boolean(market && (market.ahLive || market.ouLive || market.mlLive || market.ahOpen || market.ouOpen || market.mlOpen));
+}
+
+function backfillRank(match: Match): number {
+  if (match.state === "in") return 0;
+  if (match.betsEventId && match.id.startsWith("ls-")) return 1;
+  return isHotMatch(match) ? 2 : 3;
+}
+
+function rememberCornerBook(eventId: string, token: string, live: boolean, book: MarketBook): void {
+  const cacheKey = listOddsCacheKey(eventId, token, live);
+  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
+  if (!cached?.book) return;
+  cacheSet(cacheKey, {
+    book: {
+      ...cached.book,
+      cornerOpen: book.cornerOpen ?? cached.book.cornerOpen ?? null,
+      cornerLive: book.cornerLive ?? cached.book.cornerLive ?? null,
+      cornerKind: book.cornerKind || cached.book.cornerKind,
+    },
+  }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
+}
+
+function scheduleCornerBackfill(matches: Match[], token: string): void {
+  if (!token || cornerBusy || backfillBusy || betsCoolingDown() || !matches.length) return;
   const now = Date.now();
   const targets = matches
-    .filter((match) => (match.betsEventId || match.id.startsWith("bf-")) && (!match.market || (!match.market.cornerOpen && !match.market.cornerLive)))
+    .filter((match) => hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && !match.market?.cornerOpen && !match.market?.cornerLive)
     .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
-    .sort((a, b) => {
-      const rank = (match: Match) => (match.state === "in" ? 0 : match.betsEventId && match.id.startsWith("ls-") ? 1 : isHotMatch(match) ? 2 : 3);
-      return rank(a) - rank(b) || a.kickoff.localeCompare(b.kickoff);
-    })
+    .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
+    .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
+    .slice(0, 8);
+  if (!targets.length) return;
+  cornerBusy = true;
+  void (async () => {
+    const patched: Match[] = [];
+    try {
+      for (const match of targets) {
+        if (backfillBusy || betsCoolingDown()) break;
+        const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+        if (!match.market) continue;
+        const withCorners = await attachCornerQuotes(match.market, eventId, "bet365", token, "football");
+        if (!withCorners.cornerOpen && !withCorners.cornerLive) continue;
+        rememberCornerBook(eventId, token, match.state === "in", withCorners);
+        patched.push(applyMarket(match, withCorners));
+      }
+      patchBoardMarkets(patched);
+    } finally {
+      cornerBusy = false;
+    }
+  })();
+}
+
+export function scheduleMarketBackfill(matches: Match[], token: string): void {
+  if (!token || !matches.length) return;
+  if (backfillBusy) return;
+  const now = Date.now();
+  const targets = matches
+    .filter((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")))
+    .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
+    .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
     .slice(0, 48);
-  if (!targets.length) return;
+  if (!targets.length) {
+    scheduleCornerBackfill(matches, token);
+    return;
+  }
   backfillBusy = true;
   void (async () => {
     const patched: Match[] = [];
@@ -975,17 +1032,8 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         cursor += 1;
         if (!match) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
-        if (match.market && !match.market.cornerOpen && !match.market.cornerLive) {
-          const withCorners = await attachCornerQuotes(match.market, eventId, "bet365", token, "football");
-          if (withCorners.cornerOpen || withCorners.cornerLive) patched.push(applyMarket(match, withCorners));
-          continue;
-        }
         const book = await loadBet365ListSummary(eventId, token, match.state === "in");
-        if (!book) continue;
-        const filled = book.cornerOpen || book.cornerLive
-          ? book
-          : await attachCornerQuotes(book, eventId, "bet365", token, "football");
-        patched.push(applyMarket(match, filled));
+        if (book) patched.push(applyMarket(match, book));
       }
     };
     try {
@@ -993,6 +1041,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
       patchBoardMarkets(patched);
     } finally {
       backfillBusy = false;
+      scheduleCornerBackfill(matches, token);
     }
   })();
 }
