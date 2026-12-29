@@ -1344,7 +1344,7 @@ const globalFootball = globalThis as typeof globalThis & {
   __k3BetsFootball?: {
     enRowsCache: Map<string, { at: number; rows: Json[] }>;
     inplayState: Map<string, { at: number; since: number; rows: Json[] }>;
-    dayRefresh: Map<string, Promise<Json[]>>;
+    dayRefresh: Map<string, { at: number; job: Promise<Json[]> }>;
     lastBoard: Map<string, Match[]>;
     diskLoaded: boolean;
   };
@@ -1352,7 +1352,7 @@ const globalFootball = globalThis as typeof globalThis & {
 const footballState = globalFootball.__k3BetsFootball ?? {
   enRowsCache: new Map<string, { at: number; rows: Json[] }>(),
   inplayState: new Map<string, { at: number; since: number; rows: Json[] }>(),
-  dayRefresh: new Map<string, Promise<Json[]>>(),
+  dayRefresh: new Map<string, { at: number; job: Promise<Json[]> }>(),
   lastBoard: new Map<string, Match[]>(),
   diskLoaded: false,
 };
@@ -1434,9 +1434,12 @@ async function fetchDayPage(kind: "upcoming" | "ended", day: string, page: numbe
 
 const dayRefresh = footballState.dayRefresh;
 
+const DAY_REFRESH_LOCK_MS = 60_000;
+
 async function refreshDayRows(kind: "upcoming" | "ended", day: string, token: string, cacheKey: string): Promise<Json[]> {
   const pending = dayRefresh.get(cacheKey);
-  if (pending) return pending;
+  if (pending && Date.now() - pending.at < DAY_REFRESH_LOCK_MS) return pending.job;
+  if (pending) dayRefresh.delete(cacheKey);
   const job = (async () => {
     const rows: Json[] = [];
     const first = await fetchDayPage(kind, day, 1, token);
@@ -1451,9 +1454,16 @@ async function refreshDayRows(kind: "upcoming" | "ended", day: string, token: st
     }
     cacheSet(cacheKey, rows, kind === "upcoming" ? DAY_TTL_MS : ENDED_TTL_MS);
     return rows;
-  })().finally(() => dayRefresh.delete(cacheKey));
-  dayRefresh.set(cacheKey, job);
+  })().finally(() => {
+    const current = dayRefresh.get(cacheKey);
+    if (current?.job === job) dayRefresh.delete(cacheKey);
+  });
+  dayRefresh.set(cacheKey, { at: Date.now(), job });
   return job;
+}
+
+export function resetDayRefreshLocks(): void {
+  footballState.dayRefresh.clear();
 }
 
 async function loadDayRows(kind: "upcoming" | "ended", day: string, token: string): Promise<Json[]> {

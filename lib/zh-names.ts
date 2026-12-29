@@ -522,6 +522,11 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "tmt fa": "冈比亚TMT",
   tmt: "冈比亚TMT",
   "tthl tdtt gia lai": "嘉莱体育训练中心",
+  "usm el harrach": "哈拉奇",
+  "usm el-harrach": "哈拉奇",
+  "el harrach": "哈拉奇",
+  "alexandria petroleum": "亚历山大石油",
+  "alex petroleum": "亚历山大石油",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));

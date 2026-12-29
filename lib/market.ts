@@ -1,4 +1,5 @@
 import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
+import { markLoop } from "./loop-health";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { mapLimit } from "./limit";
 import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
@@ -1027,9 +1028,39 @@ export async function loadLiveBet365Book(eventId: string, token: string): Promis
   return loadBet365ListSummary(eventId, token);
 }
 
-const globalMarket = globalThis as typeof globalThis & { __k3MarketJobs?: { backfillBusy: boolean; cornerBusy: boolean } };
-const marketJobs = globalMarket.__k3MarketJobs ?? { backfillBusy: false, cornerBusy: false };
+const MARKET_LOCK_MS = 60_000;
+const globalMarket = globalThis as typeof globalThis & { __k3MarketJobs?: { backfillBusy: boolean; cornerBusy: boolean; backfillAt: number; cornerAt: number } };
+const marketJobs = globalMarket.__k3MarketJobs ?? { backfillBusy: false, cornerBusy: false, backfillAt: 0, cornerAt: 0 };
+marketJobs.backfillAt ??= 0;
+marketJobs.cornerAt ??= 0;
 globalMarket.__k3MarketJobs = marketJobs;
+
+function marketLockHeld(kind: "backfill" | "corner", now = Date.now()): boolean {
+  const busy = kind === "backfill" ? marketJobs.backfillBusy : marketJobs.cornerBusy;
+  const at = kind === "backfill" ? marketJobs.backfillAt : marketJobs.cornerAt;
+  if (!busy) return false;
+  if (at && now - at < MARKET_LOCK_MS) return true;
+  if (kind === "backfill") {
+    marketJobs.backfillBusy = false;
+    marketJobs.backfillAt = 0;
+  } else {
+    marketJobs.cornerBusy = false;
+    marketJobs.cornerAt = 0;
+  }
+  return false;
+}
+
+export function resetMarketLocks(reason: string): void {
+  marketJobs.backfillBusy = false;
+  marketJobs.cornerBusy = false;
+  marketJobs.backfillAt = 0;
+  marketJobs.cornerAt = 0;
+  console.info(`[watchdog] market locks reset reason=${reason}`);
+}
+
+export function marketLockSnapshot(): { backfillBusy: boolean; cornerBusy: boolean; backfillAt: number; cornerAt: number } {
+  return { backfillBusy: marketJobs.backfillBusy, cornerBusy: marketJobs.cornerBusy, backfillAt: marketJobs.backfillAt, cornerAt: marketJobs.cornerAt };
+}
 
 function hasPriceMarket(match: Match): boolean {
   const market = match.market;
@@ -1059,7 +1090,15 @@ function rememberCornerBook(eventId: string, token: string, live: boolean, book:
 }
 
 function scheduleCornerBackfill(matches: Match[], token: string): void {
-  if (!token || marketJobs.cornerBusy || betsCoolingDown() || !betsBudgetAllows("corner") || !matches.length) return;
+  if (!token || !matches.length) {
+    markLoop("corners");
+    return;
+  }
+  if (marketLockHeld("corner")) return;
+  if (betsCoolingDown() || !betsBudgetAllows("corner")) {
+    markLoop("corners");
+    return;
+  }
   const now = Date.now();
   const pendingPrices = matches.some((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && (match.state === "in" || match.state === "pre" || match.state === "post"));
   const quota = pendingPrices ? CORNER_ROUND_MIN : CORNER_ROUND_IDLE;
@@ -1070,8 +1109,12 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
     .filter((match) => !cornerRecentlyMissed(match.betsEventId || match.id.replace(/^bf-/, ""), token))
     .slice(0, Math.max(quota, CORNER_ATTEMPT_CAP));
-  if (!targets.length) return;
+  if (!targets.length) {
+    markLoop("corners");
+    return;
+  }
   marketJobs.cornerBusy = true;
+  marketJobs.cornerAt = Date.now();
   void (async () => {
     const patched: Match[] = [];
     let filled = 0;
@@ -1099,16 +1142,28 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
       }
       patchBoardMarkets(patched);
       console.info(`[corners] quota=${quota} tried=${filled + empty + failed} filled=${filled} empty=${empty} failed=${failed} ${Date.now() - started}ms`);
+      markLoop("corners");
+    } catch (error) {
+      console.info(`[corners] round failed ${error instanceof Error ? error.message : "error"}`);
     } finally {
       marketJobs.cornerBusy = false;
+      marketJobs.cornerAt = 0;
     }
   })();
 }
 
 export function scheduleMarketBackfill(matches: Match[], token: string): void {
-  if (!token || !matches.length) return;
+  if (!token || !matches.length) {
+    markLoop("odds");
+    markLoop("corners");
+    return;
+  }
   scheduleCornerBackfill(matches, token);
-  if (marketJobs.backfillBusy || !betsBudgetAllows("odds")) return;
+  if (marketLockHeld("backfill")) return;
+  if (!betsBudgetAllows("odds")) {
+    markLoop("odds");
+    return;
+  }
   const now = Date.now();
   const targets = matches
     .filter((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")))
@@ -1117,26 +1172,41 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
     .slice(0, 48);
-  if (!targets.length) return;
+  if (!targets.length) {
+    markLoop("odds");
+    return;
+  }
   marketJobs.backfillBusy = true;
+  marketJobs.backfillAt = Date.now();
   void (async () => {
     const patched: Match[] = [];
     let cursor = 0;
+    let failed = 0;
+    const started = Date.now();
     const worker = async () => {
       while (cursor < targets.length) {
         const match = targets[cursor];
         cursor += 1;
         if (!match) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
-        const book = await loadBet365ListSummary(eventId, token, match.state === "in");
-        if (book) patched.push(applyMarket(match, withRememberedCorners(book, eventId, token)));
+        try {
+          const book = await loadBet365ListSummary(eventId, token, match.state === "in");
+          if (book) patched.push(applyMarket(match, withRememberedCorners(book, eventId, token)));
+        } catch {
+          failed += 1;
+        }
       }
     };
     try {
       await Promise.all([worker(), worker()]);
       patchBoardMarkets(patched);
+      console.info(`[odds] tried=${targets.length} filled=${patched.length} failed=${failed} ${Date.now() - started}ms`);
+      markLoop("odds");
+    } catch (error) {
+      console.info(`[odds] round failed ${error instanceof Error ? error.message : "error"}`);
     } finally {
       marketJobs.backfillBusy = false;
+      marketJobs.backfillAt = 0;
       scheduleCornerBackfill(matches, token);
     }
   })();

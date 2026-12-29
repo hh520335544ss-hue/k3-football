@@ -12,6 +12,10 @@ const LOW_RATIO = 0.25;
 const LIVE_ONLY_RATIO = 0.10;
 const MINUTE_CAP = 50;
 const MINUTE_MS = 60_000;
+const FETCH_TIMEOUT_MS = 8_000;
+const ACQUIRE_TIMEOUT_MS = 8_000;
+const SLOT_HOLD_MS = 60_000;
+const PROGRESS_MS = 5 * 60_000;
 
 const KIND_RANK: Record<BetsKind, number> = {
   live: 0,
@@ -22,10 +26,17 @@ const KIND_RANK: Record<BetsKind, number> = {
   corner: 4,
 };
 
+interface SlotHold {
+  id: number;
+  at: number;
+}
+
 interface BetsApiState {
   inflight: Map<string, Promise<Json>>;
   waiters: Array<{ rank: number; resolve: () => void }>;
   active: number;
+  holds: SlotHold[];
+  nextHoldId: number;
   nextSlot: number;
   cooldownUntil: number;
   upstreamCalls: number;
@@ -38,6 +49,8 @@ interface BetsApiState {
   hourCounts: Record<BetsKind, number>;
   minuteAt: number[];
   hourTimer?: ReturnType<typeof setInterval>;
+  progressAt: number;
+  fetchTimeoutMs: number;
 }
 
 const globalBets = globalThis as typeof globalThis & { __k3BetsApi?: BetsApiState };
@@ -51,6 +64,8 @@ function createState(): BetsApiState {
     inflight: new Map(),
     waiters: [],
     active: 0,
+    holds: [],
+    nextHoldId: 1,
     nextSlot: 0,
     cooldownUntil: 0,
     upstreamCalls: 0,
@@ -62,12 +77,19 @@ function createState(): BetsApiState {
     hourKey: "",
     hourCounts: emptyCounts(),
     minuteAt: [],
+    progressAt: 0,
+    fetchTimeoutMs: FETCH_TIMEOUT_MS,
   };
 }
 
 export function betsApiSingleton(): BetsApiState {
   globalBets.__k3BetsApi ??= createState();
-  return globalBets.__k3BetsApi;
+  const state = globalBets.__k3BetsApi;
+  state.holds ??= [];
+  state.nextHoldId ??= 1;
+  state.fetchTimeoutMs ??= FETCH_TIMEOUT_MS;
+  state.progressAt ??= 0;
+  return state;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -97,12 +119,31 @@ function minuteCount(now = Date.now()): number {
   return betsApiSingleton().minuteAt.length;
 }
 
+function headerNumber(headers: Headers, name: string): number | null {
+  const raw = headers.get(name);
+  if (raw == null || raw.trim() === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
 function logHour(key: string): void {
   const state = betsApiSingleton();
   const counts = state.hourCounts;
   const total = counts.live + counts.list + counts.detail + counts.odds + counts.corner + counts.other;
   const remaining = state.headerRemaining ?? state.remaining;
   console.info(`[betsapi] hourly hour=${key} live=${counts.live} list=${counts.list} detail=${counts.detail} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit}`);
+}
+
+export function logBetsProgress(now = Date.now()): void {
+  const state = betsApiSingleton();
+  rollHour(now);
+  pruneMinute(now);
+  reapExpiredSlots(now);
+  const counts = state.hourCounts;
+  const total = counts.live + counts.list + counts.detail + counts.odds + counts.corner + counts.other;
+  const remaining = state.headerRemaining ?? state.remaining;
+  console.info(`[betsapi] progress hour=${state.hourKey || currentHourKey(now)} live=${counts.live} list=${counts.list} detail=${counts.detail} odds=${counts.odds} corner=${counts.corner} other=${counts.other} total=${total} remaining=${remaining ?? "?"} limit=${state.limit} active=${state.active} waiters=${state.waiters.length} inflight=${state.inflight.size} minute=${state.minuteAt.length}`);
+  state.progressAt = now;
 }
 
 function rollHour(now = Date.now()): void {
@@ -123,12 +164,20 @@ function ensureHourLogger(): void {
   if (state.hourTimer) return;
   state.hourTimer = setInterval(() => {
     try {
-      rollHour();
+      const now = Date.now();
+      rollHour(now);
+      reapExpiredSlots(now);
+      if (!state.progressAt || now - state.progressAt >= PROGRESS_MS) logBetsProgress(now);
     } catch {
       /* hour log must not stop the client */
     }
   }, 15_000);
   state.hourTimer.unref?.();
+}
+
+export function ensureBetsApiTimers(): void {
+  const state = betsApiSingleton();
+  if (!state.hourTimer) ensureHourLogger();
 }
 
 function noteCall(kind: BetsKind): void {
@@ -178,18 +227,24 @@ function minuteAllows(kind: BetsKind): boolean {
   return true;
 }
 
-export function betsBudgetAllows(kind: BetsKind, date = ""): boolean {
+function recoverBudget(now = Date.now()): void {
   const state = betsApiSingleton();
-  if (betsCoolingDown()) return false;
-  if (state.resetAt && Date.now() >= state.resetAt && state.remaining != null && state.remaining <= 0) {
+  if (state.resetAt && now >= state.resetAt && state.remaining != null && state.remaining <= 0) {
     state.remaining = state.limit;
     state.headerRemaining = state.limit;
     state.resetAt = 0;
+    state.cooldownUntil = 0;
   }
+}
+
+export function betsBudgetAllows(kind: BetsKind, date = ""): boolean {
+  const state = betsApiSingleton();
+  recoverBudget();
+  if (betsCoolingDown()) return false;
   if (!minuteAllows(kind)) return false;
   const ratio = remainingRatio();
   if (ratio == null) return true;
-  if (state.remaining != null && state.remaining <= 0) return false;
+  if (state.remaining != null && state.remaining <= 0) return kind === "live";
   if (ratio < LIVE_ONLY_RATIO) return kind === "live";
   if (ratio < LOW_RATIO) {
     if (kind === "corner") return false;
@@ -199,7 +254,7 @@ export function betsBudgetAllows(kind: BetsKind, date = ""): boolean {
   return true;
 }
 
-export function betsBudgetSnapshot(): { remaining: number | null; limit: number; resetAt: number; ratio: number | null; counts: Record<BetsKind, number>; minute: number } {
+export function betsBudgetSnapshot(): { remaining: number | null; limit: number; resetAt: number; ratio: number | null; counts: Record<BetsKind, number>; minute: number; active: number; waiters: number; inflight: number } {
   rollHour();
   const state = betsApiSingleton();
   return {
@@ -209,6 +264,9 @@ export function betsBudgetSnapshot(): { remaining: number | null; limit: number;
     ratio: remainingRatio(),
     counts: { ...state.hourCounts },
     minute: minuteCount(),
+    active: state.active,
+    waiters: state.waiters.length,
+    inflight: state.inflight.size,
   };
 }
 
@@ -225,6 +283,10 @@ export function setBetsBudgetForTest(next: { remaining: number | null; limit?: n
   }
 }
 
+export function setBetsFetchTimeoutForTest(ms: number): void {
+  betsApiSingleton().fetchTimeoutMs = ms;
+}
+
 export function resetBetsBudgetForTest(): void {
   const state = betsApiSingleton();
   state.remaining = null;
@@ -235,32 +297,90 @@ export function resetBetsBudgetForTest(): void {
   state.hourCounts = emptyCounts();
   state.hourKey = "";
   state.minuteAt = [];
+  state.active = 0;
+  state.holds = [];
+  state.waiters = [];
+  state.inflight.clear();
+  state.nextSlot = 0;
+  state.fetchTimeoutMs = FETCH_TIMEOUT_MS;
+  state.progressAt = 0;
 }
 
-async function acquire(rank: number): Promise<void> {
+function wakeWaiter(): void {
   const state = betsApiSingleton();
-  while (state.active >= MAX_CONCURRENT) {
-    await new Promise<void>((resolve) => {
-      state.waiters.push({ rank, resolve });
-      state.waiters.sort((a, b) => a.rank - b.rank);
-    });
-  }
-  state.active += 1;
-  const now = Date.now();
-  const wait = Math.max(0, state.nextSlot - now);
-  state.nextSlot = Math.max(now, state.nextSlot) + GAP_MS;
-  if (wait) await sleep(wait);
-}
-
-function release(): void {
-  const state = betsApiSingleton();
-  state.active = Math.max(0, state.active - 1);
   state.waiters.sort((a, b) => a.rank - b.rank);
   const next = state.waiters.shift();
   if (next) next.resolve();
 }
 
+export function reapExpiredSlots(now = Date.now()): number {
+  const state = betsApiSingleton();
+  const kept: SlotHold[] = [];
+  let expired = 0;
+  for (const hold of state.holds) {
+    if (now - hold.at >= SLOT_HOLD_MS) expired += 1;
+    else kept.push(hold);
+  }
+  if (!expired && state.active === state.holds.length) return 0;
+  state.holds = kept;
+  const before = state.active;
+  state.active = kept.length;
+  const freed = Math.max(expired, before - state.active);
+  for (let i = 0; i < freed; i += 1) wakeWaiter();
+  return freed;
+}
+
+export function resetBetsApiLocks(reason: string): void {
+  const state = betsApiSingleton();
+  const waiters = state.waiters.splice(0);
+  state.active = 0;
+  state.holds = [];
+  state.nextSlot = 0;
+  state.inflight.clear();
+  for (const waiter of waiters) waiter.resolve();
+  console.info(`[watchdog] betsapi locks reset reason=${reason}`);
+}
+
+async function acquire(rank: number): Promise<number> {
+  const state = betsApiSingleton();
+  const started = Date.now();
+  while (state.active >= MAX_CONCURRENT) {
+    reapExpiredSlots();
+    if (state.active < MAX_CONCURRENT) break;
+    if (Date.now() - started >= ACQUIRE_TIMEOUT_MS) throw new Error("betsapi busy");
+    await new Promise<void>((resolve) => {
+      const waiter = { rank, resolve };
+      state.waiters.push(waiter);
+      state.waiters.sort((a, b) => a.rank - b.rank);
+      setTimeout(() => {
+        const index = state.waiters.indexOf(waiter);
+        if (index >= 0) state.waiters.splice(index, 1);
+        resolve();
+      }, 250);
+    });
+  }
+  const id = state.nextHoldId;
+  state.nextHoldId += 1;
+  state.holds.push({ id, at: Date.now() });
+  state.active = state.holds.length;
+  const now = Date.now();
+  const wait = Math.max(0, state.nextSlot - now);
+  state.nextSlot = Math.max(now, state.nextSlot) + GAP_MS;
+  if (wait) await sleep(wait);
+  return id;
+}
+
+function release(id: number): void {
+  const state = betsApiSingleton();
+  const index = state.holds.findIndex((hold) => hold.id === id);
+  if (index < 0) return;
+  state.holds.splice(index, 1);
+  state.active = state.holds.length;
+  wakeWaiter();
+}
+
 function parseReset(raw: string | null): number {
+  if (raw == null || raw.trim() === "") return 0;
   const reset = Number(raw);
   if (!Number.isFinite(reset) || reset <= 0) return 0;
   if (reset < 1_000_000_000) return Date.now() + reset * 1000;
@@ -269,16 +389,16 @@ function parseReset(raw: string | null): number {
 
 function noteRateLimit(headers: Headers): void {
   const state = betsApiSingleton();
-  const nextRemaining = Number(headers.get("x-ratelimit-remaining"));
-  const nextLimit = Number(headers.get("x-ratelimit-limit"));
+  const nextRemaining = headerNumber(headers, "x-ratelimit-remaining");
+  const nextLimit = headerNumber(headers, "x-ratelimit-limit");
   const resetMs = parseReset(headers.get("x-ratelimit-reset"));
-  if (Number.isFinite(nextLimit) && nextLimit > 0) state.limit = nextLimit;
-  if (Number.isFinite(nextRemaining)) {
+  if (nextLimit != null && nextLimit > 0) state.limit = nextLimit;
+  if (nextRemaining != null) {
     state.remaining = Math.max(0, nextRemaining);
     state.headerRemaining = Math.max(0, nextRemaining);
   }
   if (resetMs) state.resetAt = resetMs;
-  if (Number.isFinite(nextRemaining) && nextRemaining <= 0) {
+  if (nextRemaining != null && nextRemaining <= 0) {
     state.cooldownUntil = Math.max(state.cooldownUntil, (resetMs || Date.now() + COOLDOWN_MS) + 1500);
   }
 }
@@ -295,6 +415,21 @@ export function betsRateLimitHits(): number {
   return betsApiSingleton().rateLimitHits;
 }
 
+async function readJson(res: Response, signal: AbortSignal): Promise<Json> {
+  if (signal.aborted) throw new Error("betsapi timeout");
+  return await new Promise<Json>((resolve, reject) => {
+    const onAbort = () => reject(new Error("betsapi timeout"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    res.json().then((json) => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(json as Json);
+    }, (error) => {
+      signal.removeEventListener("abort", onAbort);
+      reject(error);
+    });
+  });
+}
+
 export async function fetchBetsApi(path: string, token: string, chinese = false, date = ""): Promise<Json> {
   ensureHourLogger();
   const state = betsApiSingleton();
@@ -305,10 +440,13 @@ export async function fetchBetsApi(path: string, token: string, chinese = false,
   const scopeDate = date || betsDayFromPath(path);
   const job = (async () => {
     if (!betsBudgetAllows(kind, scopeDate)) throw new Error(betsCoolingDown() || (state.remaining != null && state.remaining <= 0) ? "betsapi 429" : "betsapi budget");
-    await acquire(KIND_RANK[kind]);
+    let holdId = 0;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      holdId = await acquire(KIND_RANK[kind]);
+      const timeoutMs = betsApiSingleton().fetchTimeoutMs || FETCH_TIMEOUT_MS;
+      timer = setTimeout(() => ctrl.abort(), timeoutMs);
       if (!betsBudgetAllows(kind, scopeDate)) {
         const left = betsApiSingleton().remaining;
         throw new Error(betsCoolingDown() || (left != null && left <= 0) ? "betsapi 429" : "betsapi budget");
@@ -318,18 +456,25 @@ export async function fetchBetsApi(path: string, token: string, chinese = false,
       noteCall(kind);
       const current = betsApiSingleton();
       if (current.remaining != null) current.remaining = Math.max(0, current.remaining - 1);
-      const res = await fetch(`${HOST}${path}${join}token=${encodeURIComponent(token)}${lang}`, {
-        headers: { "User-Agent": UA, Accept: "application/json" },
-        signal: ctrl.signal,
-        cache: "no-store",
-      });
+      const res = await Promise.race([
+        fetch(`${HOST}${path}${join}token=${encodeURIComponent(token)}${lang}`, {
+          headers: { "User-Agent": UA, Accept: "application/json" },
+          signal: ctrl.signal,
+          cache: "no-store",
+        }),
+        new Promise<Response>((_, reject) => {
+          const abortWait = () => reject(new Error("betsapi timeout"));
+          if (ctrl.signal.aborted) abortWait();
+          else ctrl.signal.addEventListener("abort", abortWait, { once: true });
+        }),
+      ]);
       noteRateLimit(res.headers);
       if (res.status === 429) {
         const failed = betsApiSingleton();
         failed.rateLimitHits += 1;
-        const retry = Number(res.headers.get("retry-after"));
+        const retry = headerNumber(res.headers, "retry-after");
         const resetMs = parseReset(res.headers.get("x-ratelimit-reset"));
-        let until = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : COOLDOWN_MS);
+        let until = Date.now() + (retry != null && retry > 0 ? retry * 1000 : COOLDOWN_MS);
         if (resetMs) until = Math.max(until, resetMs + 1500);
         failed.cooldownUntil = Math.max(failed.cooldownUntil, until);
         failed.remaining = 0;
@@ -337,12 +482,12 @@ export async function fetchBetsApi(path: string, token: string, chinese = false,
         throw new Error("betsapi 429");
       }
       if (!res.ok) throw new Error(`betsapi ${res.status}`);
-      const json = (await res.json()) as Json;
+      const json = await readJson(res, ctrl.signal);
       if (json.success === 0 || json.success === "0") throw new Error("betsapi rejected the request");
       return json;
     } finally {
-      clearTimeout(timer);
-      release();
+      if (timer) clearTimeout(timer);
+      if (holdId) release(holdId);
     }
   })().finally(() => betsApiSingleton().inflight.delete(key));
   state.inflight.set(key, job);
