@@ -1,4 +1,5 @@
 import { mergeMatchEvents } from "./finish";
+import { preserveMatchProgress } from "./live-progress";
 import type { Match, MatchDetail, MatchState } from "./types";
 
 const globalStore = globalThis as typeof globalThis & { __lvyinMatchSnapshots?: Map<string, { match: Match; at: number }> };
@@ -20,8 +21,18 @@ export function rememberMatchSnapshots(matches: Match[]): void {
   const now = Date.now();
   for (const match of matches) {
     if (!match?.id) continue;
-    snapshots.set(match.id, { match, at: now });
-    if (match.betsEventId) snapshots.set(`bf-${match.betsEventId}`, { match, at: now });
+    const previous = snapshots.get(match.id)?.match;
+    const previousReal = (previous?.events || []).some((event) => (event.scoring || event.type === "goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
+    const incomingApprox = !(match.events || []).some((event) => (event.scoring || event.type === "goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
+    const kept = previous
+      && previousReal
+      && (incomingApprox || (previous.events?.length || 0) > (match.events?.length || 0))
+      && (previous.home.score ?? null) === (match.home.score ?? null)
+      && (previous.away.score ?? null) === (match.away.score ?? null)
+      ? { ...match, events: previous.events }
+      : match;
+    snapshots.set(match.id, { match: kept, at: now });
+    if (kept.betsEventId) snapshots.set(`bf-${kept.betsEventId}`, { match: kept, at: now });
   }
   if (snapshots.size > 5000) {
     for (const [id, row] of snapshots) {
@@ -90,6 +101,8 @@ function cupScore(primary: Match, secondary: Match, side: "home" | "away"): numb
 
 export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): MatchDetail {
   if (!snap) return detail;
+  const held = preserveMatchProgress(snap, detail);
+  detail = { ...detail, ...held, commentary: detail.commentary, lineups: detail.lineups, analysis: detail.analysis };
   const detailStopped = isStoppedMatch(detail);
   const state = detailStopped ? detail.state : richerState(detail.state, snap.state);
   const useSnapClock = !detailStopped && state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);

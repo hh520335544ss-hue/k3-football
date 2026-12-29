@@ -50,10 +50,7 @@ export function demoteFutureLive<T extends Match>(match: T, now = Date.now()): T
 export function finishWindowReached(match: Pick<Match, "kickoff" | "minute" | "statusText" | "period">, now = Date.now()): boolean {
   const kick = Date.parse(match.kickoff || "");
   const age = Number.isFinite(kick) ? now - kick : 0;
-  if (age >= 108 * 60_000) return true;
-  const minute = Number.parseInt(String(match.minute || match.statusText || ""), 10);
-  if (Number.isFinite(minute) && minute >= 90 && age >= 100 * 60_000) return true;
-  return (match.period || 0) >= 2 && age >= 108 * 60_000;
+  return age >= 150 * 60_000;
 }
 
 export function closeFinishedMatch<T extends Match>(match: T): T {
@@ -118,10 +115,15 @@ export function demoteZombieMatch<T extends Match>(match: T, today = formatSinga
 }
 
 export function settleOverduePre<T extends Match>(match: T, now = Date.now()): T {
-  if (match.state !== "pre") return match;
+  if (match.state === "in" || match.state === "post") return match;
+  if (match.home.score != null || match.away.score != null) return match;
   const kick = Date.parse(match.kickoff || "");
-  if (!Number.isFinite(kick) || now - kick < 25 * 60_000) return match;
-  return { ...match, state: "other", statusText: "待定", minute: "" };
+  if (!Number.isFinite(kick) || now - kick < 30 * 60_000) return match;
+  if (match.state !== "pre" && match.state !== "other") return match;
+  if (match.state === "other" && /取消|延期|腰斩|中断|暂停/.test(match.statusText || "") && match.statusText !== "待定" && match.statusText !== "延期/待确认") {
+    return match;
+  }
+  return { ...match, state: "other", statusText: "延期/待确认", minute: "" };
 }
 
 function matchHasMarket(match: Match): boolean {
@@ -170,7 +172,7 @@ export function isPendingFixture(match: Pick<Match, "state" | "statusText">): bo
 
 function kickoffAlreadyPassed(match: Match, now = Date.now()): boolean {
   const kick = Date.parse(match.kickoff || "");
-  return Number.isFinite(kick) && now - kick > 6 * HOUR_MS;
+  return Number.isFinite(kick) && now - kick > 3 * HOUR_MS;
 }
 
 export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.now()): T[] {
@@ -193,6 +195,7 @@ export function guardFootballBoard<T extends Match>(matches: T[], date: string, 
     const guarded = settleOverduePre(demoteFutureLive(demoteZombieMatch(match, today) || match), Date.now());
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
+    if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;
     next.push(guarded);
   }
   return hideConflictingGhosts(next);

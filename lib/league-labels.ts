@@ -36,6 +36,8 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/oman\s*(?:professional\s*)?league|阿曼职业联|阿曼联|阿曼赛|阿曼超/i, "阿曼超"],
   [/iraq\s*premier\s*league|伊拉克足球超级联赛|伊拉克超/i, "伊拉克超"],
   [/england\s*league\s*1|england\s*league\s*one|英格兰.*league\s*one|英甲/i, "英甲"],
+  [/england\s*league\s*two|england\s*league\s*2|英格兰乙|英乙/i, "英乙"],
+  [/(?:uae|united arab emirates)\s*u-?19|uaeu19|阿联酋u19|uae u19 league/i, "阿联酋U19联赛"],
   [/saudi(?:\s*arabia)?\s*division\s*1|saudidivision1|沙特阿拉伯甲|沙特甲/i, "沙特甲"],
   [/hong\s*kong\s*u-?22|hongkongu22|香港U22联|港U22|香港U22/i, "香港U22"],
   [/malawi\s*(?:super\s*)?league\s*women|malawileaguewomen|马拉维超女足|马拉维女足/i, "马拉维女足"],

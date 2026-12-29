@@ -846,14 +846,17 @@ function flattenStages(payload: Json, sport: SportId): Match[] {
 }
 
 function overlayLiveScore(base: Match, live: Match): Match {
+  const liveExit = live.state === "post" || /取消|延期|腰斩|中断/.test(live.statusText || "");
+  const keepBaseLive = base.state === "in" && live.state !== "in" && !liveExit;
+  const state = keepBaseLive ? "in" : live.state;
   return {
     ...base,
-    state: live.state,
-    minute: live.minute || base.minute,
-    statusText: live.statusText || base.statusText,
+    state,
+    minute: keepBaseLive ? (base.minute || live.minute) : (live.minute || base.minute),
+    statusText: keepBaseLive ? (base.statusText || live.statusText) : (live.statusText || base.statusText),
     clockSeconds: live.clockSeconds ?? base.clockSeconds,
     clockSyncedAt: live.clockSyncedAt ?? base.clockSyncedAt,
-    timerRunning: live.timerRunning ?? base.timerRunning,
+    timerRunning: keepBaseLive ? (base.timerRunning ?? live.timerRunning) : (live.timerRunning ?? base.timerRunning),
     period: live.period || base.period,
     htHome: live.htHome ?? base.htHome,
     htAway: live.htAway ?? base.htAway,

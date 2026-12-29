@@ -54,7 +54,8 @@ async function publishLiveSnapshot(): Promise<void> {
   if (!current?.matches?.length) return;
   const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
   const overlaid = await overlayTodayLive(current, betsToken, date);
-  if (liveSignature(overlaid.matches) === liveSignature(current.matches) && overlaid.matches.length === current.matches.length) return;
+  const clockSignature = (matches: Match[]) => matches.filter((match) => match.state === "in").map((match) => `${match.id}:${match.minute}:${match.clockSyncedAt || 0}`).join("|");
+  if (liveSignature(overlaid.matches) === liveSignature(current.matches) && clockSignature(overlaid.matches) === clockSignature(current.matches) && overlaid.matches.length === current.matches.length) return;
   commitBoardSnapshot(key, {
     ...overlaid,
     generatedAt: new Date().toISOString(),

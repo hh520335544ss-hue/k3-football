@@ -12,7 +12,9 @@ import { ShortcutArt, TeamCrest } from "@/components/SportArt";
 import { HeaderGlyph } from "@/components/SportIcons";
 import { APP_NAME } from "@/lib/version";
 import { depthTiltHandlers } from "@/components/DepthTilt";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
+import { lastGoalText } from "@/lib/goal-fallback";
 
 function pickHomeFeatured(matches: Match[], footballChannel: boolean): Match | null {
   if (footballChannel || matches.length === 0) return pickFeaturedMatch(matches);
@@ -171,6 +173,7 @@ export function HomeTab({
   const [starFilter, setStarFilter] = useState<StarFilter>("all");
   const [starChip, setStarChip] = useState("");
   const [headlineOpen, setHeadlineOpen] = useState(false);
+  const clock = useSyncExternalStore(subscribeLiveClock, getLiveClock, getLiveClock);
   const pendingFeed = feedMatches.filter((match) => isPendingFixture(match));
   const activeFeed = feedMatches.filter((match) => !isPendingFixture(match));
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -441,7 +444,7 @@ export function HomeTab({
                     {pinStars && stars.includes(match.id) ? <i className="pin-tag">置顶</i> : null}
                   </span>
                   <span className="feed-top-side">
-                    <em className={match.state === "in" ? "live" : ""}>{hotLabels.get(match.id) ? `${hotLabels.get(match.id)} · ` : ""}{sportChannel ? scheduleText(match) : match.state === "in" ? match.statusText || match.minute : match.state === "post" ? finishBadge(match) : match.kickoffTime}</em>
+                    <em className={match.state === "in" ? "live" : ""}>{hotLabels.get(match.id) ? `${hotLabels.get(match.id)} · ` : ""}{sportChannel ? scheduleText(match) : match.state === "in" ? (liveMinuteLabel(match, match.clockSyncedAt || undefined, clock) || match.statusText || match.minute) : match.state === "post" ? finishBadge(match) : match.kickoffTime}</em>
                     <button type="button" className={`feed-star ${stars.includes(match.id) ? "on" : ""}`} aria-label={stars.includes(match.id) ? "取消置顶关注" : "置顶关注"} onClick={(e) => { e.stopPropagation(); onStar?.(match.id); }}>{stars.includes(match.id) ? "★" : "☆"}</button>
                   </span>
                 </div>
@@ -457,6 +460,7 @@ export function HomeTab({
                   {finishSubline(match) ? <> · <span className="finish-subline">{finishSubline(match)}</span></> : null}
                   {match.state === "in" && listMarketText(match) ? ` · ${listMarketText(match)}` : match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
                   {(!match.sport || match.sport === "football") && bothScored(match) ? " · 双方进球" : ""}
+                  {match.state === "in" && lastGoalText(match) ? ` · ${lastGoalText(match)}` : ""}
                 </div>
               </div>
             ))}

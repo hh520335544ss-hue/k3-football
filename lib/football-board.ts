@@ -8,12 +8,14 @@ import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
-import { rememberMatchSnapshots } from "./match-snapshot";
+import { peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
 import { formatSingaporeDate } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
 import { localizeMatchNames } from "./zh-names";
+import { retainTrustedLive } from "./live-progress";
+import { attachBoardGoals } from "./goal-fallback";
 
 async function finishFootball(matches: Match[], tab: string) {
   const scoped = tab === "live"
@@ -85,12 +87,14 @@ export async function loadAutoFootballBoard(options: {
   const includeLive = dateParam === today;
   const betsPromise = betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]);
   const liveScorePromise = loadLiveScoreBoard("soccer", dateParam, includeLive).then((rows) => {
-    if (rows.length) freeBoards.liveScore = rows;
-    return rows;
+    const kept = retainTrustedLive(rows, freeBoards.liveScore);
+    if (kept.length) freeBoards.liveScore = kept;
+    return kept;
   });
   const espnPromise = loadScoreboard(dateParam, includeLive).then((board) => {
-    if (board.matches.length) freeBoards.espn = board.matches;
-    return board;
+    const kept = retainTrustedLive(board.matches, freeBoards.espn);
+    if (kept.length) freeBoards.espn = kept;
+    return { ...board, matches: kept };
   });
   const freeBudgetMs = betsToken ? 6_000 : 12_000;
   const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
@@ -125,12 +129,12 @@ export async function loadAutoFootballBoard(options: {
   const withCachedBooks = betsToken ? applyCachedPrematchBooks(withMarkets, betsToken) : withMarkets;
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withCachedBooks, betsToken) : withCachedBooks;
   const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
-  const overlaid = guarded;
+  const overlaid = attachBoardGoals(guarded, guarded.map((match) => peekMatchSnapshot(match.id)));
   scheduleMarketBackfill(overlaid, betsToken);
   rememberMatchIds(overlaid);
   rememberMatchIds(localized);
-  rememberMatchSnapshots(overlaid);
   rememberMatchSnapshots(localized);
+  rememberMatchSnapshots(overlaid);
   const warning = [
     betsStale ? "足球实时源暂时不可用，已保留上一份赛程，仅更新能对上的比分" : "",
     betsToken && !betsMatches.length && (betsResult.status === "rejected" || betsCoolingDown()) ? "足球实时源暂时不可用，已回退公开赛程" : "",

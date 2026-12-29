@@ -111,8 +111,9 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
       changed = true;
     }
   }
+  matches = matches.map((match) => settleLiveMatch(match));
   if (changed && (matches.length !== payload.matches.length || liveBoardSignature(matches) !== before || missing.length > 0)) {
-    matches = guardFootballBoard(collapseBetsFixtures(matches.map((match) => settleLiveMatch(match))), date);
+    matches = guardFootballBoard(collapseBetsFixtures(matches), date);
   }
   return {
     ...payload,

@@ -1,0 +1,94 @@
+import { aliasTeamsMatch } from "./fixture-alias";
+import { parseFootballMinute } from "./football-clock";
+import type { Match, MatchState } from "./types";
+
+const LIVE_HOLD_MS = 150 * 60_000;
+
+const STATE_RANK: Record<MatchState, number> = { other: 0, pre: 1, in: 2, post: 3 };
+
+export function isExplicitExit(match: Pick<Match, "state" | "statusText">): boolean {
+  if (match.state === "post") return true;
+  return /取消|延期|腰斩|中断/.test(match.statusText || "");
+}
+
+export function liveHoldActive(match: Pick<Match, "kickoff" | "state">, now = Date.now()): boolean {
+  if (match.state !== "in") return false;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick)) return true;
+  return now - kick <= LIVE_HOLD_MS;
+}
+
+function sameHeldFixture(left: Match, right: Match): boolean {
+  if (left.id && left.id === right.id) return true;
+  if (left.betsEventId && (left.betsEventId === right.betsEventId || right.id === `bf-${left.betsEventId}`)) return true;
+  if (right.betsEventId && left.id === `bf-${right.betsEventId}`) return true;
+  const kickA = Date.parse(left.kickoff || "");
+  const kickB = Date.parse(right.kickoff || "");
+  if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 20 * 60_000) return false;
+  const names = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
+  const sideHit = (a: Match, b: Match, side: "home" | "away") => names(a, side).some((name) => names(b, side).some((other) => aliasTeamsMatch(name, other) || name === other));
+  return sideHit(left, right, "home") && sideHit(left, right, "away");
+}
+
+function keptScore(next: number | null | undefined, previous: number | null | undefined): number | null {
+  return next ?? previous ?? null;
+}
+
+export function preserveMatchProgress<T extends Match>(previous: T | null | undefined, incoming: T): T {
+  if (!previous) return incoming;
+  const exit = isExplicitExit(incoming);
+  const keepLive = previous.state === "in" && incoming.state !== "in" && incoming.state !== "post" && !exit && liveHoldActive(previous);
+  const keepPost = previous.state === "post" && incoming.state !== "post" && !exit;
+  const state = keepLive ? "in" : keepPost ? "post" : incoming.state;
+  const minuteRank = (match: Match) => {
+    const parsed = parseFootballMinute((match.minute || match.statusText || "").replace(/'/g, ""));
+    return parsed ? parsed.base * 100 + parsed.extra : -1;
+  };
+  const rewindClock = previous.state === "in" && incoming.state === "in" && minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0;
+  const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
+  return {
+    ...incoming,
+    state,
+    statusText: keepLive || rewindClock ? (previous.statusText || incoming.statusText) : incoming.statusText,
+    minute: keepLive || usePreviousClock ? (previous.minute || incoming.minute) : incoming.minute,
+    clockSeconds: keepLive || rewindClock ? (previous.clockSeconds ?? incoming.clockSeconds) : incoming.clockSeconds,
+    clockSyncedAt: keepLive || rewindClock ? (previous.clockSyncedAt ?? incoming.clockSyncedAt) : incoming.clockSyncedAt,
+    timerRunning: keepLive || rewindClock ? (previous.timerRunning ?? incoming.timerRunning) : incoming.timerRunning,
+    period: keepLive || rewindClock ? (previous.period || incoming.period) : incoming.period,
+    htHome: incoming.htHome ?? previous.htHome,
+    htAway: incoming.htAway ?? previous.htAway,
+    home: {
+      ...incoming.home,
+      score: keptScore(incoming.home.score, previous.home.score),
+      logo: incoming.home.logo || previous.home.logo,
+    },
+    away: {
+      ...incoming.away,
+      score: keptScore(incoming.away.score, previous.away.score),
+      logo: incoming.away.logo || previous.away.logo,
+    },
+    events: incoming.events?.length ? incoming.events : previous.events,
+    betsEventId: incoming.betsEventId || previous.betsEventId,
+  };
+}
+
+export function retainTrustedLive<T extends Match>(next: T[], previous: T[], now = Date.now()): T[] {
+  if (!previous.length) return next;
+  const merged = next.map((match) => {
+    const prev = previous.find((item) => sameHeldFixture(item, match));
+    return prev ? preserveMatchProgress(prev, match) : match;
+  });
+  for (const prev of previous) {
+    if (prev.state !== "in" || !liveHoldActive(prev, now)) continue;
+    const hit = merged.find((item) => sameHeldFixture(item, prev));
+    if (hit) continue;
+    const finished = next.find((item) => sameHeldFixture(item, prev) && (item.state === "post" || isExplicitExit(item)));
+    if (finished) continue;
+    merged.push(prev);
+  }
+  return merged;
+}
+
+export function stateAdvanced(previous: MatchState, incoming: MatchState): boolean {
+  return STATE_RANK[incoming] >= STATE_RANK[previous];
+}

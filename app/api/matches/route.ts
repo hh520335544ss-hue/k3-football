@@ -50,7 +50,7 @@ function snapshotResponse(request: Request, key: string, started: number, date: 
   refreshHostedSnapshot(date, key, bytes.fetchedAt);
   const acceptsGzip = (request.headers.get("accept-encoding") || "").includes("gzip");
   const totalMs = Date.now() - started;
-  console.info(`[matches] snapshot peek=${peekMs}ms total=${totalMs}ms gzip=${acceptsGzip ? 1 : 0} bytes=${bytes.json.length} age=${stampAgeMs(bytes.fetchedAt)}ms generated=${bytes.generatedAt}`);
+  console.info(`[matches] snapshot peek=${peekMs}ms total=${totalMs}ms gzip=${acceptsGzip ? 1 : 0} bytes=${bytes.json.length} date=${bytes.date || date} age=${stampAgeMs(bytes.generatedAt || bytes.fetchedAt)}ms fetchedAge=${stampAgeMs(bytes.fetchedAt)}ms generated=${bytes.generatedAt}`);
   return new Response(bytes.json, {
     status: 200,
     headers: {

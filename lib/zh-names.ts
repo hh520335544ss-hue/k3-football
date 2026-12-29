@@ -532,6 +532,31 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "el harrach": "哈拉奇",
   "alexandria petroleum": "亚历山大石油",
   "alex petroleum": "亚历山大石油",
+  "mc el bayadh": "贝伊德",
+  "es mostaganem": "穆斯塔加奈姆",
+  "as khroub": "赫鲁布",
+  "jsm skikda": "斯基克达",
+  "nrb beni oulbene": "贝尼乌尔本",
+  "mo constantine": "君士坦丁",
+  "js djijel": "吉杰勒",
+  "jrb taghit": "塔吉特",
+  "js azazga": "阿扎兹加",
+  "bul fc": "BUL",
+  "updf fc": "UPDF",
+  "ain scc b u19": "艾因B U19",
+  "ain scc b": "艾因B",
+  "ras al khaimah": "哈伊马角",
+  hatta: "哈塔",
+  "as douanes": "海关",
+  "js el biar": "比亚尔",
+  "al萨法": "萨法",
+  "al safa": "萨法",
+  "塔伊夫weg": "塔伊夫",
+  "taif weg": "塔伊夫",
+  "grimsby town": "格林斯比",
+  grimsby: "格林斯比",
+  "oldham athletic": "奥尔德汉姆",
+  oldham: "奥尔德汉姆",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -735,6 +760,8 @@ function keepRequestedClubSuffix(nameZh: string, english: string): string {
 function tidyChinese(value: string): string {
   const next = stripClubSuffix(toSimplifiedZh(value))
     .replace(/(\d+)\s*岁以下/g, "U$1")
+    .replace(/19岁以下/g, "U19")
+    .replace(/20岁以下/g, "U20")
     .replace(/\(女\)|女子/g, "女足")
     .replace(/奧/g, "奥")
     .replace(/亞/g, "亚")
@@ -1042,6 +1069,8 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
 export function shortenLeagueZh(name: string): string {
   const tidy = name
     .replace(/(\d+)\s*岁以下/g, "U$1")
+    .replace(/19岁以下/g, "U19")
+    .replace(/20岁以下/g, "U20")
     .replace(/超级杯|超級盃/g, "超级杯")
     .replace(/超级联赛/g, "超")
     .replace(/超级(?!杯)/g, "超")

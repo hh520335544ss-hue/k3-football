@@ -70,7 +70,7 @@ import { activateTelegramSession, alertHaptic, setTelegramBackButton, syncTelegr
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import { applyLiveTicks, mergeTickBatch, tickMatches } from "@/lib/live-ticks";
 import { closeDroppedLiveMatches } from "@/lib/live-guard";
-import { ensureGoalEvents } from "@/lib/goal-fallback";
+import { ensureGoalEvents, lastGoalText } from "@/lib/goal-fallback";
 import { boardCacheKey, readBoard, readHomeBoard, readMatchDetail, readMatchSnapshot, rememberBoard, rememberDetail, rememberHomeBoard, rememberMatch, rememberMatches } from "@/lib/match-cache";
 import { useProgressiveCount } from "@/lib/progressive";
 
@@ -2679,6 +2679,7 @@ const MatchRow = memo(function MatchRow({
           {cupLine ? <span className="finish-subline">{cupLine}</span> : null}
           {cupLine && meta ? "   " : null}
           {meta}
+          {match.state === "in" && lastGoalText(match) ? <span className="last-goal"> · {lastGoalText(match)}</span> : null}
         </div>
         {oddsView ? (
           <button

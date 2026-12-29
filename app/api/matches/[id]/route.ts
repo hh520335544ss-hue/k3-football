@@ -25,6 +25,7 @@ import { applyLiveTicks } from "@/lib/live-ticks";
 import { closeZombieMatch } from "@/lib/live-guard";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
+import { settleLiveMatch } from "@/lib/bets-football";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -79,7 +80,7 @@ async function overlayDetailClock(match: MatchDetail, token: string): Promise<Ma
     const snapshot = await getLiveFast(token);
     const [next] = applyLiveTicks([match], snapshot.ticks);
     const merged = next ? { ...match, ...next } : match;
-    return closeZombieMatch(merged);
+    return closeZombieMatch(settleLiveMatch(merged) as MatchDetail);
   } catch {
     return match;
   }

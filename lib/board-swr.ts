@@ -6,6 +6,9 @@ import { BOARD_MAX_AGE_MS, stampAgeMs } from "./live-fresh";
 import { rememberMatchSnapshots } from "./match-snapshot";
 import { rememberMatchIds } from "./paid-access";
 import type { Match, ScoreboardPayload } from "./types";
+import { retainTrustedLive } from "./live-progress";
+import { attachBoardGoals } from "./goal-fallback";
+import { peekMatchSnapshot } from "./match-snapshot";
 
 interface Slot {
   value: ScoreboardPayload;
@@ -24,6 +27,7 @@ export interface BoardBytes {
   gzip: Buffer;
   fetchedAt: string;
   generatedAt: string;
+  date?: string;
 }
 
 const globalBoard = globalThis as typeof globalThis & {
@@ -80,11 +84,19 @@ function remember(key: string, value: ScoreboardPayload): void {
   // 公开赛程不能盖掉已经写好的 BetsAPI 盘。额度耗尽时也要继续用最后一份实时源快照。
   if (previous?.value?.matches?.length && previous.value.source === "betsapi" && value.source !== "betsapi") return;
   if (previous?.value?.matches?.length && sourceRank(value) < sourceRank(previous.value) && stampAgeMs(previous.value.fetchedAt) < 180_000) return;
-  const stamped = value.matches?.length ? { ...value, generatedAt: value.generatedAt || new Date().toISOString() } : value;
+  const retainedBase = value.matches?.length && previous?.value?.matches?.length && key.startsWith("football|")
+    ? retainTrustedLive(value.matches, previous.value.matches)
+    : value.matches;
+  const retained = retainedBase?.length
+    ? attachBoardGoals(retainedBase, retainedBase.map((match) => peekMatchSnapshot(match.id)))
+    : retainedBase;
+  const stamped = value.matches?.length
+    ? { ...value, matches: retained, liveCount: retained.filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }
+    : value;
   const encoded = stamped.matches?.length ? encodeBoard(stamped) : {};
-  if (value.matches?.length) {
-    rememberMatchIds(value.matches);
-    rememberMatchSnapshots(value.matches);
+  if (stamped.matches?.length) {
+    rememberMatchIds(stamped.matches);
+    rememberMatchSnapshots(stamped.matches);
   }
   store.delete(key);
   store.set(key, {
@@ -275,7 +287,7 @@ export function peekBoardBytes(key: string): BoardBytes | null {
     hit.encodedStale = encoded.encodedStale;
   }
   if (!hit.json || !hit.gzip) return null;
-  return { json: hit.json, gzip: hit.gzip, fetchedAt: hit.value.fetchedAt, generatedAt };
+  return { json: hit.json, gzip: hit.gzip, fetchedAt: hit.value.fetchedAt, generatedAt, date: hit.value.date };
 }
 
 export function peekBoardPayload(key: string): ScoreboardPayload | null {

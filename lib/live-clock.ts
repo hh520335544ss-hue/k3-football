@@ -79,7 +79,7 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
     const advanced = Math.floor(seconds / 60);
     if (extra > 0 || base === 45 || base === 90) extra += advanced;
     else base += advanced;
-    const clamped = clampFootballMinute(base, extra, match.period || (base > 45 ? 2 : 1));
+    const clamped = clampFootballMinute(base, extra, match.period || (base > 45 || extra > 0 ? 2 : 1));
     base = clamped.base;
     extra = clamped.extra;
   }
