@@ -303,6 +303,13 @@ function canonicalFootballLeague(leagueName: string, cc = ""): string {
   return "";
 }
 
+export function betsLeagueZh(leagueName: string, chinese = "", cc = ""): string {
+  const label = footballLeagueZh(leagueName, chinese, cc).trim();
+  if (/[\u4e00-\u9fff]/.test(label) && label !== "足球" && label !== "联赛") return label;
+  if (/[\u4e00-\u9fff]/.test(chinese)) return chinese;
+  return "近期赛事";
+}
+
 function footballLeagueZh(leagueName: string, chinese = "", cc = ""): string {
   const continental = championsLeagueZh(`${leagueName} ${chinese} ${cc}`);
   if (continental) return continental;

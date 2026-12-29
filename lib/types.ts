@@ -192,6 +192,8 @@ export interface HistoryMatch {
   htHome?: number | null;
   htAway?: number | null;
   result?: "胜" | "平" | "负";
+  handicap?: number | null;
+  overUnder?: number | null;
 }
 
 export interface TeamForm {

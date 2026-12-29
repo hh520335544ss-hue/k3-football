@@ -1978,7 +1978,22 @@ img { display: block; }
 .form-side { background: var(--strip); border-radius: 10px; padding: 8px; min-width: 0; }
 .form-side strong { display: block; font-size: 12px; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .form-capsules { display: flex; flex-wrap: wrap; gap: 4px; }
-.form-blocks { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.form-blocks, .form-dots { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; }
+.form-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+  color: #fff;
+}
+.form-dot.w { background: var(--red); }
+.form-dot.d { background: var(--blue); }
+.form-dot.l { background: var(--green); }
 .form-block {
   width: 22px;
   height: 22px;
@@ -2084,15 +2099,20 @@ img { display: block; }
 .h2h-metrics b { font-size: 12px; line-height: 1.3; }
 .h2h-row {
   display: grid;
-  grid-template-columns: 42px 52px minmax(0, 1fr) 22px;
-  gap: 6px;
+  grid-template-columns: 78px minmax(0, 1fr) 22px;
+  grid-template-areas:
+    "date league badge"
+    "score score badge";
+  gap: 2px 6px;
   align-items: center;
   margin: 0;
   font-size: 12px;
   color: var(--muted);
 }
-.h2h-row b { color: var(--text); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.h2h-row .pill { margin-left: 0; }
+.h2h-date { grid-area: date; font-variant-numeric: tabular-nums; }
+.h2h-league { grid-area: league; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h2h-row b { grid-area: score; color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
+.h2h-row .pill { grid-area: badge; margin-left: 0; }
 .compare-stack { display: grid; gap: 6px; }
 .compare-bar { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
 .compare-bar span:last-child { text-align: right; }
@@ -4840,9 +4860,12 @@ button.tl-row {
 .speed-scan .event-feed { padding: 0; }
 @media (max-width: 390px) {
   .last6-grid { grid-template-columns: 1fr 1fr; }
+  .form-compare { grid-template-columns: 1fr; }
   .standings-compare-head b,
   .standings-compare-row strong { font-size: 12px; }
   .h2h-share { font-size: 11px; }
+  .h2h-metrics { grid-template-columns: 1fr 1fr 1fr; }
+  .analysis-board { overflow-x: hidden; }
   .live-watch-chip { flex-basis: 132px; width: 132px; max-width: 132px; }
   .score-float .pitch-center { min-width: 84px; }
 }

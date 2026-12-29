@@ -14,6 +14,11 @@ const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const TABLE_TTL_MS = 30 * 60_000;
 const STAGE_TTL_MS = 10 * 60_000;
 const ANALYSIS_TTL_MS = 10 * 60_000;
+const ANALYSIS_PRE_TTL_MS = 60 * 60_000;
+
+function analysisTtl(state: string | undefined): number {
+  return state === "pre" ? ANALYSIS_PRE_TTL_MS : ANALYSIS_TTL_MS;
+}
 
 type Json = Record<string, unknown>;
 
@@ -79,6 +84,33 @@ function namesMatch(a: string, b: string): boolean {
   if (!left || !right) return false;
   if (left === right) return true;
   return left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left));
+}
+
+function strictNamesMatch(a: string, b: string): boolean {
+  const left = norm(a);
+  const right = norm(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length <= right.length ? right : left;
+  if (shorter.length < 4 || !longer.includes(shorter)) return false;
+  const extra = longer.startsWith(shorter) ? longer.slice(shorter.length) : longer.endsWith(shorter) ? longer.slice(0, longer.length - shorter.length) : "";
+  return /^(fc|sc|cf|afc|fk|sk|club|the)+$/.test(extra);
+}
+
+export function sameHistoryClub(
+  left: { id?: string; name?: string; nameZh?: string },
+  right: { id?: string; name?: string; nameZh?: string },
+): boolean {
+  if (left.id && right.id && left.id === right.id) return true;
+  const leftEn = left.name || "";
+  const rightEn = right.name || "";
+  if (/[a-z]/i.test(leftEn) && /[a-z]/i.test(rightEn)) {
+    return strictNamesMatch(leftEn, rightEn) || strictNamesMatch(teamNameZh(leftEn), teamNameZh(rightEn));
+  }
+  const leftNames = [left.nameZh || "", left.name || "", teamNameZh(left.name || ""), teamNameZh(left.nameZh || "")].filter(Boolean);
+  const rightNames = [right.nameZh || "", right.name || "", teamNameZh(right.name || ""), teamNameZh(right.nameZh || "")].filter(Boolean);
+  return leftNames.some((name) => rightNames.some((other) => strictNamesMatch(name, other)));
 }
 
 function teamNames(team: { id?: string; name?: string; nameZh?: string }): string[] {
@@ -199,8 +231,11 @@ function competitionZh(raw: string): string {
   if (/champions league|欧冠/i.test(text)) return "欧冠";
   if (/europa league|欧联/i.test(text)) return "欧联";
   const tag = shortLeagueTag(text, text);
-  if (tag && tag !== "联赛") return tag;
-  return /[\u4e00-\u9fff]/.test(text) ? text : text.replace(/^\d{4}-\d{2}\s+/, "");
+  if (tag && tag !== "联赛" && /[\u4e00-\u9fff]/.test(tag)) return tag;
+  if (/[\u4e00-\u9fff]/.test(text)) return text;
+  const named = leagueNameZh("", text, "football");
+  if (named && /[\u4e00-\u9fff]/.test(named) && named !== "足球") return named;
+  return "近期赛事";
 }
 
 function parseStageEvents(payload: Json | null, competition: string): StageEvent[] {
@@ -264,44 +299,51 @@ function previousSlugs(scd: string, year: number): string[] {
 }
 
 function involves(event: StageEvent, team: Match["home"]): boolean {
-  return sameClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, team)
-    || sameClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, team);
+  return sameHistoryClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, team)
+    || sameHistoryClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, team);
 }
 
 function isMeeting(event: StageEvent, home: Match["home"], away: Match["away"]): boolean {
-  const homeHit = sameClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, home)
-    || sameClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, home);
-  const awayHit = sameClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, away)
-    || sameClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, away);
+  const homeHit = sameHistoryClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, home)
+    || sameHistoryClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, home);
+  const awayHit = sameHistoryClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, away)
+    || sameHistoryClub({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, away);
   return homeHit && awayHit;
 }
 
-function toHistory(event: StageEvent, perspective?: Match["home"]): HistoryMatch {
+function currentName(eventSide: { id: string; name: string; nameZh: string }, match?: Match): string {
+  if (!match) return eventSide.nameZh;
+  if (sameHistoryClub({ id: eventSide.id, name: eventSide.name, nameZh: eventSide.nameZh }, match.home)) return match.home.nameZh;
+  if (sameHistoryClub({ id: eventSide.id, name: eventSide.name, nameZh: eventSide.nameZh }, match.away)) return match.away.nameZh;
+  return eventSide.nameZh;
+}
+
+function toHistory(event: StageEvent, perspective?: Match["home"], match?: Match): HistoryMatch {
   const row: HistoryMatch = {
     date: event.date,
     competition: event.competition,
-    homeZh: event.homeZh,
-    awayZh: event.awayZh,
+    homeZh: currentName({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, match),
+    awayZh: currentName({ id: event.awayId, name: event.awayName, nameZh: event.awayZh }, match),
     homeScore: event.homeScore,
     awayScore: event.awayScore,
     htHome: event.htHome,
     htAway: event.htAway,
   };
   if (!perspective) return row;
-  const isHome = sameClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, perspective);
+  const isHome = sameHistoryClub({ id: event.homeId, name: event.homeName, nameZh: event.homeZh }, perspective);
   const scored = isHome ? event.homeScore : event.awayScore;
   const conceded = isHome ? event.awayScore : event.homeScore;
   row.result = scored > conceded ? "胜" : scored < conceded ? "负" : "平";
   return row;
 }
 
-function formFrom(events: StageEvent[], team: Match["home"], currentEid: string): TeamForm | null {
+function formFrom(events: StageEvent[], team: Match["home"], currentEid: string, match?: Match): TeamForm | null {
   const recent = events
     .filter((event) => event.eid !== currentEid && involves(event, team))
     .sort((a, b) => `${b.sortDate}${b.eid}`.localeCompare(`${a.sortDate}${a.eid}`))
     .slice(0, 10);
   if (!recent.length) return null;
-  const matches = recent.map((event) => toHistory(event, team));
+  const matches = recent.map((event) => toHistory(event, team, match));
   const results = matches.map((row) => row.result || "平");
   return {
     nameZh: team.nameZh,
@@ -384,7 +426,7 @@ function h2hFrom(events: StageEvent[], match: Match, currentEid: string): Histor
     const key = `${event.sortDate}:${event.homeZh}:${event.awayZh}:${event.homeScore}-${event.awayScore}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ ...toHistory(event), sortDate: event.sortDate });
+    rows.push({ ...toHistory(event, undefined, match), sortDate: event.sortDate });
   }
   return rows.sort((a, b) => b.sortDate.localeCompare(a.sortDate)).slice(0, 10).map(({ sortDate: _sortDate, ...row }) => row);
 }
@@ -637,9 +679,25 @@ async function resolveAnalysisMatch(match: Match): Promise<Match> {
   }
 }
 
+export function mergeBetsHistory(match: Match, analysis: MatchAnalysis | null, history: { h2h: HistoryMatch[]; formHome: TeamForm | null; formAway: TeamForm | null } | null): MatchAnalysis | null {
+  if (!history) return analysis;
+  const base = analysis || { standings: null, h2h: [], h2hSummary: null, formHome: null, formAway: null };
+  const h2h = history.h2h.length ? history.h2h : base.h2h;
+  const formHome = history.formHome?.matches.length ? history.formHome : base.formHome;
+  const formAway = history.formAway?.matches.length ? history.formAway : base.formAway;
+  return {
+    standings: base.standings,
+    h2h,
+    h2hSummary: summarizeH2h(h2h, match),
+    formHome,
+    formAway,
+  };
+}
+
 export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<MatchAnalysis> {
+  const historyPromise = betsToken ? loadBetsHistory(match, betsToken) : Promise.resolve(null);
   const source = await resolveAnalysisMatch(match);
-  const cacheKey = `analysis:v7:${source.id}:${source.home.id}:${source.away.id}:${betsToken ? "paid" : "free"}`;
+  const cacheKey = `analysis:v8:${match.id}:${match.betsEventId || ""}:${source.home.id}:${source.away.id}:${betsToken ? "paid" : "free"}`;
   const cached = cacheGet<MatchAnalysis>(cacheKey);
   if (cached) return cached;
 
@@ -675,8 +733,8 @@ export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<M
   }
 
   const needHistory = h2hFrom(events, match, currentEid).length < 2
-    || (formFrom(events, match.home, currentEid)?.matches.length || 0) < 10
-    || (formFrom(events, match.away, currentEid)?.matches.length || 0) < 10;
+    || (formFrom(events, match.home, currentEid, match)?.matches.length || 0) < 10
+    || (formFrom(events, match.away, currentEid, match)?.matches.length || 0) < 10;
   if (needHistory && ccd && scd) {
     const slugs = [
       ...(domestic ? previousSlugs(domestic.scd, year) : []),
@@ -718,8 +776,8 @@ export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<M
     : Promise.resolve(standings);
   const [summary, standingHit] = await Promise.all([summaryPromise, standingsPromise, halfPromise]);
   let h2h = h2hFrom(events, match, currentEid);
-  let formHome = formFrom(events, match.home, currentEid);
-  let formAway = formFrom(events, match.away, currentEid);
+  let formHome = formFrom(events, match.home, currentEid, match);
+  let formAway = formFrom(events, match.away, currentEid, match);
   if (summary) {
     const espnMeetings = espnH2h(summary, match);
     if (espnMeetings.length > h2h.length) h2h = espnMeetings;
@@ -728,27 +786,25 @@ export async function loadMatchAnalysis(match: Match, betsToken = ""): Promise<M
     if ((espnRecent.away?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = espnRecent.away;
   }
   if (!standings && standingHit) standings = standingHit;
-  const betsDetail = Boolean(match.id.startsWith("bf-") || match.betsEventId);
-  if (betsToken && (betsDetail || h2h.length < 2 || (formHome?.matches.length || 0) < 5 || (formAway?.matches.length || 0) < 5)) {
-    const betsHistory = await loadBetsHistory(match, betsToken);
-    if (betsHistory) {
-      if (betsHistory.h2h.length > h2h.length) h2h = betsHistory.h2h;
-      if ((betsHistory.formHome?.matches.length || 0) > (formHome?.matches.length || 0)) formHome = betsHistory.formHome;
-      if ((betsHistory.formAway?.matches.length || 0) > (formAway?.matches.length || 0)) formAway = betsHistory.formAway;
-    }
-  }
-
-  const analysis: MatchAnalysis = {
+  const betsHistory = await historyPromise;
+  const merged = mergeBetsHistory(match, {
+    standings,
+    h2h,
+    h2hSummary: summarizeH2h(h2h, match),
+    formHome,
+    formAway,
+  }, betsHistory);
+  const analysis: MatchAnalysis = merged || {
     standings,
     h2h,
     h2hSummary: summarizeH2h(h2h, match),
     formHome,
     formAway,
   };
-  const thin = !h2h.length && !(formHome?.matches.length) && !(formAway?.matches.length);
+  const thin = !analysis.h2h.length && !(analysis.formHome?.matches.length) && !(analysis.formAway?.matches.length);
   const stageMissing = /^ls-\d+$/.test(match.id) && (!ccd || !scd || Boolean(currentStage.failed));
-  if (thin && stageMissing) throw new Error("analysis stage unavailable");
-  if (!thin || events.length) cacheSet(cacheKey, analysis, ANALYSIS_TTL_MS);
+  if (thin && stageMissing && !betsHistory) throw new Error("analysis stage unavailable");
+  if (!thin) cacheSet(cacheKey, analysis, analysisTtl(match.state));
   return analysis;
 }
 

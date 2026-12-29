@@ -79,11 +79,19 @@ async function main() {
   const state = betsApiSingleton();
   state.active = 2;
   state.holds = [{ id: 1, at: Date.now() - 61_000 }, { id: 2, at: Date.now() - 61_000 }];
-  const fired = tickWatchdog(Date.now());
-  check("watchdog notices stale locks", fired.includes("odds-lock") && fired.includes("corner-lock"), fired.join(","));
-  check("watchdog clears corner lock", !marketLockSnapshot().cornerBusy);
-  check("watchdog clears odds lock", !marketLockSnapshot().backfillBusy);
-  check("watchdog clears semaphore", betsApiSingleton().active === 0, String(betsApiSingleton().active));
+  const savedBetsToken = process.env.BETSAPI_TOKEN;
+  delete process.env.BETSAPI_TOKEN;
+  let fired: string[] = [];
+  try {
+    fired = tickWatchdog(Date.now());
+    check("watchdog notices stale locks", fired.includes("odds-lock") && fired.includes("corner-lock"), fired.join(","));
+    check("watchdog clears corner lock", !marketLockSnapshot().cornerBusy);
+    check("watchdog clears odds lock", !marketLockSnapshot().backfillBusy);
+    check("watchdog clears semaphore", betsApiSingleton().active === 0, String(betsApiSingleton().active));
+  } finally {
+    if (savedBetsToken == null) delete process.env.BETSAPI_TOKEN;
+    else process.env.BETSAPI_TOKEN = savedBetsToken;
+  }
 
   check("name USM El Harrach", localizeTeamName("USM El Harrach") === "哈拉奇", localizeTeamName("USM El Harrach"));
   check("name Alexandria Petroleum", localizeTeamName("Alexandria Petroleum") === "亚历山大石油", localizeTeamName("Alexandria Petroleum"));

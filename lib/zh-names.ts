@@ -909,10 +909,6 @@ export function localizeTeamName(english: string, chinese = ""): string {
   if (dictionary) {
     return withSquadMarks(dictionary, marks);
   }
-  const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
-  if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
-    return withSquadMarks(keepReserveMarks(cached), marks);
-  }
   const preferredRaw = chinese.trim() || (hasHan(english) ? english : "");
   const preferred = preferredRaw && unreliableChinese(preferredRaw, english || source) ? "" : preferredRaw;
   if (preferred && bareChinese(preferred)) {
@@ -923,6 +919,10 @@ export function localizeTeamName(english: string, chinese = ""): string {
       const mixed = keepReserveMarks(tidyChinese(translateLatinRuns(hasHan(withoutAcronym) ? withoutAcronym : tidy)));
       if (mixed && usableChineseName(mixed) && bareChinese(mixed) && !unreliableChinese(mixed, english || source)) return withSquadMarks(mixed, marks);
     }
+  }
+  const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
+  if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
+    return withSquadMarks(keepReserveMarks(cached), marks);
   }
   if (hasHan(english) && usableChineseName(english) && bareChinese(english)) return withSquadMarks(keepReserveMarks(tidyChinese(english)), marks);
   const latin = (english || source).trim();

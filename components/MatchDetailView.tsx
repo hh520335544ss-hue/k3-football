@@ -1735,7 +1735,7 @@ function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnal
       </section>
 
       <section>
-        <h3>皇冠盯盘趋势</h3>
+        <h3>进球走势</h3>
         <CrownTrend home={analysis?.formHome || null} away={analysis?.formAway || null} h2h={analysis?.h2h || []} />
       </section>
 
@@ -1945,7 +1945,8 @@ function h2hBadge(row: HistoryMatch, match: Match): "胜" | "平" | "负" {
   if (row.homeScore === row.awayScore) return "平";
   const homeWon = row.homeScore > row.awayScore;
   const currentHomeIsHistoricalHome = sameClubName(row.homeZh, match.home.nameZh) || sameClubName(row.homeZh, match.home.name);
-  const currentHomeWon = currentHomeIsHistoricalHome ? homeWon : !homeWon;
+  const currentAwayIsHistoricalHome = sameClubName(row.homeZh, match.away.nameZh) || sameClubName(row.homeZh, match.away.name);
+  const currentHomeWon = currentHomeIsHistoricalHome ? homeWon : currentAwayIsHistoricalHome ? !homeWon : homeWon;
   return currentHomeWon ? "胜" : "负";
 }
 
@@ -1973,10 +1974,10 @@ function H2hCard({
         <i className="draw" style={{ width: `${(summary.draws / total) * 100}%` }} />
         <i className="away" style={{ width: `${(summary.awayWins / total) * 100}%` }} />
       </div>
-      <span className="form-blocks" aria-label="历史交锋胜平负">
+      <span className="form-dots" aria-label="历史交锋胜平负">
         {rows.slice(0, 10).map((row, index) => {
           const badge = h2hBadge(row, match);
-          return <i key={`h2h-block-${row.date}-${index}`} className={`form-block ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>;
+          return <i key={`h2h-dot-${row.date}-${index}`} className={`form-dot ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`} title={badge}>{badge}</i>;
         })}
       </span>
       <div className="form-spark" aria-label={`历史交锋近${Math.min(10, rows.length)}场进失球`}>
@@ -1999,18 +2000,19 @@ function H2hCard({
         })}
       </div>
       <div className="h2h-metrics">
+        <span><b>{rows.reduce((sum, row) => sum + row.homeScore + row.awayScore, 0)}</b>总进球</span>
         <span><b>{summary.avgGoals}</b>场均进球</span>
-        <span><b>{rateText(summary.over25 ?? Math.round((summary.over25Rate / 100) * played), played)}</b>大2.5球率</span>
         <span><b>{rateText(summary.btts ?? Math.round((summary.bttsRate / 100) * played), played)}</b>双方进球率</span>
       </div>
+      <p className="analysis-summary">大2.5球率 {rateText(summary.over25 ?? Math.round((summary.over25Rate / 100) * played), played)}</p>
       {summary.htPlayed ? <p className="analysis-summary">半场有球率 {rateText(summary.htGoals, summary.htPlayed)}</p> : null}
       <div className="h2h-timeline">
         {rows.map((row) => {
           const badge = h2hBadge(row, match);
           return (
             <p className="h2h-row" key={`${row.date}-${row.homeZh}-${row.awayZh}-${row.homeScore}-${row.awayScore}`}>
-              <span>{row.date.slice(5) || row.date || "日期待定"}</span>
-              <span>{row.competition || "赛事"}</span>
+              <span className="h2h-date">{row.date || "日期待定"}</span>
+              <span className="h2h-league">{row.competition || "近期赛事"}</span>
               <b>{row.homeZh} {row.homeScore}-{row.awayScore} {row.awayZh}</b>
               <i className={`pill ${badge === "胜" ? "w" : badge === "平" ? "d" : "l"}`}>{badge}</i>
             </p>
@@ -2021,34 +2023,45 @@ function H2hCard({
   );
 }
 
-function formGoals(form: TeamForm): { scored: number; conceded: number } {
-  return form.matches.reduce((acc, row) => {
-    if (row.result === "平") return { scored: acc.scored + row.homeScore, conceded: acc.conceded + row.awayScore };
-    if (row.result === "胜") return { scored: acc.scored + Math.max(row.homeScore, row.awayScore), conceded: acc.conceded + Math.min(row.homeScore, row.awayScore) };
-    if (row.result === "负") return { scored: acc.scored + Math.min(row.homeScore, row.awayScore), conceded: acc.conceded + Math.max(row.homeScore, row.awayScore) };
-    const home = row.homeZh === form.nameZh;
+function rowGoals(row: HistoryMatch, teamName: string): { scored: number; conceded: number } {
+  const home = sameClubName(row.homeZh, teamName) || row.homeZh === teamName;
+  return {
+    scored: home ? row.homeScore : row.awayScore,
+    conceded: home ? row.awayScore : row.homeScore,
+  };
+}
+
+function formGoals(form: TeamForm, limit = form.matches.length): { scored: number; conceded: number; wins: number; played: number } {
+  const rows = form.matches.slice(0, limit);
+  return rows.reduce((acc, row, index) => {
+    const goals = rowGoals(row, form.nameZh);
+    const result = row.result || form.results[index] || (goals.scored > goals.conceded ? "胜" : goals.scored < goals.conceded ? "负" : "平");
     return {
-      scored: acc.scored + (home ? row.homeScore : row.awayScore),
-      conceded: acc.conceded + (home ? row.awayScore : row.homeScore),
+      scored: acc.scored + goals.scored,
+      conceded: acc.conceded + goals.conceded,
+      wins: acc.wins + (result === "胜" ? 1 : 0),
+      played: acc.played + 1,
     };
-  }, { scored: 0, conceded: 0 });
+  }, { scored: 0, conceded: 0, wins: 0, played: 0 });
+}
+
+function formWindowText(form: TeamForm, limit: number): string {
+  const stats = formGoals(form, limit);
+  if (!stats.played) return `近${limit}场 暂无数据`;
+  return `近${stats.played}场 胜率 ${Math.round((stats.wins / stats.played) * 100)}% · 场均进 ${(stats.scored / stats.played).toFixed(1)} · 失 ${(stats.conceded / stats.played).toFixed(1)}`;
 }
 
 function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
   if (!form?.matches.length) return <div className="form-side"><strong>{title}</strong><p className="empty-detail">暂无数据</p></div>;
   const played = form.matches.length;
-  const goals = formGoals(form);
   return (
     <div className="form-side">
       <strong>{title}</strong>
-      <span className="form-blocks" aria-label={`${title} 近${Math.min(10, played)}场胜平负`}>
+      <span className="form-dots" aria-label={`${title} 近${Math.min(10, played)}场胜平负`}>
         {form.matches.slice(0, 10).map((row, index) => {
           const result = row.result || form.results[index] || "平";
-          return <i key={`${title}-block-${row.date}-${index}`} className={`form-block ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>;
+          return <i key={`${title}-dot-${row.date}-${index}`} className={`form-dot ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`} title={result}>{result}</i>;
         })}
-      </span>
-      <span className="form-capsules">
-        {form.results.slice(0, 10).map((result, index) => <i key={`${title}-${result}-${index}`} className={`pill ${result === "胜" ? "w" : result === "平" ? "d" : "l"}`}>{result}</i>)}
       </span>
       {form.matches.length ? (
         <div className="form-spark" aria-label={`${title} 近${Math.min(10, form.matches.length)}场进失球`}>
@@ -2071,8 +2084,8 @@ function FormSide({ title, form }: { title: string; form: TeamForm | null }) {
           })}
         </div>
       ) : null}
-      <p className="analysis-summary">近{played}场 · 胜率 {Math.round((form.wins / played) * 100)}%</p>
-      <p className="analysis-summary">场均进 { (goals.scored / played).toFixed(1) } · 失 { (goals.conceded / played).toFixed(1) }</p>
+      <p className="analysis-summary">{formWindowText(form, 5)}</p>
+      <p className="analysis-summary">{formWindowText(form, 10)}</p>
       <VenueSplit form={form} />
     </div>
   );
@@ -2177,14 +2190,27 @@ function CrownTrend({ home, away, h2h }: { home: TeamForm | null; away: TeamForm
   const rows = uniqueRows([...(home?.matches || []), ...(away?.matches || []), ...h2h]);
   if (!rows.length) return <p className="empty-detail">暂无足够的真实近期或交锋样本</p>;
   const rates = matchRates(rows);
+  const oddsRows = rows.filter((row) => row.handicap != null || row.overUnder != null);
   return (
     <div className="crown-trend">
-      <p className="analysis-summary">按真实近期与交锋场次统计，样本 {rates.played} 场</p>
+      <p className="analysis-summary">按真实近期与交锋比分统计，样本 {rates.played} 场</p>
       <div className="h2h-metrics">
         <span><b>{rateText(rates.over25, rates.played)}</b>大2.5球率</span>
         <span><b>{rateText(rates.btts, rates.played)}</b>双方进球率</span>
         <span><b>{rates.htPlayed ? rateText(rates.htGoals, rates.htPlayed) : "暂无半场比分"}</b>半场有球率</span>
       </div>
+      {oddsRows.length ? (
+        <div className="odds-trend" aria-label="真实盘口走势">
+          <p className="analysis-summary">大小球 / 让球走势 · 真实盘口 {oddsRows.length} 场</p>
+          {oddsRows.slice(0, 8).map((row) => (
+            <p className="history-line" key={`odds-${row.date}-${row.homeZh}-${row.awayZh}`}>
+              <span>{row.date.slice(5) || row.date}</span>
+              <span>{row.competition}</span>
+              <b>{row.handicap != null ? `让球 ${row.handicap}` : ""}{row.handicap != null && row.overUnder != null ? " · " : ""}{row.overUnder != null ? `大小 ${row.overUnder}` : ""}</b>
+            </p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

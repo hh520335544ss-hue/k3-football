@@ -1,4 +1,5 @@
-import { applyAnalysisRanks, loadMatchAnalysis } from "@/lib/analysis";
+import { applyAnalysisRanks, loadMatchAnalysis, mergeBetsHistory } from "@/lib/analysis";
+import { loadBetsHistory } from "@/lib/bets-history";
 import { buildLiveCommentary } from "@/lib/commentary";
 import { loadBetsFootballDetail } from "@/lib/bets-football";
 import { loadApiFootballDetail, serverApiFootballKey } from "@/lib/api-football";
@@ -89,15 +90,21 @@ async function finishFootballDetail(
   footballKey: string,
 ): Promise<MatchDetail> {
   const token = betsTokenOf(request, hostedBets);
-  const analysisPromise = withBudget(loadMatchAnalysis(loaded, token), 9000, null);
+  const earlySnap = findMatchSnapshot(loaded);
+  const earlyEventId = loaded.betsEventId || earlySnap?.betsEventId || (loaded.id.startsWith("bf-") ? loaded.id.slice(3) : "");
+  if (earlyEventId) loaded.betsEventId = earlyEventId;
+  const historyPromise = token && earlyEventId ? withBudget(loadBetsHistory(loaded, token), 8000, null) : Promise.resolve(null);
+  const analysisPromise = withBudget(loadMatchAnalysis(loaded, token), 12000, null);
   const filled = await withBudget(backfillMatchDetail(loaded, token), 4200, loaded);
   const snap = findMatchSnapshot(filled);
-  const betsEventId = filled.betsEventId || snap?.betsEventId || (filled.id.startsWith("bf-") ? filled.id.slice(3) : "");
+  const betsEventId = filled.betsEventId || snap?.betsEventId || earlyEventId || (filled.id.startsWith("bf-") ? filled.id.slice(3) : "");
   if (betsEventId) filled.betsEventId = betsEventId;
-  const [enriched, analysis] = await Promise.all([
+  const [enriched, analysisRaw, history] = await Promise.all([
     withBudget(enrichMatchMarket(filled, { betsToken: token, apiFootballKey: footballKey }), 2800, filled),
     analysisPromise,
+    historyPromise,
   ]);
+  const analysis = mergeBetsHistory(filled, analysisRaw, history);
   const merged = ensureGoalEvents(reconcileEventSides({
     ...filled,
     ...enriched,
