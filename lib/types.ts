@@ -292,6 +292,7 @@ export interface ScoreboardPayload {
   date: string;
   timezone: string;
   fetchedAt: string;
+  generatedAt?: string;
   cached: boolean;
   stale?: boolean;
   liveCount: number;

@@ -1,13 +1,16 @@
 import { serverApiFootballKey } from "./api-football";
-import { boardCacheKey, refreshBoardInBackground } from "./board-swr";
+import { boardCacheKey, commitBoardSnapshot, peekBoardBytes, peekBoardPayload, refreshBoardInBackground } from "./board-swr";
+import { overlayTodayLive } from "./live-overlay";
 import { peekLiveFastRaw, refreshLiveFast } from "./live-fast";
 import { formatSingaporeDate } from "./time";
-import type { ScoreboardPayload } from "./types";
+import type { Match, ScoreboardPayload } from "./types";
 
 const BOARD_INTERVAL_MS = 20_000;
-const LIVE_INTERVAL_MS = 18_000;
+const LIVE_INTERVAL_MS = 6_000;
+const IDLE_LIVE_INTERVAL_MS = 18_000;
 const BOARD_TIMEOUT_MS = 32_000;
 const LIVE_TIMEOUT_MS = 12_000;
+const WARM_WAIT_MS = 20_000;
 
 const globalWarm = globalThis as typeof globalThis & {
   __k3FootballWarmBoard?: ReturnType<typeof setInterval>;
@@ -16,7 +19,19 @@ const globalWarm = globalThis as typeof globalThis & {
   __k3FootballWarmLiveJob?: Promise<void> | null;
   __k3FootballWarmBoardAt?: number;
   __k3FootballWarmLiveAt?: number;
+  __k3FootballWarmReady?: Promise<void> | null;
 };
+
+function hostedBoardKey(date: string): string {
+  return boardCacheKey({ sport: "football", date, tab: "", provider: "auto", tokenHint: "hosted:hosted" });
+}
+
+function liveSignature(matches: Match[]): string {
+  return matches
+    .filter((match) => match.state === "in")
+    .map((match) => `${match.id}:${match.home.score ?? ""}:${match.away.score ?? ""}:${match.minute || ""}:${match.statusText || ""}`)
+    .join("|");
+}
 
 function releaseLater(kind: "board" | "live", job: Promise<void>, ms: number): void {
   const timer = setTimeout(() => {
@@ -30,63 +45,111 @@ function releaseLater(kind: "board" | "live", job: Promise<void>, ms: number): v
   });
 }
 
-export function startFootballWarmup(loader: (date: string, betsToken: string, footballKey: string) => Promise<ScoreboardPayload>): void {
-  if (globalWarm.__k3FootballWarmBoard && globalWarm.__k3FootballWarmLive) return;
+async function publishLiveSnapshot(): Promise<void> {
+  const date = formatSingaporeDate();
+  const key = hostedBoardKey(date);
+  const current = peekBoardPayload(key);
+  if (!current?.matches?.length) return;
+  const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
+  const overlaid = await overlayTodayLive(current, betsToken, date);
+  if (liveSignature(overlaid.matches) === liveSignature(current.matches) && overlaid.matches.length === current.matches.length) return;
+  commitBoardSnapshot(key, {
+    ...overlaid,
+    generatedAt: new Date().toISOString(),
+    liveCount: overlaid.matches.filter((match) => match.state === "in").length,
+  });
+}
+
+export function startFootballWarmup(loader: (date: string, betsToken: string, footballKey: string) => Promise<ScoreboardPayload>): Promise<void> {
+  if (globalWarm.__k3FootballWarmReady) return globalWarm.__k3FootballWarmReady;
   const boardTick = () => {
     const now = Date.now();
-    if (globalWarm.__k3FootballWarmBoardJob && now - (globalWarm.__k3FootballWarmBoardAt || 0) < BOARD_TIMEOUT_MS) return;
+    if (globalWarm.__k3FootballWarmBoardJob && now - (globalWarm.__k3FootballWarmBoardAt || 0) < BOARD_TIMEOUT_MS) return globalWarm.__k3FootballWarmBoardJob;
     globalWarm.__k3FootballWarmBoardAt = now;
     const date = formatSingaporeDate();
     const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
     const footballKey = serverApiFootballKey();
-    const key = boardCacheKey({ sport: "football", date, tab: "", provider: "auto", tokenHint: "hosted:hosted" });
+    const key = hostedBoardKey(date);
     const job = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey))
       .then(() => undefined)
       .catch(() => undefined);
     globalWarm.__k3FootballWarmBoardJob = job;
     releaseLater("board", job, BOARD_TIMEOUT_MS);
+    return job;
   };
 
   const liveTick = () => {
     const now = Date.now();
-    if (globalWarm.__k3FootballWarmLiveJob && now - (globalWarm.__k3FootballWarmLiveAt || 0) < LIVE_TIMEOUT_MS) return;
+    if (globalWarm.__k3FootballWarmLiveJob && now - (globalWarm.__k3FootballWarmLiveAt || 0) < LIVE_TIMEOUT_MS) return globalWarm.__k3FootballWarmLiveJob;
     const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
     const liveNow = peekLiveFastRaw(betsToken) || peekLiveFastRaw("");
     const liveAge = liveNow ? now - liveNow.at : Number.POSITIVE_INFINITY;
     const hasLive = Boolean(liveNow?.ticks?.some((tick) => tick.state === "in") || liveNow?.matches?.some((match) => match.state === "in"));
-    if (liveNow && liveAge <= 90_000 && !hasLive && now - (globalWarm.__k3FootballWarmLiveAt || 0) < BOARD_INTERVAL_MS) return;
+    if (liveNow && liveAge <= 90_000 && !hasLive && now - (globalWarm.__k3FootballWarmLiveAt || 0) < IDLE_LIVE_INTERVAL_MS) return globalWarm.__k3FootballWarmLiveJob || Promise.resolve();
     globalWarm.__k3FootballWarmLiveAt = now;
     const job = (async () => {
       await refreshLiveFast("");
       if (betsToken) await refreshLiveFast(betsToken);
+      await publishLiveSnapshot();
     })().catch(() => undefined);
     globalWarm.__k3FootballWarmLiveJob = job;
     releaseLater("live", job, LIVE_TIMEOUT_MS);
+    return job;
   };
 
-  try {
-    boardTick();
-    liveTick();
-  } catch {
-    globalWarm.__k3FootballWarmBoardJob = null;
-    globalWarm.__k3FootballWarmLiveJob = null;
-  }
-  if (!globalWarm.__k3FootballWarmBoard) {
-    globalWarm.__k3FootballWarmBoard = setInterval(() => {
-      try {
-        boardTick();
-      } catch {
-        globalWarm.__k3FootballWarmBoardJob = null;
+  const ready = (async () => {
+    const date = formatSingaporeDate();
+    const key = hostedBoardKey(date);
+    peekBoardBytes(key);
+    try {
+      boardTick();
+      liveTick();
+    } catch {
+      globalWarm.__k3FootballWarmBoardJob = null;
+      globalWarm.__k3FootballWarmLiveJob = null;
+    }
+    if (!globalWarm.__k3FootballWarmBoard) {
+      globalWarm.__k3FootballWarmBoard = setInterval(() => {
+        try {
+          boardTick();
+        } catch {
+          globalWarm.__k3FootballWarmBoardJob = null;
+        }
+      }, BOARD_INTERVAL_MS);
+    }
+    if (!globalWarm.__k3FootballWarmLive) {
+      globalWarm.__k3FootballWarmLive = setInterval(() => {
+        try {
+          liveTick();
+        } catch {
+          globalWarm.__k3FootballWarmLiveJob = null;
+        }
+      }, LIVE_INTERVAL_MS);
+    }
+    if (peekBoardBytes(key)) return;
+    const started = Date.now();
+    while (Date.now() - started < WARM_WAIT_MS) {
+      const pending = globalWarm.__k3FootballWarmBoardJob;
+      if (pending) await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 250))]);
+      else await new Promise((resolve) => setTimeout(resolve, 250));
+      if (peekBoardBytes(key)) {
+        await publishLiveSnapshot().catch(() => undefined);
+        return;
       }
-    }, BOARD_INTERVAL_MS);
+    }
+  })();
+
+  globalWarm.__k3FootballWarmReady = ready;
+  return ready;
+}
+
+export async function waitForHostedSnapshot(ms = 2_500): Promise<boolean> {
+  const key = hostedBoardKey(formatSingaporeDate());
+  if (peekBoardBytes(key)) return true;
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (peekBoardBytes(key)) return true;
   }
-  if (!globalWarm.__k3FootballWarmLive) {
-    globalWarm.__k3FootballWarmLive = setInterval(() => {
-      try {
-        liveTick();
-      } catch {
-        globalWarm.__k3FootballWarmLiveJob = null;
-      }
-    }, LIVE_INTERVAL_MS);
-  }
+  return Boolean(peekBoardBytes(key));
 }

@@ -1,7 +1,7 @@
 import { enrichFootballRanks } from "./analysis";
 import { serverApiFootballKey } from "./api-football";
 import { betsCoolingDown } from "./bets-client";
-import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, settleLiveMatch } from "./bets-football";
+import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, overlayMatchedFreeScores, settleLiveMatch } from "./bets-football";
 import { loadScoreboard } from "./espn";
 import { getLiveFast, peekLiveFast } from "./live-fast";
 import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
@@ -98,16 +98,18 @@ export async function loadAutoFootballBoard(options: {
     withBudget(espnPromise, freeBudgetMs, () => ({ matches: lastEspnBoard })),
   ]);
   const keptBets = betsToken ? lastBetsFootballBoard(dateParam, betsToken) : [];
-  const betsMatches = betsResult.status === "fulfilled" && betsResult.value.length
-    ? betsResult.value
-    : keptBets;
+  const freshBets = betsResult.status === "fulfilled" && betsResult.value.length ? betsResult.value : [];
+  const betsMatches = freshBets.length ? freshBets : keptBets;
   const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : lastLiveScoreBoard;
   const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : lastEspnBoard;
   if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
     throw new Error("live source unreachable");
   }
   const freeMerged = await mergeBoards(liveScoreMatches, espnMatches);
-  const merged = betsMatches.length ? await mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
+  const betsStale = Boolean(betsToken && betsMatches.length && (!freshBets.length || betsCoolingDown() || betsResult.status === "rejected"));
+  const merged = betsMatches.length
+    ? (betsStale ? overlayMatchedFreeScores(betsMatches, freeMerged) : await mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()))
+    : freeMerged;
   const withInplay = betsMatches.length
     ? ensureInplayMatches(merged, betsMatches.filter((match) => match.state === "in"))
     : merged;
@@ -129,8 +131,9 @@ export async function loadAutoFootballBoard(options: {
   rememberMatchSnapshots(overlaid);
   rememberMatchSnapshots(localized);
   const warning = [
+    betsStale ? "足球实时源暂时不可用，已保留上一份赛程，仅更新能对上的比分" : "",
     betsToken && !betsMatches.length && (betsResult.status === "rejected" || betsCoolingDown()) ? "足球实时源暂时不可用，已回退公开赛程" : "",
-    betsToken && betsResult.status === "fulfilled" && !betsMatches.length ? "本页暂无实时场次，已显示公开赛程" : "",
+    betsToken && betsResult.status === "fulfilled" && !freshBets.length && !keptBets.length ? "本页暂无实时场次，已显示公开赛程" : "",
     liveScoreResult.status === "rejected" ? "全球即时源暂时不可用，已显示公开场次" : "",
     espnResult.status === "rejected" ? "公开补充源暂时不可用" : espnResult.status === "fulfilled" ? ("warning" in espnResult.value ? espnResult.value.warning || "" : "") : "",
   ].filter(Boolean).join("；") || undefined;
@@ -143,6 +146,7 @@ export async function loadAutoFootballBoard(options: {
     date: dateParam,
     timezone: "Asia/Singapore",
     fetchedAt: new Date().toISOString(),
+    generatedAt: new Date().toISOString(),
     cached: false,
     liveCount: overlaid.filter((match) => match.state === "in").length,
     matches: overlaid,
@@ -179,6 +183,7 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     date,
     timezone: "Asia/Singapore",
     fetchedAt: new Date().toISOString(),
+    generatedAt: new Date().toISOString(),
     cached: false,
     liveCount: merged.filter((match) => match.state === "in").length,
     matches: merged,

@@ -23,6 +23,7 @@ export interface BoardBytes {
   json: string;
   gzip: Buffer;
   fetchedAt: string;
+  generatedAt: string;
 }
 
 const globalBoard = globalThis as typeof globalThis & {
@@ -53,30 +54,37 @@ function sourceRank(value: ScoreboardPayload | undefined): number {
   return 0;
 }
 
+function snapshotStamp(value: ScoreboardPayload): string {
+  return value.generatedAt || value.fetchedAt;
+}
+
 function encodeBoard(value: ScoreboardPayload): Pick<Slot, "json" | "gzip" | "encodedAt" | "encodedStale"> {
   const started = Date.now();
-  const stale = stampAgeMs(value.fetchedAt) > BOARD_MAX_AGE_MS;
-  const payload = { ...value, cached: true, stale };
+  const generatedAt = snapshotStamp(value);
+  const stale = stampAgeMs(generatedAt) > BOARD_MAX_AGE_MS;
+  const payload = { ...value, generatedAt, cached: true, stale };
   const json = JSON.stringify(payload);
   const gzip = gzipSync(json);
   const spent = Date.now() - started;
   if (spent >= 20) console.info(`[matches] encode ${spent}ms bytes=${json.length} gzip=${gzip.length}`);
-  return { json, gzip, encodedAt: value.fetchedAt, encodedStale: stale };
+  return { json, gzip, encodedAt: generatedAt, encodedStale: stale };
 }
 
 function remember(key: string, value: ScoreboardPayload): void {
   const previous = store.get(key);
   if (previous && stampAgeMs(previous.value.fetchedAt) < stampAgeMs(value.fetchedAt) - 1_000) return;
-  // 快速公开赛程不能盖掉刚写好的 BetsAPI 盘，否则昨日列表会丢掉已合并的场次盘口。
+  // 公开赛程不能盖掉已经写好的 BetsAPI 盘。额度耗尽时也要继续用最后一份实时源快照。
+  if (previous?.value?.matches?.length && previous.value.source === "betsapi" && value.source !== "betsapi") return;
   if (previous?.value?.matches?.length && sourceRank(value) < sourceRank(previous.value) && stampAgeMs(previous.value.fetchedAt) < 180_000) return;
-  const encoded = value.matches?.length ? encodeBoard(value) : {};
+  const stamped = value.matches?.length ? { ...value, generatedAt: value.generatedAt || new Date().toISOString() } : value;
+  const encoded = stamped.matches?.length ? encodeBoard(stamped) : {};
   if (value.matches?.length) {
     rememberMatchIds(value.matches);
     rememberMatchSnapshots(value.matches);
   }
   store.delete(key);
   store.set(key, {
-    value,
+    value: stamped,
     freshUntil: Date.now() + FRESH_MS,
     staleUntil: Date.now() + BOARD_MAX_AGE_MS,
     ...encoded,
@@ -213,7 +221,7 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
 }
 
 function cachedPayload(value: ScoreboardPayload, now = Date.now()): ScoreboardPayload {
-  const age = stampAgeMs(value.fetchedAt, now);
+  const age = stampAgeMs(value.generatedAt || value.fetchedAt, now);
   return { ...value, cached: true, stale: age > BOARD_MAX_AGE_MS };
 }
 
@@ -242,7 +250,7 @@ export function patchBoardMarkets(matches: Match[]): void {
       return { ...match, market: hit.market, referenceLine: hit.referenceLine, hasLiveOdds: true };
     });
     if (changed) {
-      const value = { ...slot.value, matches: next };
+      const value = { ...slot.value, matches: next, generatedAt: new Date().toISOString() };
       store.set(key, { ...slot, value, ...encodeBoard(value) });
     }
   }
@@ -253,8 +261,9 @@ export function peekBoardBytes(key: string): BoardBytes | null {
   hydrateDisk();
   const hit = store.get(key);
   if (!hit?.value?.matches?.length) return null;
-  const stale = stampAgeMs(hit.value.fetchedAt) > BOARD_MAX_AGE_MS;
-  if (!hit.json || !hit.gzip || hit.encodedAt !== hit.value.fetchedAt || hit.encodedStale !== stale) {
+  const generatedAt = snapshotStamp(hit.value);
+  const stale = stampAgeMs(generatedAt) > BOARD_MAX_AGE_MS;
+  if (!hit.json || !hit.gzip || hit.encodedAt !== generatedAt || hit.encodedStale !== stale) {
     const encoded = encodeBoard(hit.value);
     hit.json = encoded.json;
     hit.gzip = encoded.gzip;
@@ -262,7 +271,14 @@ export function peekBoardBytes(key: string): BoardBytes | null {
     hit.encodedStale = encoded.encodedStale;
   }
   if (!hit.json || !hit.gzip) return null;
-  return { json: hit.json, gzip: hit.gzip, fetchedAt: hit.value.fetchedAt };
+  return { json: hit.json, gzip: hit.gzip, fetchedAt: hit.value.fetchedAt, generatedAt };
+}
+
+export function peekBoardPayload(key: string): ScoreboardPayload | null {
+  hydrateDisk();
+  const hit = store.get(key);
+  if (!hit?.value?.matches?.length) return null;
+  return hit.value;
 }
 
 export async function loadBoardSwr(

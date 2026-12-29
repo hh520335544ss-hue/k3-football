@@ -1,4 +1,4 @@
-import { betsCoolingDown, fetchBetsApi } from "./bets-client";
+import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { mapLimit } from "./limit";
 import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
@@ -14,7 +14,7 @@ const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const ODDS_TTL_MS = 4_000;
 const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
-const LIVE_LIST_ODDS_TTL_MS = 20_000;
+const LIVE_LIST_ODDS_TTL_MS = 45_000;
 const PRE_LIST_ODDS_TTL_MS = 8 * 60_000;
 const PRE_LIST_ODDS_MISS_TTL_MS = 75_000;
 const CORNER_PRE_TTL_MS = 15 * 60_000;
@@ -963,7 +963,7 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
   const cacheKey = listOddsCacheKey(eventId, token, live);
   const cached = cachedListBook(eventId, token, live);
   if (cached !== undefined) return cached ? withRememberedCorners(cached, eventId, token) : cached;
-  if (betsCoolingDown()) {
+  if (betsCoolingDown() || !betsBudgetAllows("odds")) {
     const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
     return stale ? withRememberedCorners(stale, eventId, token) : null;
   }
@@ -1058,7 +1058,7 @@ function rememberCornerBook(eventId: string, token: string, live: boolean, book:
 }
 
 function scheduleCornerBackfill(matches: Match[], token: string): void {
-  if (!token || cornerBusy || betsCoolingDown() || !matches.length) return;
+  if (!token || cornerBusy || betsCoolingDown() || !betsBudgetAllows("corner") || !matches.length) return;
   const now = Date.now();
   const pendingPrices = matches.some((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && (match.state === "in" || match.state === "pre" || match.state === "post"));
   const quota = pendingPrices ? CORNER_ROUND_MIN : CORNER_ROUND_IDLE;
@@ -1079,7 +1079,7 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
     const started = Date.now();
     try {
       for (const match of targets) {
-        if (betsCoolingDown() || filled >= quota) break;
+        if (betsCoolingDown() || !betsBudgetAllows("corner") || filled >= quota) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         if (!match.market) continue;
         const lookup = await lookupCornerQuotes(match.market, eventId, "bet365", token, "football");
@@ -1107,11 +1107,12 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
 export function scheduleMarketBackfill(matches: Match[], token: string): void {
   if (!token || !matches.length) return;
   scheduleCornerBackfill(matches, token);
-  if (backfillBusy) return;
+  if (backfillBusy || !betsBudgetAllows("odds")) return;
   const now = Date.now();
   const targets = matches
     .filter((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")))
     .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post" || match.state === "other")
+    .filter((match) => betsBudgetAllows("odds", match.singaporeDate))
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
     .slice(0, 48);

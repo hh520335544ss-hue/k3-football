@@ -16,7 +16,7 @@ import { applyLiveTicks } from "@/lib/live-ticks";
 import { closeDroppedLiveMatches, guardFootballBoard } from "@/lib/live-guard";
 import { BOARD_FRESH_MS, boardCacheKey, loadBoardSwr, peekBoardBytes, refreshBoardInBackground } from "@/lib/board-swr";
 import { overlayTodayLive } from "@/lib/live-overlay";
-import { ensureFootballWarmup } from "@/lib/ensure-warm";
+import { ensureFootballWarmup, waitForFootballSnapshot } from "@/lib/ensure-warm";
 import { stampAgeMs, withoutStaleLive } from "@/lib/live-fresh";
 import { enrichFootballRanks } from "@/lib/analysis";
 import { enrichFootballStats } from "@/lib/match-stats";
@@ -50,7 +50,7 @@ function snapshotResponse(request: Request, key: string, started: number, date: 
   refreshHostedSnapshot(date, key, bytes.fetchedAt);
   const acceptsGzip = (request.headers.get("accept-encoding") || "").includes("gzip");
   const totalMs = Date.now() - started;
-  console.info(`[matches] snapshot peek=${peekMs}ms total=${totalMs}ms gzip=${acceptsGzip ? 1 : 0} bytes=${bytes.json.length} age=${stampAgeMs(bytes.fetchedAt)}ms`);
+  console.info(`[matches] snapshot peek=${peekMs}ms total=${totalMs}ms gzip=${acceptsGzip ? 1 : 0} bytes=${bytes.json.length} age=${stampAgeMs(bytes.fetchedAt)}ms generated=${bytes.generatedAt}`);
   return new Response(bytes.json, {
     status: 200,
     headers: {
@@ -113,6 +113,18 @@ export async function GET(request: Request) {
       tokenHint: "hosted:hosted",
     }), Date.now(), date);
     if (snapshot) return snapshot;
+    if (date === formatSingaporeDate()) {
+      // Cold start: wait briefly for the warm-up's first snapshot (same as Origin's loadMatches path).
+      await waitForFootballSnapshot(2_500);
+      const warmed = snapshotResponse(request, boardCacheKey({
+        sport: "football",
+        date,
+        tab: "",
+        provider: "auto",
+        tokenHint: "hosted:hosted",
+      }), Date.now(), date);
+      if (warmed) return warmed;
+    }
   }
   const cached = await withBoardCache(key, () => loadMatches(request), { todayBoard });
   // A cached body may predate the latest live-fast snapshot: re-apply the live overlay on the way out
@@ -171,16 +183,6 @@ async function loadMatches(request: Request) {
   const personalPanda = headerKey(request, "x-pandascore-key");
   const personalBets = headerKey(request, "x-betsapi-token");
   const fullBoard = !tab || tab === "all";
-  if (sportParam === "football" && provider === "auto" && !personalFootball && !personalBets && fullBoard) {
-    const snapshot = snapshotResponse(request, boardCacheKey({
-      sport: "football",
-      date: dateParam,
-      tab: "",
-      provider: "auto",
-      tokenHint: "hosted:hosted",
-    }), requestStarted, dateParam);
-    if (snapshot) return snapshot;
-  }
   const keysStarted = Date.now();
   const [hostedFootball, hostedSports, hostedPanda, hostedBets] = await Promise.all([
     hostedPaidKey(request, serverApiFootballKey()),

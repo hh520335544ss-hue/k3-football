@@ -486,6 +486,17 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "skaf khemis miliana": "海米斯米利亚纳",
   "khemis miliana": "海米斯米利亚纳",
   "js omrane": "奥姆兰",
+  asa: "阿拉皮拉卡",
+  "america se": "塞尔希培美洲",
+  crac: "卡塔拉诺",
+  csa: "阿拉戈斯体育",
+  "campinense pb": "坎皮嫩塞",
+  campinense: "坎皮嫩塞",
+  "democrata sl": "七湖民主",
+  "sao luiz rs": "南大河圣路易斯",
+  "sao luiz": "南大河圣路易斯",
+  "ud leiria": "莱里亚",
+  "broadbridge heath": "布罗德布里奇希思",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));

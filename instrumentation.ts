@@ -1,10 +1,13 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.npm_lifecycle_event !== "build" && process.env.NEXT_PHASE !== "phase-production-build") {
-    const { startFootballWarmup } = await import("@/lib/board-warm");
-    const { loadAutoFootballBoard } = await import("@/lib/football-board");
+    const { warmFootballBoard } = await import("@/lib/ensure-warm");
     const { startNewsWarmup } = await import("@/lib/news");
-    startFootballWarmup((date, betsToken, footballKey) => loadAutoFootballBoard({ date, tab: "", betsToken, footballKey }));
+    // v2.7.4: wait for the first board snapshot (max 20 s) before warming the rest.
+    await Promise.race([
+      warmFootballBoard(),
+      new Promise<void>((resolve) => setTimeout(resolve, 20_000)),
+    ]);
     startNewsWarmup();
     setTimeout(() => void warmBoard().catch(() => undefined), 1500);
   }

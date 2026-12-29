@@ -1,4 +1,5 @@
-import { betsCoolingDown, fetchBetsApi } from "./bets-client";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { colorForLeague, shortLeagueTag } from "./leagues";
@@ -48,8 +49,8 @@ function pair(value: unknown): [number | null, number | null] {
   return [num(list[0]), num(list[1])];
 }
 
-async function fetchBets(path: string, token: string, chinese = false): Promise<Json> {
-  return fetchBetsApi(path, token, chinese);
+async function fetchBets(path: string, token: string, chinese = false, date = ""): Promise<Json> {
+  return fetchBetsApi(path, token, chinese, date);
 }
 
 function betsState(status: string, hasScore = false, hasTimer = false): MatchState {
@@ -1333,6 +1334,12 @@ function overlayEnglishNames(zhRows: Json[], enRows: Json[]): Json[] {
   return merged;
 }
 
+function betsDayHint(path: string): string {
+  const hit = path.match(/[?&]day=(\d{8})/);
+  if (!hit) return "";
+  return `${hit[1].slice(0, 4)}-${hit[1].slice(4, 6)}-${hit[1].slice(6, 8)}`;
+}
+
 const enRowsCache = new Map<string, { at: number; rows: Json[] }>();
 
 function nameCacheKey(path: string, token: string): string {
@@ -1343,7 +1350,7 @@ async function englishRows(path: string, token: string, ttlMs = EN_NAME_TTL_MS):
   const key = nameCacheKey(path, token);
   const cached = enRowsCache.get(key);
   if (cached && Date.now() - cached.at < ttlMs) return cached.rows;
-  if (betsCoolingDown() && cached?.rows.length) return cached.rows;
+  if ((betsCoolingDown() || !betsBudgetAllows(path.includes("/events/inplay") ? "live" : "list", betsDayHint(path))) && cached?.rows.length) return cached.rows;
   try {
     const json = await fetchBets(path, token, false);
     const rows = asArray(json.results).map(asRecord);
@@ -1381,7 +1388,7 @@ export async function loadBetsInplay(token: string): Promise<Match[]> {
   }
   const path = "/v3/events/inplay?sport_id=1&skip_esports=1";
   const cacheUsable = Boolean(cached?.rows.length && Date.now() - (cached?.at || 0) <= 90_000);
-  if (betsCoolingDown() && cacheUsable && cached) {
+  if ((betsCoolingDown() || !betsBudgetAllows("live")) && cacheUsable && cached) {
     return stamp(cached.rows, cached.at);
   }
   let incoming: Json[] = [];
@@ -1437,9 +1444,14 @@ async function loadDayRows(kind: "upcoming" | "ended", day: string, token: strin
   const fresh = cacheGet<Json[]>(cacheKey);
   if (fresh) return fresh;
   const stale = cacheGetStale<Json[]>(cacheKey);
+  const dayDate = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
   if (stale?.length) {
-    if (!betsCoolingDown()) void refreshDayRows(kind, day, token, cacheKey).catch(() => undefined);
+    if (!betsCoolingDown() && betsBudgetAllows("list", dayDate)) void refreshDayRows(kind, day, token, cacheKey).catch(() => undefined);
     return stale;
+  }
+  if (!betsBudgetAllows("list", dayDate)) {
+    if (stale?.length) return stale;
+    throw new Error("betsapi budget");
   }
   try {
     return await refreshDayRows(kind, day, token, cacheKey);
@@ -1506,12 +1518,74 @@ export async function loadBetsFootballEvents(date: string, token: string): Promi
 }
 
 const lastBoard = new Map<string, Match[]>();
+const BETS_BOARD_DISK = "/tmp/k3-football-bets-board.json";
+let betsBoardDiskLoaded = false;
+
+function hydrateBetsBoardDisk(): void {
+  if (betsBoardDiskLoaded) return;
+  betsBoardDiskLoaded = true;
+  try {
+    const rows = JSON.parse(readFileSync(BETS_BOARD_DISK, "utf8")) as Array<[string, Match[]]>;
+    for (const [key, matches] of rows) {
+      if (!key || !Array.isArray(matches) || !matches.length || lastBoard.get(key)?.length) continue;
+      lastBoard.set(key, matches);
+    }
+  } catch {
+    /* no persisted bets board yet */
+  }
+}
+
+function persistBetsBoardDisk(): void {
+  try {
+    mkdirSync("/tmp", { recursive: true });
+    writeFileSync(BETS_BOARD_DISK, JSON.stringify([...lastBoard.entries()]));
+  } catch {
+    /* disk snapshot is best-effort */
+  }
+}
 
 export function lastBetsFootballBoard(date: string, token: string): Match[] {
+  hydrateBetsBoardDisk();
   return lastBoard.get(`${token.slice(-6)}:${date}`) || [];
 }
 
+export function overlayMatchedFreeScores(bets: Match[], free: Match[]): Match[] {
+  if (!bets.length || !free.length) return bets;
+  const used = new Set<string>();
+  return bets.map((match) => {
+    const hit = free.find((item) => !used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item));
+    if (!hit) return match;
+    used.add(hit.id);
+    const swapped = fixtureSwapped(match, hit);
+    const homeScore = swapped ? hit.away.score : hit.home.score;
+    const awayScore = swapped ? hit.home.score : hit.away.score;
+    const live = hit.state === "in" && match.state !== "post";
+    const finished = hit.state === "post" || match.state === "post";
+    return {
+      ...match,
+      state: live ? "in" : finished ? "post" : match.state,
+      statusText: live ? hit.statusText || match.statusText : finished ? (match.state === "post" ? match.statusText : hit.statusText || match.statusText || "完场") : match.statusText,
+      minute: live ? hit.minute || match.minute : finished ? "" : match.minute,
+      clockSeconds: live ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
+      clockSyncedAt: live ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
+      timerRunning: live ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
+      period: live ? hit.period || match.period : match.period,
+      home: {
+        ...match.home,
+        score: homeScore ?? match.home.score,
+        corners: match.home.corners ?? (swapped ? hit.away.corners : hit.home.corners),
+      },
+      away: {
+        ...match.away,
+        score: awayScore ?? match.away.score,
+        corners: match.away.corners ?? (swapped ? hit.home.corners : hit.away.corners),
+      },
+    };
+  });
+}
+
 export function peekBetsFootballMatch(id: string, token: string): Match | null {
+  hydrateBetsBoardDisk();
   const eventId = id.replace(/^bf-/, "");
   const suffix = token.slice(-6);
   for (const [key, board] of lastBoard) {
@@ -1523,6 +1597,7 @@ export function peekBetsFootballMatch(id: string, token: string): Match | null {
 }
 
 export async function loadBetsFootballBoard(date: string, token: string): Promise<Match[]> {
+  hydrateBetsBoardDisk();
   const today = formatSingaporeDate();
   const boardKey = `${token.slice(-6)}:${date}`;
   const previous = lastBoard.get(boardKey) || [];
@@ -1540,7 +1615,7 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
   const ended = endedResult.status === "fulfilled" && endedResult.value.length
     ? endedResult.value
     : previous.filter((match) => match.state === "post" || match.state === "other");
-  if (!live.length && !upcoming.length && !ended.length && (liveResult.status === "rejected" || upcomingResult.status === "rejected")) {
+  if (!live.length && !upcoming.length && !ended.length && (liveResult.status === "rejected" || upcomingResult.status === "rejected" || endedResult.status === "rejected" || betsCoolingDown())) {
     if (previous.length) return previous;
     throw new Error("betsapi board unavailable");
   }
@@ -1553,8 +1628,11 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);
   });
-  if (board.length) lastBoard.set(boardKey, board);
-  return board;
+  if (board.length) {
+    lastBoard.set(boardKey, board);
+    persistBetsBoardDisk();
+  }
+  return board.length ? board : previous;
 }
 
 function lineupSide(raw: unknown): { formation: string; players: LineupPlayer[] } {
@@ -1731,7 +1809,7 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
   const cached = cacheGet<MatchDetail>(cacheKey);
   if (cached && !detailMissingScoredEvents(cached)) return cached;
   const stale = cacheGetStale<MatchDetail>(cacheKey);
-  if (betsCoolingDown() && stale) return stale;
+  if ((betsCoolingDown() || !betsBudgetAllows("detail")) && stale) return stale;
   const viewPath = `/v1/event/view?event_id=${encodeURIComponent(eventId)}`;
   let view: Json;
   let zhView: Json | null = null;
