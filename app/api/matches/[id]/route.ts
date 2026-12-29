@@ -6,6 +6,7 @@ import { backfillMatchDetail, detailFromSnapshot } from "@/lib/detail-fallback";
 import { localizeEventLines } from "@/lib/event-zh";
 import { reconcileEventSides } from "@/lib/finish";
 import { loadMatchDetail } from "@/lib/espn";
+import { loadMatchIntel } from "@/lib/intel";
 import { loadLiveScoreDetail } from "@/lib/livescore";
 import { enrichMatchMarket } from "@/lib/market";
 import { findMatchSnapshot, rememberMatchSnapshots } from "@/lib/match-snapshot";
@@ -117,7 +118,9 @@ async function finishFootballDetail(
   });
   const guarded = closeZombieMatch(match);
   const keptId = guarded.betsEventId || betsEventId || findMatchSnapshot(guarded)?.betsEventId || "";
-  const resolved = keptId ? { ...guarded, betsEventId: keptId } : guarded;
+  const resolvedBase = keptId ? { ...guarded, betsEventId: keptId } : guarded;
+  const intel = await withBudget(loadMatchIntel(resolvedBase), 4500, { home: [], away: [], scorers: [], source: "" });
+  const resolved = { ...resolvedBase, intel };
   rememberMatchIds([resolved]);
   rememberMatchSnapshots([resolved]);
   return resolved;

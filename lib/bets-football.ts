@@ -966,6 +966,138 @@ function sideClearlyDifferent(left: Match["home"], right: Match["home"]): boolea
   return leftLatin && rightLatin;
 }
 
+const COUNTRY_KEY_RULES: Array<[RegExp, string]> = [
+  [/united arab emirates|\buae\b|阿联酋/i, "uae"],
+  [/jordan|约旦/i, "jordan"],
+  [/\boman\b|阿曼/i, "oman"],
+  [/egypt|埃及/i, "egypt"],
+  [/england|英格兰|英超|英冠|英甲|英乙|英议|英依|英锦|足总杯|联赛杯/i, "england"],
+  [/scotland|苏格兰|苏超|苏冠|苏甲/i, "scotland"],
+  [/wales|威尔士|威超|威冠/i, "wales"],
+  [/iraq|伊拉克/i, "iraq"],
+  [/iran|伊朗/i, "iran"],
+  [/saudi|沙特/i, "saudi"],
+  [/tunisia|突尼斯/i, "tunisia"],
+  [/algeria|阿尔及/i, "algeria"],
+  [/morocco|摩洛哥/i, "morocco"],
+  [/qatar|卡塔尔/i, "qatar"],
+  [/india|印度/i, "india"],
+  [/indonesia|印尼|印度尼西亚/i, "indonesia"],
+  [/japan|日本/i, "japan"],
+  [/korea|韩国/i, "korea"],
+  [/china|中国/i, "china"],
+  [/spain|西班牙|西甲|西乙/i, "spain"],
+  [/germany|德国|德甲|德乙/i, "germany"],
+  [/france|法国|法甲|法乙/i, "france"],
+  [/italy|意大利|意甲|意乙/i, "italy"],
+  [/portugal|葡萄牙|葡超|葡甲/i, "portugal"],
+  [/brazil|巴西|巴甲/i, "brazil"],
+  [/argentina|阿根廷|阿甲/i, "argentina"],
+];
+
+const COUNTRY_KEY_CACHE = new Map<string, string>();
+const MERGE_TOKEN_CACHE = new Map<string, string[]>();
+const MERGE_GENERIC = new Set(["united", "city", "town", "athletic", "sporting", "real", "club", "football", "national", "olympic", "sport", "sports", "county", "rovers", "wanderers", "albion"]);
+const MERGE_TAIL = new Set(["oman", "oma", "uae", "egypt", "jordan", "england", "iraq", "iran", "cairo", "irbid", "alexandria", "salalah"]);
+
+function fixtureCountryKey(match: Match): string {
+  const blob = `${match.leagueName || ""} ${match.leagueNameZh || ""}`;
+  const cached = COUNTRY_KEY_CACHE.get(blob);
+  if (cached !== undefined) return cached;
+  const hit = COUNTRY_KEY_RULES.find(([pattern]) => pattern.test(blob))?.[1] || "";
+  if (COUNTRY_KEY_CACHE.size > 4_000) COUNTRY_KEY_CACHE.clear();
+  COUNTRY_KEY_CACHE.set(blob, hit);
+  return hit;
+}
+
+function mergeNameTokens(value: string): string[] {
+  const cached = MERGE_TOKEN_CACHE.get(value);
+  if (cached) return cached;
+  const text = value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\bai\b/g, "al")
+    .replace(/\((?:oma|omn|uae|are|ksa|qat|egy|jor|irq|irn)\)/g, " ")
+    .replace(/\b(?:fc|sc|cf|afc|ac|fk|sk|club)\b/g, " ")
+    .replace(/\b(?:18|19|20)\d{2}\b/g, " ")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim();
+  const tokens = text.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el" || tokens[0] === "ai")) tokens.shift();
+  while (tokens.length > 1 && MERGE_TAIL.has(tokens[tokens.length - 1])) tokens.pop();
+  if (MERGE_TOKEN_CACHE.size > 20_000) MERGE_TOKEN_CACHE.clear();
+  MERGE_TOKEN_CACHE.set(value, tokens);
+  return tokens;
+}
+
+function mergeNamesAlign(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (!/[A-Za-z]/.test(left) || !/[A-Za-z]/.test(right)) return false;
+  const squadA = squadSide(left);
+  const squadB = squadSide(right);
+  if (squadA.youth !== squadB.youth || squadA.women !== squadB.women) return false;
+  if (!reserveMarksAgree(left, right) || clubKindConflict(left, right)) return false;
+  if (aliasTeamsMatch(left, right)) return true;
+  const tokensLeft = mergeNameTokens(left);
+  const tokensRight = mergeNameTokens(right);
+  if (!tokensLeft.length || !tokensRight.length) return false;
+  if (tokensLeft.join(" ") === tokensRight.join(" ")) return true;
+  const shorterTokens = tokensLeft.length <= tokensRight.length ? tokensLeft : tokensRight;
+  const longerTokens = tokensLeft.length <= tokensRight.length ? tokensRight : tokensLeft;
+  const prefix = shorterTokens.length > 0 && shorterTokens.every((token, index) => longerTokens[index] === token);
+  const contained = shorterTokens.length > 0 && shorterTokens.every((token) => longerTokens.includes(token));
+  const distinctive = (tokens: string[]) => tokens.filter((token) => token.length >= 4 && !MERGE_GENERIC.has(token));
+  const leftDistinct = distinctive(tokensLeft);
+  const rightDistinct = distinctive(tokensRight);
+  if ((prefix || contained) && distinctive(shorterTokens).length) return true;
+  return false;
+}
+
+function englishSideMatch(left: Match["home"], right: Match["home"]): boolean {
+  const namesLeft = [left.name, left.nameZh].filter((name) => /[A-Za-z]/.test(name));
+  const namesRight = [right.name, right.nameZh].filter((name) => /[A-Za-z]/.test(name));
+  return namesLeft.some((name) => namesRight.some((other) => mergeNamesAlign(name, other)));
+}
+
+function countrySidesAgree(base: Match, bets: Match): boolean {
+  if (!kickoffWithinMinutes(base.kickoff, bets.kickoff, 5)) return false;
+  const countryA = fixtureCountryKey(base);
+  const countryB = fixtureCountryKey(bets);
+  if (!countryA || countryA !== countryB) return false;
+  if (fixtureYouthKey(base) !== fixtureYouthKey(bets)) return false;
+  if (!gendersAgree(matchGenderLabels(base), matchGenderLabels(bets))) return false;
+  if (virtualSide(base.home.name) !== virtualSide(bets.home.name) || virtualSide(base.away.name) !== virtualSide(bets.away.name)) return false;
+  if (!reserveMarksAgree(base.home.name, bets.home.name) || !reserveMarksAgree(base.away.name, bets.away.name)) return false;
+  return true;
+}
+
+function countryCrossSource(base: Match, bets: Match): boolean {
+  if (!countrySidesAgree(base, bets)) return false;
+  return englishSideMatch(base.home, bets.home)
+    || englishSideMatch(base.away, bets.away)
+    || englishSideMatch(base.home, bets.away)
+    || englishSideMatch(base.away, bets.home);
+}
+
+function crossSourceEvidence(base: Match, bets: Match): boolean {
+  if (base.betsEventId && (base.betsEventId === bets.betsEventId || bets.id === `bf-${base.betsEventId}`)) return true;
+  if (bets.betsEventId && base.id === `bf-${bets.betsEventId}`) return true;
+  const basePair = pairAlias(base);
+  const betsPair = pairAlias(bets);
+  if (basePair && basePair === betsPair) return true;
+  return (aliasTeamsMatch(base.home.name, bets.home.name) || aliasTeamsMatch(base.home.nameZh, bets.home.nameZh))
+    && (aliasTeamsMatch(base.away.name, bets.away.name) || aliasTeamsMatch(base.away.nameZh, bets.away.nameZh));
+}
+
+function fixtureSwapped(base: Match, hit: Match): boolean {
+  const straight = Number(englishSideMatch(base.home, hit.home)) + Number(englishSideMatch(base.away, hit.away));
+  const crossed = Number(englishSideMatch(base.home, hit.away)) + Number(englishSideMatch(base.away, hit.home));
+  if (crossed > straight) return true;
+  if (straight > crossed) return false;
+  return sideCloseLoose(base, hit.away.name, hit.home.name) && !sideCloseLoose(base, hit.home.name, hit.away.name);
+}
+
 function oneSideCrossSource(base: Match, bets: Match): boolean {
   if (!kickoffWithinMinutes(base.kickoff, bets.kickoff, 5)) return false;
   const leagueA = leagueMergeKey(base);
@@ -1008,6 +1140,7 @@ function sameBetsFixture(base: Match, bets: Match): boolean {
   const closeKick = kickoffWithinHours(base.kickoff, bets.kickoff, 6);
   if (Number.isFinite(kickA) && Number.isFinite(kickB) && !closeKick && !sameDay) return false;
   if (oneSideCrossSource(base, bets)) return true;
+  if (countryCrossSource(base, bets)) return true;
   return sideCloseLoose(base, bets.home.name, bets.away.name)
     || sideCloseLoose(base, bets.away.name, bets.home.name)
     || sideCloseLoose(base, bets.home.nameZh, bets.away.nameZh)
@@ -1025,13 +1158,23 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const match = base[index];
     if (index > 0) await yieldEventLoop();
     const hits = bets.filter((item) => !used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item));
-    const hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
+    let hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
+    if (!hit) {
+      const country = fixtureCountryKey(match);
+      const peers = country
+        ? base.filter((item) => fixtureCountryKey(item) === country && countrySidesAgree(match, item))
+        : [];
+      const candidates = country
+        ? bets.filter((item) => !used.has(item.id) && fixtureCountryKey(item) === country && countrySidesAgree(match, item))
+        : [];
+      if (peers.length === 1 && candidates.length === 1 && crossSourceEvidence(match, candidates[0])) hit = candidates[0];
+    }
     if (!hit) {
       merged.push(match);
       continue;
     }
-    for (const item of hits) used.add(item.id);
-    const swapped = sideCloseLoose(match, hit.away.name, hit.home.name) && !sideCloseLoose(match, hit.home.name, hit.away.name);
+    for (const item of hits.length ? hits : [hit]) used.add(item.id);
+    const swapped = fixtureSwapped(match, hit);
     const liveHit = hit.state === "in" || match.state === "in";
     const finished = match.state === "post" || hit.state === "post";
     const live = liveHit && !(finished && !liveStillTrusted(hit.state === "in" ? hit : match, match.kickoff || hit.kickoff));

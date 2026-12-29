@@ -1840,11 +1840,13 @@ img { display: block; }
   overflow-x: auto;
 }
 .detail-tabs button {
-  flex: 1;
+  flex: 1 0 auto;
   border: 0;
   background: transparent;
   color: var(--muted);
   min-height: 40px;
+  min-width: 64px;
+  padding: 0 10px;
   font-size: 15px;
   position: relative;
 }
@@ -1860,6 +1862,28 @@ img { display: block; }
   border-radius: 3px 3px 0 0;
   background: var(--blue);
 }
+.intel-panel { padding: 12px; display: grid; gap: 12px; }
+.intel-head h2 { margin: 0; font-size: 18px; }
+.intel-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.intel-team, .intel-scorers { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.intel-team h3, .intel-scorers h3 { margin: 0 0 8px; font-size: 15px; }
+.intel-player { padding: 10px 0; border-top: 1px solid var(--line); }
+.intel-player:first-of-type { border-top: 0; padding-top: 0; }
+.intel-player-main { display: flex; flex-direction: column; gap: 2px; }
+.intel-player-main strong { font-size: 16px; }
+.intel-player-main span { color: var(--muted); font-size: 12px; }
+.intel-player-meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; }
+.intel-tag { background: #fde8e8; color: #b42318; border-radius: 999px; padding: 2px 8px; font-size: 12px; }
+.intel-tag.ban { background: #fff4d6; color: #8a5a00; }
+.intel-player p { margin: 6px 0 0; font-size: 13px; }
+.intel-return { color: var(--muted); }
+.intel-empty-side { margin: 0; color: var(--muted); font-size: 13px; }
+.intel-scorers ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.intel-scorers li { display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; align-items: center; }
+.intel-rank { color: var(--muted); font-weight: 700; }
+.intel-scorer-name { display: flex; flex-direction: column; }
+.intel-scorer-name em { font-style: normal; color: var(--muted); font-size: 12px; }
+.intel-scorers b { font-size: 16px; }
 .live-pills {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

@@ -40,7 +40,7 @@ import {
   settleHandicap,
   settleOverUnder,
 } from "@/lib/odds";
-import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, LineupPlayer, MarketBook, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
+import type { AlertRule, ChatMessage, CrownTrack, HistoryMatch, InjuryItem, LineupPlayer, MarketBook, Match, MatchAnalysis, MatchDetail, MatchEvent, OddsFormat, TeamForm, WatchEntry } from "@/lib/types";
 import { loadCleanWatchPref, loadSpeedModePref, loadWakeLockPref, saveCleanWatchPref, saveSpeedModePref, saveWakeLockPref, wakeLockSupported } from "@/lib/storage";
 import { loadMatchWatchAlert, saveMatchWatchAlert, type WatchAlertPref } from "@/lib/watch-alerts";
 
@@ -57,7 +57,7 @@ function saveWatchBarCollapsed(on: boolean): void {
   window.localStorage.setItem(WATCH_BAR_KEY, on ? "1" : "0");
 }
 
-type DetailTab = "live" | "analysis" | "odds" | "chat" | "model" | "alerts";
+type DetailTab = "live" | "intel" | "analysis" | "odds" | "chat" | "model" | "alerts";
 type LivePill = "events" | "now" | "text" | "lineup" | "stats";
 
 
@@ -372,6 +372,7 @@ export function MatchDetailView({
       <div className="detail-tabs" role="tablist">
         {([
           ["live", "直播"],
+          ["intel", "情报"],
           ["analysis", "分析"],
           ["odds", "指数"],
           ["chat", "聊球"],
@@ -406,6 +407,7 @@ export function MatchDetailView({
 
       <WatchAlertDrawer matchId={match.id} />
 
+      {tab === "intel" && <IntelPanel match={detail} />}
       {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} />}
       {tab === "odds" && (
         <>
@@ -1547,6 +1549,65 @@ function recentOuHit(form: TeamForm | null | undefined) {
   const under = played.length - over;
   const pct = (count: number) => Math.round((count / played.length) * 100);
   return { n: played.length, over, under, overPct: pct(over), underPct: pct(under) };
+}
+
+function InjuryList({ title, rows }: { title: string; rows: InjuryItem[] }) {
+  return (
+    <section className="intel-team">
+      <h3>{title}</h3>
+      {rows.length ? rows.map((row) => (
+        <article key={`${title}-${row.name}`} className="intel-player">
+          <div className="intel-player-main">
+            <strong>{row.nameZh || row.name}</strong>
+            {row.nameZh && row.nameZh !== row.name ? <span>{row.name}</span> : null}
+          </div>
+          <div className="intel-player-meta">
+            <span>{row.position || "位置未公布"}</span>
+            <span className={row.kind === "suspension" ? "intel-tag ban" : "intel-tag"}>{row.kind === "suspension" ? "停赛" : "伤病"}</span>
+          </div>
+          <p>{row.reason}</p>
+          <p className="intel-return">{row.returnText ? `预计复出 ${row.returnText}` : "复出时间未公布"}</p>
+        </article>
+      )) : <p className="intel-empty-side">暂无伤停情报</p>}
+    </section>
+  );
+}
+
+function IntelPanel({ match }: { match: MatchDetail }) {
+  const intel = match.intel;
+  if (intel === undefined) return <p className="empty-detail">正在读取伤停情报…</p>;
+  const home = intel?.home || [];
+  const away = intel?.away || [];
+  const scorers = intel?.scorers || [];
+  const empty = !home.length && !away.length;
+  return (
+    <div className="intel-panel">
+      <div className="intel-head">
+        <h2>伤停情报</h2>
+        <p>{match.home.nameZh} {home.length} 人 · {match.away.nameZh} {away.length} 人</p>
+      </div>
+      {empty ? <p className="empty-detail">暂无伤停情报</p> : null}
+      <InjuryList title={match.home.nameZh || match.home.name} rows={home} />
+      <InjuryList title={match.away.nameZh || match.away.name} rows={away} />
+      {scorers.length ? (
+        <section className="intel-scorers">
+          <h3>联赛射手榜</h3>
+          <ol>
+            {scorers.map((row, index) => (
+              <li key={`${row.name}-${row.team}`}>
+                <span className="intel-rank">{index + 1}</span>
+                <span className="intel-scorer-name">
+                  <strong>{row.nameZh || row.name}</strong>
+                  <em>{row.teamZh || row.team}</em>
+                </span>
+                <b>{row.goals}</b>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
+    </div>
+  );
 }
 
 function AnalysisPanel({ match, analysis }: { match: Match; analysis?: MatchAnalysis | null }) {

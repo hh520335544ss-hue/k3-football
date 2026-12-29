@@ -539,8 +539,11 @@ export function leagueNameZh(country: string, league: string, sport: SportId): s
   if (countryMatches(country, /约旦|jordan/i) && /pro league/i.test(league)) return "约旦超";
   if (countryMatches(country, /马来西亚|malaysia/i) && /super league/i.test(league)) return "马来超";
   if (countryMatches(country, /埃及|egypt/i) && /premier league/i.test(league) && /women|woman|ladies|女/i.test(league)) return "埃及女超";
-  if (countryMatches(country, /埃及|egypt/i) && /division\s*1|1st division/i.test(league)) return "埃及甲";
-  if (countryMatches(country, /埃及|egypt/i) && /premier league/i.test(league)) return "埃及超";
+  if (countryMatches(country, /埃及|egypt/i) && /division\s*2|2nd division|second division/i.test(league)) return "埃及乙";
+  if (countryMatches(country, /埃及|egypt/i) && /division\s*1|1st division|premier league/i.test(league)) return "埃及超";
+  if (countryMatches(country, /突尼斯|tunisia/i) && /league\s*1|ligue\s*1|ligue\s*i/i.test(league)) return "突尼斯超";
+  if (countryMatches(country, /阿曼|oman/i) && /professional league|oman league/i.test(league)) return "阿曼超";
+  if (countryMatches(country, /约旦|jordan/i) && /^(?:pro league|league)$/i.test(league.trim())) return "约旦超";
   if (countryMatches(country, /威尔士|wales/i) && /premier league/i.test(league)) return "威超";
   if (countryMatches(country, /布基纳|burkina/i) && /ligue 1/i.test(league)) return "布基纳超";
   if (countryMatches(country, /突尼斯|tunisia/i) && /ligue i|ligue 1/i.test(league)) return "突尼斯超";

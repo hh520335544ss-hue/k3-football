@@ -249,9 +249,34 @@ export interface ChatMessage {
   giftTarget?: "all" | "home" | "away";
 }
 
+export interface InjuryItem {
+  name: string;
+  nameZh: string;
+  position: string;
+  reason: string;
+  kind: "injury" | "suspension";
+  returnText: string;
+}
+
+export interface ScorerItem {
+  name: string;
+  nameZh: string;
+  team: string;
+  teamZh: string;
+  goals: number;
+}
+
+export interface MatchIntel {
+  home: InjuryItem[];
+  away: InjuryItem[];
+  scorers: ScorerItem[];
+  source: string;
+}
+
 export interface MatchDetail extends Match {
   commentary: string[];
   analysis?: MatchAnalysis | null;
+  intel?: MatchIntel | null;
   lineups?: {
     homeFormation: string;
     awayFormation: string;
