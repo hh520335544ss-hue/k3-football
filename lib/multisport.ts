@@ -786,7 +786,7 @@ export async function loadSportBoard(
     if (liveScoreResult.status === "rejected" && espnResult.status === "rejected") {
       throw new Error("live source unreachable");
     }
-    matches = mergeBoards(liveScoreMatches, espnMatches);
+    matches = await mergeBoards(liveScoreMatches, espnMatches);
     source = liveScoreMatches.length ? "livescore" : "espn";
     sourceLabel = liveScoreMatches.length ? "免费公开源 · 全球篮球" : "免费公开源 · 美职篮 / 大学篮球";
     if (liveScoreResult.status === "rejected") warning = "全球篮球源暂时不可用，已显示美职篮与大学篮球";
@@ -812,7 +812,7 @@ export async function loadSportBoard(
     ]);
     const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : [];
     const espnMatches = espnResult.status === "fulfilled" ? espnResult.value : [];
-    matches = mergeBoards(liveScoreMatches, espnMatches);
+    matches = await mergeBoards(liveScoreMatches, espnMatches);
     source = liveScoreMatches.length ? "livescore" : "espn";
     sourceLabel = liveScoreMatches.length ? "免费公开源 · 网球全级别" : "免费公开源 · 职业网球";
   } else if (sport === "baseball") {

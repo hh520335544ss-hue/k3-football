@@ -193,17 +193,33 @@ function stripClubSuffixes(value: string): string {
   return tokens.join(" ");
 }
 
+const NORMALIZE_CACHE = new Map<string, string>();
+const TOKEN_CACHE = new Map<string, string[]>();
+const MATCH_CACHE = new Map<string, boolean>();
+const SUFFIX_CACHE = new Map<string, boolean>();
+
+function rememberCache<T>(cache: Map<string, T>, key: string, value: T): T {
+  if (cache.size > 200_000) cache.clear();
+  cache.set(key, value);
+  return value;
+}
+
 export function normalizeTeamName(value: string): string {
+  const cached = NORMALIZE_CACHE.get(value);
+  if (cached !== undefined) return cached;
   const raw = rawTeamName(value);
   const stripped = stripClubSuffixes(raw);
-  return NAME_ALIAS[raw] || NAME_ALIAS[stripped] || stripped || raw;
+  return rememberCache(NORMALIZE_CACHE, value, NAME_ALIAS[raw] || NAME_ALIAS[stripped] || stripped || raw);
 }
 
 export function teamTokens(value: string): string[] {
-  return normalizeTeamName(value)
+  const cached = TOKEN_CACHE.get(value);
+  if (cached) return cached;
+  const tokens = normalizeTeamName(value)
     .split(/\s+/)
     .flatMap((token) => (ALIAS[token] || token).split(/\s+/))
     .filter((token) => token && !DROP.has(token) && token !== "w");
+  return rememberCache(TOKEN_CACHE, value, tokens);
 }
 
 function clubKinds(tokens: string[]): string[] {
@@ -260,6 +276,13 @@ function clubCoreTokens(value: string): string[] {
 }
 
 export function clubSuffixAlign(a: string, b: string): boolean {
+  const cacheKey = `${a}\0${b}`;
+  const cached = SUFFIX_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  return rememberCache(SUFFIX_CACHE, cacheKey, clubSuffixAlignUncached(a, b));
+}
+
+function clubSuffixAlignUncached(a: string, b: string): boolean {
   if (!reserveMarksAgree(a, b)) return false;
   const youth = (value: string) => (value.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
   if (youth(a) !== youth(b)) return false;
@@ -288,6 +311,13 @@ export function clubSuffixAlign(a: string, b: string): boolean {
 }
 
 export function teamNamesMatch(a: string, b: string, ignoreGender = false): boolean {
+  const cacheKey = `${ignoreGender ? 1 : 0}\0${a}\0${b}`;
+  const cached = MATCH_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  return rememberCache(MATCH_CACHE, cacheKey, teamNamesMatchUncached(a, b, ignoreGender));
+}
+
+function teamNamesMatchUncached(a: string, b: string, ignoreGender: boolean): boolean {
   if (!ignoreGender && isWomenLabel(a) !== isWomenLabel(b)) return false;
   if (!reserveMarksAgree(a, b)) return false;
   const left = normalizeTeamName(a);

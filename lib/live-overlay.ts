@@ -71,15 +71,8 @@ function matchFromTick(tick: LiveTick, date: string): Match {
 
 export async function overlayTodayLive(payload: ScoreboardPayload, token: string, date: string): Promise<ScoreboardPayload> {
   if (date !== formatSingaporeDate() || payload.sport && payload.sport !== "football") return payload;
-  let snapshot = peekLiveFast(token);
-  if (!snapshot || snapshot.stale) {
-    snapshot = await Promise.race([
-      getLiveFast(token),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
-    ]).catch(() => snapshot) || snapshot;
-  } else {
-    void getLiveFast(token).catch(() => undefined);
-  }
+  const snapshot = peekLiveFast(token);
+  if (!snapshot || snapshot.stale) void getLiveFast(token).catch(() => undefined);
   const ticks = snapshot && !snapshot.stale ? freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString()) : [];
   const liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
   let matches = payload.matches;

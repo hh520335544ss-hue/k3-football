@@ -6,10 +6,16 @@ import type { Match } from "@/lib/types";
 
 const POS_KEY = "lvyin-follow-strip-pos";
 const COLLAPSE_KEY = "lvyin-follow-strip-collapsed";
+const HIDDEN_KEY = "lvyin-follow-strip-hidden";
 
 function loadCollapsed(): boolean {
   if (typeof window === "undefined") return false;
   return window.localStorage.getItem(COLLAPSE_KEY) === "1";
+}
+
+function loadHidden(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(HIDDEN_KEY) === "1";
 }
 
 function loadPos(): { x: number; y: number } | null {
@@ -36,6 +42,20 @@ function scoreText(match: Match): string {
   return `${match.home.score ?? "-"}-${match.away.score ?? "-"}`;
 }
 
+function redText(match: Match): string {
+  const home = match.redCards?.home ?? match.home.red ?? 0;
+  const away = match.redCards?.away ?? match.away.red ?? 0;
+  if (!home && !away) return "";
+  return `红 ${home}-${away}`;
+}
+
+function cssPx(name: string, fallback: number): number {
+  if (typeof window === "undefined") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export function FollowScoreStrip({
   matches,
   flashIds,
@@ -46,44 +66,63 @@ export function FollowScoreStrip({
   onOpen: (match: Match) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [index, setIndex] = useState(0);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const suppressOpen = useRef(false);
   const root = useRef<HTMLDivElement | null>(null);
+  const matchKey = matches.map((match) => match.id).join(",");
+  const seenKey = useRef("");
 
   useEffect(() => {
     setCollapsed(loadCollapsed());
+    setHidden(loadHidden());
     setPos(loadPos());
   }, []);
+
+  useEffect(() => {
+    if (!seenKey.current) {
+      seenKey.current = matchKey;
+      return;
+    }
+    if (seenKey.current === matchKey) return;
+    seenKey.current = matchKey;
+    setHidden(false);
+    window.localStorage.setItem(HIDDEN_KEY, "0");
+  }, [matchKey]);
 
   useEffect(() => {
     if (index >= matches.length) setIndex(0);
   }, [index, matches.length]);
 
   useEffect(() => {
-    if (matches.length < 2 || collapsed) return;
+    if (matches.length < 2 || collapsed || hidden) return;
     const timer = window.setInterval(() => {
       setIndex((current) => (current + 1) % matches.length);
     }, 7000);
     return () => window.clearInterval(timer);
-  }, [matches.length, collapsed]);
+  }, [matches.length, collapsed, hidden]);
 
-  if (!matches.length) return null;
+  if (!matches.length || hidden) return null;
   const match = matches[Math.min(index, matches.length - 1)];
   const flash = flashIds[match.id] === "goal";
+  const reds = redText(match);
 
   const clamp = (x: number, y: number) => {
     const node = root.current;
     const width = node?.offsetWidth || 220;
     const height = node?.offsetHeight || 56;
-    const tab = 58;
+    const tab = cssPx("--tab-h", 58) + cssPx("--safe-bottom", 0);
+    const top = cssPx("--safe-top", 0) + 8;
     const maxX = Math.max(8, window.innerWidth - width - 8);
-    const maxY = Math.max(8, window.innerHeight - height - tab - 10);
-    return { x: Math.min(maxX, Math.max(8, x)), y: Math.min(maxY, Math.max(8, y)) };
+    const maxY = Math.max(top, window.innerHeight - height - tab - 10);
+    return { x: Math.min(maxX, Math.max(8, x)), y: Math.min(maxY, Math.max(top, y)) };
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("button")) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button") && !target.closest(".follow-strip-main, .follow-strip-pill")) return;
     const rect = root.current?.getBoundingClientRect();
     if (!rect) return;
     drag.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, moved: false };
@@ -99,7 +138,20 @@ export function FollowScoreStrip({
 
   const onPointerUp = () => {
     if (pos) window.localStorage.setItem(POS_KEY, JSON.stringify(pos));
+    suppressOpen.current = Boolean(drag.current?.moved);
     drag.current = null;
+  };
+
+  const openUnlessDragged = (match: Match) => {
+    if (suppressOpen.current) {
+      suppressOpen.current = false;
+      return;
+    }
+    onOpen(match);
+  };
+
+  const step = (delta: number) => {
+    setIndex((current) => (current + delta + matches.length) % matches.length);
   };
 
   const style = pos
@@ -116,34 +168,57 @@ export function FollowScoreStrip({
       onPointerUp={onPointerUp}
     >
       {collapsed ? (
-        <button
-          type="button"
-          className="follow-strip-pill"
-          onClick={() => {
-            setCollapsed(false);
-            window.localStorage.setItem(COLLAPSE_KEY, "0");
-          }}
-        >
-          <i className="follow-strip-dot" />
-          <b>{scoreText(match)}</b>
-          <span>{minuteText(match)}</span>
-        </button>
+        <div className="follow-strip-collapsed">
+          <button
+            type="button"
+            className="follow-strip-pill"
+            onClick={() => openUnlessDragged(match)}
+          >
+            <i className="follow-strip-dot" />
+            <b>{scoreText(match)}</b>
+            <span>{minuteText(match)}</span>
+            {reds ? <span className="follow-strip-red">{reds}</span> : null}
+          </button>
+          <button
+            type="button"
+            className="follow-strip-icon"
+            aria-label="展开迷你盯盘"
+            onClick={() => {
+              setCollapsed(false);
+              window.localStorage.setItem(COLLAPSE_KEY, "0");
+            }}
+          >
+            ▴
+          </button>
+        </div>
       ) : (
         <>
           <div className="follow-strip-head">
-            <span>{match.state === "in" ? "关注滚球" : "即将开赛"} · {index + 1}/{matches.length}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setCollapsed(true);
-                window.localStorage.setItem(COLLAPSE_KEY, "1");
-              }}
-            >
-              收起
-            </button>
+            <span>关注滚球 · {index + 1}/{matches.length}</span>
+            <span className="follow-strip-head-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setCollapsed(true);
+                  window.localStorage.setItem(COLLAPSE_KEY, "1");
+                }}
+              >
+                收起
+              </button>
+              <button
+                type="button"
+                aria-label="关闭迷你盯盘"
+                onClick={() => {
+                  setHidden(true);
+                  window.localStorage.setItem(HIDDEN_KEY, "1");
+                }}
+              >
+                关闭
+              </button>
+            </span>
           </div>
-          <button type="button" className="follow-strip-main" onClick={() => onOpen(match)}>
-            <em>{minuteText(match)}</em>
+          <button type="button" className="follow-strip-main" onClick={() => openUnlessDragged(match)}>
+            <em>{minuteText(match)}{reds ? ` · ${reds}` : ""}</em>
             <strong>
               <b>{match.home.nameZh}</b>
               <i>{scoreText(match)}</i>
@@ -152,8 +227,8 @@ export function FollowScoreStrip({
           </button>
           {matches.length > 1 ? (
             <div className="follow-strip-switch">
-              <button type="button" onClick={() => setIndex((current) => (current - 1 + matches.length) % matches.length)}>上一场</button>
-              <button type="button" onClick={() => setIndex((current) => (current + 1) % matches.length)}>下一场</button>
+              <button type="button" onClick={() => step(-1)}>上一场</button>
+              <button type="button" onClick={() => step(1)}>下一场</button>
             </div>
           ) : null}
         </>

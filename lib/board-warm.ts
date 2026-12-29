@@ -1,5 +1,5 @@
 import { serverApiFootballKey } from "./api-football";
-import { boardCacheKey, commitBoardSnapshot } from "./board-swr";
+import { boardCacheKey, refreshBoardInBackground } from "./board-swr";
 import { peekLiveFastRaw, refreshLiveFast } from "./live-fast";
 import { formatSingaporeDate } from "./time";
 import type { ScoreboardPayload } from "./types";
@@ -40,10 +40,8 @@ export function startFootballWarmup(loader: (date: string, betsToken: string, fo
     const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
     const footballKey = serverApiFootballKey();
     const key = boardCacheKey({ sport: "football", date, tab: "", provider: "auto", tokenHint: "hosted:hosted" });
-    const job = loader(date, betsToken, footballKey)
-      .then((payload) => {
-        commitBoardSnapshot(key, payload);
-      })
+    const job = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey))
+      .then(() => undefined)
       .catch(() => undefined);
     globalWarm.__k3FootballWarmBoardJob = job;
     releaseLater("board", job, BOARD_TIMEOUT_MS);

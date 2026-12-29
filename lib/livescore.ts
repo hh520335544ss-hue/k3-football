@@ -970,7 +970,19 @@ export async function loadLiveScoreLive(sport: LiveSport): Promise<Match[]> {
   return flattenStages(live, sportId).filter((match) => match.state === "in");
 }
 
+const NORM_NAME_CACHE = new Map<string, string>();
+const SIDE_CLOSE_CACHE = new Map<string, boolean>();
+
 function normName(value: string): string {
+  const cached = NORM_NAME_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = normNameUncached(value);
+  if (NORM_NAME_CACHE.size > 20_000) NORM_NAME_CACHE.clear();
+  NORM_NAME_CACHE.set(value, normalized);
+  return normalized;
+}
+
+function normNameUncached(value: string): string {
   return value
     .toLowerCase()
     .normalize("NFD")
@@ -981,6 +993,16 @@ function normName(value: string): string {
 }
 
 function namesClose(a: TeamSide, b: TeamSide): boolean {
+  const cacheKey = `${a.name}\0${a.nameZh}\0${a.shortName}\0${a.abbr}\0${b.name}\0${b.nameZh}\0${b.shortName}\0${b.abbr}`;
+  const cached = SIDE_CLOSE_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const matched = namesCloseUncached(a, b);
+  if (SIDE_CLOSE_CACHE.size > 200_000) SIDE_CLOSE_CACHE.clear();
+  SIDE_CLOSE_CACHE.set(cacheKey, matched);
+  return matched;
+}
+
+function namesCloseUncached(a: TeamSide, b: TeamSide): boolean {
   if (!gendersAgree([a.name, a.nameZh, a.shortName, a.abbr], [b.name, b.nameZh, b.shortName, b.abbr])) return false;
   const labelsLeft = [a.name, a.nameZh, a.shortName, a.abbr];
   const labelsRight = [b.name, b.nameZh, b.shortName, b.abbr];
@@ -1127,11 +1149,13 @@ function preferLiveScore(live: Match, espn: Match): Match {
   };
 }
 
-export function mergeBoards(primary: Match[], secondary: Match[]): Match[] {
+export async function mergeBoards(primary: Match[], secondary: Match[]): Promise<Match[]> {
   const used = new Set<string>();
   const merged: Match[] = [];
-  for (const live of primary) {
-    const espn = secondary.find((item) => !used.has(item.id) && sameFixture(live, item));
+  for (let index = 0; index < primary.length; index += 1) {
+    const live = primary[index];
+    if (index > 0 && index % 2 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    const espn = secondary.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
     if (espn) {
       used.add(espn.id);
       merged.push(preferLiveScore(live, espn));

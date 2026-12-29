@@ -1,3 +1,3 @@
 export const APP_NAME = "K3足球";
-export const APP_VERSION = "2.6.6";
-export const APP_BUILD = "2026.12.28";
+export const APP_VERSION = "2.6.7";
+export const APP_BUILD = "2026.12.29";

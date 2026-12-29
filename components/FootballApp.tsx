@@ -1341,7 +1341,7 @@ export function FootballApp() {
     const pool = new Map<string, Match>();
     for (const match of [...matches, ...boardMatches, ...homeMatches, ...scopeMatches]) pool.set(match.id, match);
     return [...pool.values()]
-      .filter((match) => stars.includes(match.id) && (match.state === "in" || match.state === "pre") && isFootballMatch(match))
+      .filter((match) => stars.includes(match.id) && match.state === "in" && isFootballMatch(match))
       .sort((a, b) => Number(b.state === "in") - Number(a.state === "in") || a.kickoff.localeCompare(b.kickoff));
   }, [matches, boardMatches, homeMatches, scopeMatches, stars]);
   const watchedLive = useMemo(() => {
@@ -2361,7 +2361,7 @@ export function FootballApp() {
         </div>
       )}
 
-      {followedStrip.length ? (
+      {!selected && followedStrip.length ? (
         <FollowScoreStrip
           matches={followedStrip}
           flashIds={flashIds}
@@ -2369,7 +2369,7 @@ export function FootballApp() {
         />
       ) : null}
 
-      {!selected && miniMatch && miniMatch.id !== miniHidden ? (
+      {!selected && !followedStrip.length && miniMatch && miniMatch.id !== miniHidden ? (
         <MiniTracker
           match={miniMatch}
           collapsed={miniCollapsed}

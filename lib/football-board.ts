@@ -106,8 +106,8 @@ export async function loadAutoFootballBoard(options: {
   if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
     throw new Error("live source unreachable");
   }
-  const freeMerged = mergeBoards(liveScoreMatches, espnMatches);
-  const merged = betsMatches.length ? mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
+  const freeMerged = await mergeBoards(liveScoreMatches, espnMatches);
+  const merged = betsMatches.length ? await mergeBetsIntoBoard(freeMerged, betsMatches, betsCoolingDown()) : freeMerged;
   const withInplay = betsMatches.length
     ? ensureInplayMatches(merged, betsMatches.filter((match) => match.state === "in"))
     : merged;
@@ -168,7 +168,7 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     }
   }
   const merged = guardFootballBoard(
-    collapseBetsFixtures(mergeBoards(liveScoreMatches, espnMatches).map((match) => localizeMatchNames({ ...match, sport: match.sport || "football" }))),
+    collapseBetsFixtures((await mergeBoards(liveScoreMatches, espnMatches)).map((match) => localizeMatchNames({ ...match, sport: match.sport || "football" }))),
     date,
   );
   if (!merged.length) throw new Error("live source unreachable");

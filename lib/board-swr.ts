@@ -21,9 +21,7 @@ const pending = globalBoard.__k3BoardPending ?? new Map<string, Promise<Scoreboa
 globalBoard.__k3BoardStore = store;
 globalBoard.__k3BoardPending = pending;
 const MAX_SLOTS = 40;
-const FRESH_MS = 8_000;
-const HARD_STALE_MS = 180_000;
-const HARD_STALE_WAIT_MS = 8_000;
+const FRESH_MS = 20_000;
 const REFRESH_TIMEOUT_MS = 40_000;
 const COLD_WAIT_MS = 2_200;
 const DISK_PATH = "/tmp/k3-football-board.json";
@@ -33,9 +31,18 @@ let diskTimer: ReturnType<typeof setTimeout> | null = null;
 let lastDiskWrite = 0;
 let refreshSeq = 0;
 
+function sourceRank(value: ScoreboardPayload | undefined): number {
+  if (value?.source === "betsapi") return 3;
+  if (value?.source === "livescore") return 2;
+  if (value?.matches?.length) return 1;
+  return 0;
+}
+
 function remember(key: string, value: ScoreboardPayload): void {
   const previous = store.get(key);
   if (previous && stampAgeMs(previous.value.fetchedAt) < stampAgeMs(value.fetchedAt) - 1_000) return;
+  // 快速公开赛程不能盖掉刚写好的 BetsAPI 盘，否则昨日列表会丢掉已合并的场次盘口。
+  if (previous?.value?.matches?.length && sourceRank(value) < sourceRank(previous.value) && stampAgeMs(previous.value.fetchedAt) < 180_000) return;
   store.delete(key);
   store.set(key, {
     value,
@@ -169,6 +176,14 @@ export function commitBoardSnapshot(key: string, value: ScoreboardPayload): void
   remember(key, value);
 }
 
+export function refreshBoardInBackground(
+  key: string,
+  loader: () => Promise<ScoreboardPayload>,
+  fallback?: ScoreboardPayload,
+): Promise<ScoreboardPayload> {
+  return startRefresh(key, loader, fallback);
+}
+
 export function patchBoardMarkets(matches: Match[]): void {
   if (!matches.length) return;
   const byId = new Map(matches.map((match) => [match.id, match]));
@@ -195,29 +210,8 @@ export async function loadBoardSwr(
   const hit = store.get(key);
   const usable = Boolean(hit?.value?.fetchedAt && Array.isArray(hit.value.matches) && hit.value.matches.length);
   const age = usable && hit ? stampAgeMs(hit.value.fetchedAt, now) : Number.POSITIVE_INFINITY;
-  if (usable && hit && age <= FRESH_MS) return cachedPayload(hit.value, now);
-  if (usable && hit && age <= HARD_STALE_MS) {
-    void startRefresh(key, loader, hit.value).catch(() => undefined);
-    return cachedPayload(hit.value, now);
-  }
   if (usable && hit) {
-    const refresh = startRefresh(key, loader, hit.value);
-    const fast = fastLoader
-      ? fastLoader().then((value) => {
-        if (value.matches.length) remember(key, value);
-        return value;
-      }).catch(() => null)
-      : Promise.resolve(null);
-    const winner = await Promise.race([
-      refresh.then((value) => (value?.matches?.length ? value : null)).catch(() => null),
-      fast.then((value) => (value?.matches.length ? value : null)),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), HARD_STALE_WAIT_MS)),
-    ]);
-    if (winner?.matches.length && stampAgeMs(winner.fetchedAt) <= HARD_STALE_MS) {
-      return { ...winner, cached: stampAgeMs(winner.fetchedAt) > FRESH_MS, stale: stampAgeMs(winner.fetchedAt) > BOARD_MAX_AGE_MS };
-    }
-    const latest = store.get(key)?.value;
-    if (latest?.matches?.length && stampAgeMs(latest.fetchedAt) < age) return cachedPayload(latest);
+    if (age > FRESH_MS) void startRefresh(key, loader, hit.value).catch(() => undefined);
     return cachedPayload(hit.value, now);
   }
   const sibling = newestSibling(key);
@@ -232,6 +226,7 @@ export async function loadBoardSwr(
       return value;
     }).catch(() => null)
     : Promise.resolve(null);
+  void refresh.catch(() => undefined);
   const winner = await Promise.race([
     refresh.then((value) => ({ value, full: true })).catch(() => null),
     fast.then((value) => (value?.matches.length ? { value, full: false } : null)),
@@ -250,8 +245,24 @@ export async function loadBoardSwr(
   const again = store.get(key)?.value;
   if (again?.matches?.length) return cachedPayload(again);
   if (fastLoader) {
-    const forced = await fast;
+    const forced = await Promise.race([
+      fast,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_200)),
+    ]);
     if (forced?.matches.length) return forced;
   }
-  return refresh;
+  const settled = store.get(key)?.value;
+  if (settled?.matches?.length) return cachedPayload(settled);
+  return {
+    ok: true,
+    source: "espn",
+    sourceLabel: "赛程刷新中",
+    date: key.split("|")[1] || "",
+    timezone: "Asia/Singapore",
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+    liveCount: 0,
+    matches: [],
+    sport: "football",
+  };
 }

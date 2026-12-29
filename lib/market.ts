@@ -914,7 +914,7 @@ export function applyCachedPrematchBooks(matches: Match[], token: string): Match
   if (!token || !matches.length) return matches;
   return matches.map((match) => {
     if (match.market || (match.sport && match.sport !== "football")) return match;
-    if (match.state !== "pre" && match.state !== "in") return match;
+    if (match.state !== "pre" && match.state !== "in" && match.state !== "post") return match;
     const eventId = match.betsEventId || (match.id.startsWith("bf-") ? match.id.slice(3) : "");
     if (!/^\d{1,12}$/.test(eventId)) return match;
     const book = cachedListBook(eventId, token, match.state === "in");
@@ -939,13 +939,13 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
   const now = Date.now();
   const targets = matches
     .filter((match) => !match.market && (match.betsEventId || match.id.startsWith("bf-")))
-    .filter((match) => match.state === "in" || match.state === "pre")
+    .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
     .sort((a, b) => {
-      const rank = (match: Match) => (match.state === "in" ? 0 : isHotMatch(match) ? 1 : 2);
+      const rank = (match: Match) => (match.state === "in" ? 0 : match.betsEventId && match.id.startsWith("ls-") ? 1 : isHotMatch(match) ? 2 : 3);
       return rank(a) - rank(b) || a.kickoff.localeCompare(b.kickoff);
     })
-    .filter((match) => match.state === "in" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
-    .slice(0, 36);
+    .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
+    .slice(0, 48);
   if (!targets.length) return;
   backfillBusy = true;
   void (async () => {
@@ -1134,7 +1134,7 @@ export async function loadBookOddsHistory(
   finished = false,
 ): Promise<OddsHistoryPoint[]> {
   const canonical = canonicalBookSource(source);
-  const cacheKey = `odds:bets:history:${sport}:${eventId}:${canonical}:${finished ? "ft" : "open"}:${token.slice(-4)}`;
+  const cacheKey = `odds:bets:history:v2:${sport}:${eventId}:${canonical}:${finished ? "ft" : "open"}:${token.slice(-4)}`;
   const cached = cacheGet<OddsHistoryPoint[]>(cacheKey);
   if (cached) return cached;
   const aliases = canonical === "crown" ? ["crown", "singbet"] : [canonical];
@@ -1191,7 +1191,7 @@ export async function loadBookOddsHistory(
         minute: historyMinute(row.at, kickoff, index, row.timeStr, finished, index === ordered.length - 1),
       }));
       const sampled = sampleHistory(points);
-      if (sampled.length) sampled[0] = { ...sampled[0], minute: "初盘" };
+      if (sampled.length) sampled[0] = openingHistoryPoint(points, fallbackBook);
       if (finished && sampled.length) sampled[sampled.length - 1] = { ...sampled[sampled.length - 1], minute: "终盘" };
       cacheSet(cacheKey, sampled, BETS_ODDS_TTL_MS);
       return sampled;
@@ -1200,6 +1200,25 @@ export async function loadBookOddsHistory(
     }
   }
   cacheSet(cacheKey, [], 15_000);
-  void fallbackBook;
   return [];
+}
+
+function openingHistoryPoint(points: OddsHistoryPoint[], book: MarketBook | null): OddsHistoryPoint {
+  const firstAh = points.find((point) => point.ahLine != null);
+  const firstOu = points.find((point) => point.ouLine != null);
+  const firstMl = points.find((point) => point.mlHome != null || point.mlDraw != null || point.mlAway != null);
+  const base = points[0];
+  return {
+    ...base,
+    minute: "初盘",
+    ahLine: book?.ahOpen?.line ?? firstAh?.ahLine ?? null,
+    ahHome: book?.ahOpen?.leftEu ?? firstAh?.ahHome ?? null,
+    ahAway: book?.ahOpen?.rightEu ?? firstAh?.ahAway ?? null,
+    ouLine: book?.ouOpen?.line ?? firstOu?.ouLine ?? null,
+    ouOver: book?.ouOpen?.leftEu ?? firstOu?.ouOver ?? null,
+    ouUnder: book?.ouOpen?.rightEu ?? firstOu?.ouUnder ?? null,
+    mlHome: book?.mlOpen?.homeEu ?? firstMl?.mlHome ?? null,
+    mlDraw: book?.mlOpen?.drawEu ?? firstMl?.mlDraw ?? null,
+    mlAway: book?.mlOpen?.awayEu ?? firstMl?.mlAway ?? null,
+  };
 }

@@ -9,7 +9,7 @@ import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSing
 import { betsDisplayClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveMarksAgree, teamNamesMatch } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, normalizeTeamName, reserveMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
 import { reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -384,7 +384,38 @@ const TEAM_ALIAS: Record<string, string> = {
   maleyatkafrelzayat: "maleyatkafrelzayat",
 };
 
+const NORM_TEAM_CACHE = new Map<string, string>();
+const STRIPPED_NAME_CACHE = new Map<string, string>();
+const STRIPPED_NORM_CACHE = new Map<string, string>();
+
+function strippedTeamName(value: string): string {
+  const cached = STRIPPED_NAME_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const stripped = value.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " ");
+  if (STRIPPED_NAME_CACHE.size > 20_000) STRIPPED_NAME_CACHE.clear();
+  STRIPPED_NAME_CACHE.set(value, stripped);
+  return stripped;
+}
+
+function strippedNormTeam(value: string): string {
+  const cached = STRIPPED_NORM_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = normTeam(strippedTeamName(value));
+  if (STRIPPED_NORM_CACHE.size > 20_000) STRIPPED_NORM_CACHE.clear();
+  STRIPPED_NORM_CACHE.set(value, normalized);
+  return normalized;
+}
+
 function normTeam(value: string): string {
+  const cached = NORM_TEAM_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = normTeamUncached(value);
+  if (NORM_TEAM_CACHE.size > 20_000) NORM_TEAM_CACHE.clear();
+  NORM_TEAM_CACHE.set(value, normalized);
+  return normalized;
+}
+
+function normTeamUncached(value: string): string {
   const raw = value
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -396,7 +427,19 @@ function normTeam(value: string): string {
   return TEAM_ALIAS[raw] || raw;
 }
 
+const FOLDED_TOKEN_CACHE = new Map<string, string[]>();
+const SQUAD_SIDE_CACHE = new Map<string, { women: boolean; youth: string }>();
+
 function foldedLeftTokens(value: string): string[] {
+  const cached = FOLDED_TOKEN_CACHE.get(value);
+  if (cached) return cached;
+  const tokens = foldedLeftTokensUncached(value);
+  if (FOLDED_TOKEN_CACHE.size > 20_000) FOLDED_TOKEN_CACHE.clear();
+  FOLDED_TOKEN_CACHE.set(value, tokens);
+  return tokens;
+}
+
+function foldedLeftTokensUncached(value: string): string[] {
   return value
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -408,30 +451,50 @@ function foldedLeftTokens(value: string): string[] {
     .filter((token) => token.length >= 3);
 }
 
+const FOLD_TEAM_CACHE = new Map<string, string>();
+
 function foldTeam(value: string): string {
+  const cached = FOLD_TEAM_CACHE.get(value);
+  if (cached !== undefined) return cached;
   const folded = normTeam(value).replace(/^(maccabi|hapoel|ironi|ittihad|al|el)+/g, "");
-  return TEAM_ALIAS[folded] || folded;
+  const key = TEAM_ALIAS[folded] || folded;
+  if (FOLD_TEAM_CACHE.size > 20_000) FOLD_TEAM_CACHE.clear();
+  FOLD_TEAM_CACHE.set(value, key);
+  return key;
 }
 
-function editDistance(a: string, b: string): number {
+function editDistance(a: string, b: string, limit = Number.POSITIVE_INFINITY): number {
   if (a === b) return 0;
   if (!a.length) return b.length;
   if (!b.length) return a.length;
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i += 1) {
     let diag = prev[0];
     prev[0] = i;
+    let rowMin = prev[0];
     for (let j = 1; j <= b.length; j += 1) {
       const nextDiag = prev[j];
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + cost);
+      if (prev[j] < rowMin) rowMin = prev[j];
       diag = nextDiag;
     }
+    if (rowMin > limit) return limit + 1;
   }
   return prev[b.length];
 }
 
 function squadSide(value: string): { women: boolean; youth: string } {
+  const cached = SQUAD_SIDE_CACHE.get(value);
+  if (cached) return cached;
+  const side = squadSideUncached(value);
+  if (SQUAD_SIDE_CACHE.size > 20_000) SQUAD_SIDE_CACHE.clear();
+  SQUAD_SIDE_CACHE.set(value, side);
+  return side;
+}
+
+function squadSideUncached(value: string): { women: boolean; youth: string } {
   const youth = value.match(/\bU-?(1[5-9]|2[0-3])\b/i);
   return {
     women: /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|女足|女子/i.test(value),
@@ -439,27 +502,61 @@ function squadSide(value: string): { women: boolean; youth: string } {
   };
 }
 
+const CLUB_KIND_CACHE = new Map<string, string>();
+const CLUB_KIND_CONFLICT_CACHE = new Map<string, boolean>();
+
+function clubKindOf(value: string): string {
+  const cached = CLUB_KIND_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const tokens = value.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter(Boolean);
+  const kind = ["city", "fa", "united", "town"].filter((item) => tokens.includes(item)).sort().join(" ");
+  if (CLUB_KIND_CACHE.size > 20_000) CLUB_KIND_CACHE.clear();
+  CLUB_KIND_CACHE.set(value, kind);
+  return kind;
+}
+
 function clubKindConflict(a: string, b: string): boolean {
-  const kind = (value: string) => {
-    const tokens = value.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).filter(Boolean);
-    return ["city", "fa", "united", "town"].filter((item) => tokens.includes(item)).sort().join(" ");
-  };
-  const left = kind(a);
-  const right = kind(b);
-  return Boolean(left && right && left !== right);
+  const cacheKey = `${a}\0${b}`;
+  const cached = CLUB_KIND_CONFLICT_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const left = clubKindOf(a);
+  const right = clubKindOf(b);
+  const conflict = Boolean(left && right && left !== right);
+  if (CLUB_KIND_CONFLICT_CACHE.size > 200_000) CLUB_KIND_CONFLICT_CACHE.clear();
+  CLUB_KIND_CONFLICT_CACHE.set(cacheKey, conflict);
+  return conflict;
+}
+
+const NAMES_CLOSE_CACHE = new Map<string, boolean>();
+const NAMES_ALIGN_CACHE = new Map<string, boolean>();
+const LEAGUE_KEY_CACHE = new Map<string, string>();
+
+function cachedBool(cache: Map<string, boolean>, key: string, value: boolean): boolean {
+  if (cache.size > 200_000) cache.clear();
+  cache.set(key, value);
+  return value;
 }
 
 function namesClose(a: string, b: string): boolean {
+  const cacheKey = `${a}\0${b}`;
+  const cached = NAMES_CLOSE_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  return cachedBool(NAMES_CLOSE_CACHE, cacheKey, namesCloseUncached(a, b));
+}
+
+function namesCloseUncached(a: string, b: string): boolean {
   const squadA = squadSide(a);
   const squadB = squadSide(b);
   if (squadA.youth !== squadB.youth) return false;
   if (!reserveMarksAgree(a, b)) return false;
   if (clubKindConflict(a, b)) return false;
   if (aliasTeamsMatch(a, b)) return true;
-  if (teamNamesMatch(a, b, true)) return true;
-  if (clubSuffixAlign(a, b)) return true;
-  const left = normTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
-  const right = normTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  if (!latinNamesUnrelated(a, b) && !mixedScriptNames(a, b)) {
+    if (teamNamesMatch(a, b, true)) return true;
+    if (clubSuffixAlign(a, b)) return true;
+  }
+  const left = strippedNormTeam(a);
+  const right = strippedNormTeam(b);
   if (!left || !right || left.length < 2 || right.length < 2) return false;
   if (left === "女足" || right === "女足" || left === "足球女足" || right === "足球女足") return false;
   if (left === right) return true;
@@ -490,8 +587,8 @@ function namesClose(a: string, b: string): boolean {
     const rest = longer.replace(shorter, "");
     if (!rest || /^(futebol|sad|clube|fc|sc|cf)+$/.test(rest)) return true;
   }
-  const foldedLeft = foldTeam(a.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
-  const foldedRight = foldTeam(b.replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ").replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " "));
+  const foldedLeft = foldTeam(strippedTeamName(a));
+  const foldedRight = foldTeam(strippedTeamName(b));
   if (foldedLeft && foldedRight && foldedLeft === foldedRight) return true;
   if (foldedLeft.length >= 3 && foldedRight.length >= 3 && (foldedLeft.startsWith(foldedRight) || foldedRight.startsWith(foldedLeft))) {
     const shorter = foldedLeft.length <= foldedRight.length ? foldedLeft : foldedRight;
@@ -501,7 +598,9 @@ function namesClose(a: string, b: string): boolean {
   }
   const max = Math.max(foldedLeft.length, foldedRight.length);
   if (max < 6) return false;
-  return editDistance(foldedLeft, foldedRight) <= Math.max(1, Math.floor(max * 0.22));
+  const limit = Math.max(1, Math.floor(max * 0.22));
+  if (Math.abs(foldedLeft.length - foldedRight.length) > limit) return false;
+  return editDistance(foldedLeft, foldedRight, limit) <= limit;
 }
 
 function sideClose(match: Match, home: string, away: string): boolean {
@@ -730,8 +829,43 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
   return next.map(settleLiveMatch);
 }
 
+function latinOnlyName(value: string): boolean {
+  return /[A-Za-z]/.test(value) && !/[\u4e00-\u9fff]/.test(value);
+}
+
+function mixedScriptNames(a: string, b: string): boolean {
+  const aHan = /[\u4e00-\u9fff]/.test(a);
+  const bHan = /[\u4e00-\u9fff]/.test(b);
+  const aLat = /[A-Za-z]/.test(a);
+  const bLat = /[A-Za-z]/.test(b);
+  if (!((aHan && bLat && !bHan) || (bHan && aLat && !aHan))) return false;
+  if (aliasTeamsMatch(a, b)) return false;
+  const zhLeft = teamNameZh(a);
+  const zhRight = teamNameZh(b);
+  return !(zhLeft && zhRight && /[\u4e00-\u9fff]/.test(zhLeft) && /[\u4e00-\u9fff]/.test(zhRight) && zhLeft === zhRight);
+}
+
+function latinNamesUnrelated(a: string, b: string): boolean {
+  if (!a || !b || !latinOnlyName(a) || !latinOnlyName(b)) return false;
+  if (aliasTeamsMatch(a, b)) return false;
+  const zhLeft = teamNameZh(a);
+  const zhRight = teamNameZh(b);
+  if (zhLeft && zhRight && /[\u4e00-\u9fff]/.test(zhLeft) && /[\u4e00-\u9fff]/.test(zhRight) && zhLeft === zhRight) return false;
+  const left = normalizeTeamName(a);
+  const right = normalizeTeamName(b);
+  if (!left || !right) return false;
+  if (left === right || left.includes(right) || right.includes(left)) return false;
+  const leftTokens = teamTokens(a);
+  const rightTokens = teamTokens(b);
+  return !leftTokens.some((token) => rightTokens.some((other) => token === other || (token.length >= 3 && other.length >= 3 && (token.startsWith(other) || other.startsWith(token) || token.includes(other) || other.includes(token)))));
+}
+
 function namesAlignLoose(left: string, right: string): boolean {
-  return aliasTeamsMatch(left, right) || namesClose(left, right) || teamNamesMatch(left, right, true) || clubSuffixAlign(left, right);
+  const cacheKey = `${left}\0${right}`;
+  const cached = NAMES_ALIGN_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  if (latinNamesUnrelated(left, right) || mixedScriptNames(left, right)) return cachedBool(NAMES_ALIGN_CACHE, cacheKey, namesClose(left, right));
+  return cachedBool(NAMES_ALIGN_CACHE, cacheKey, aliasTeamsMatch(left, right) || namesClose(left, right) || teamNamesMatch(left, right, true) || clubSuffixAlign(left, right));
 }
 
 function quoteFilled(quote: { line?: number | null; leftEu?: number | null; rightEu?: number | null; homeEu?: number | null; drawEu?: number | null; awayEu?: number | null } | null | undefined): boolean {
@@ -779,12 +913,21 @@ function unifyLeagueKey(value: string): string {
 
 function leagueMergeKey(match: Match): string {
   const blob = `${match.leagueName || ""} ${match.leagueNameZh || ""}`.trim();
+  const cached = LEAGUE_KEY_CACHE.get(blob);
+  if (cached !== undefined) return cached;
   const canon = canonicalLeagueLabel(blob);
-  if (canon) return unifyLeagueKey(canon);
-  let zh = (match.leagueNameZh || "").replace(/\s+/g, "");
-  zh = zh.replace(/超级联赛/g, "超").replace(/葡萄牙超/g, "葡超");
-  if (/[\u4e00-\u9fff]/.test(zh)) return unifyLeagueKey(zh);
-  return unifyLeagueKey((match.leagueName || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ""));
+  let key = "";
+  if (canon) key = unifyLeagueKey(canon);
+  else {
+    let zh = (match.leagueNameZh || "").replace(/\s+/g, "");
+    zh = zh.replace(/超级联赛/g, "超").replace(/葡萄牙超/g, "葡超");
+    key = /[\u4e00-\u9fff]/.test(zh)
+      ? unifyLeagueKey(zh)
+      : unifyLeagueKey((match.leagueName || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ""));
+  }
+  if (LEAGUE_KEY_CACHE.size > 4_000) LEAGUE_KEY_CACHE.clear();
+  LEAGUE_KEY_CACHE.set(blob, key);
+  return key;
 }
 
 function fixtureYouthKey(match: Match): string {
@@ -848,6 +991,14 @@ function genderCompatible(left: Match, right: Match): boolean {
   return liveOrphan(left) || liveOrphan(right);
 }
 
+function kickoffMaybeClose(base: Match, bets: Match): boolean {
+  if (base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate) return true;
+  const kickA = Date.parse(base.kickoff);
+  const kickB = Date.parse(bets.kickoff);
+  if (Number.isFinite(kickA) && Number.isFinite(kickB)) return Math.abs(kickA - kickB) <= 6 * 60 * 60_000;
+  return !base.singaporeDate || !bets.singaporeDate || base.singaporeDate === bets.singaporeDate;
+}
+
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
   if (!genderCompatible(base, bets)) return false;
@@ -863,12 +1014,22 @@ function sameBetsFixture(base: Match, bets: Match): boolean {
     || sideCloseLoose(base, bets.away.nameZh, bets.home.nameZh);
 }
 
-export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive = false): Match[] {
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive = false): Promise<Match[]> {
   const used = new Set<string>();
-  const merged = base.map((match) => {
-    const hits = bets.filter((item) => !used.has(item.id) && sameBetsFixture(match, item));
+  const merged: Match[] = [];
+  for (let index = 0; index < base.length; index += 1) {
+    const match = base[index];
+    if (index > 0) await yieldEventLoop();
+    const hits = bets.filter((item) => !used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item));
     const hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
-    if (!hit) return match;
+    if (!hit) {
+      merged.push(match);
+      continue;
+    }
     for (const item of hits) used.add(item.id);
     const swapped = sideCloseLoose(match, hit.away.name, hit.home.name) && !sideCloseLoose(match, hit.home.name, hit.away.name);
     const liveHit = hit.state === "in" || match.state === "in";
@@ -881,7 +1042,7 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
     const homeScore = swapped ? hit.away.score : hit.home.score;
     const awayScore = swapped ? hit.home.score : hit.away.score;
     const inplayHit = hits.find((item) => item.state === "in" && item.statusText !== "待定") || (hit.state === "in" ? hit : null);
-    return {
+    merged.push({
       ...match,
       id: match.id.startsWith("ls-") ? match.id : (inplayHit?.id || match.id),
       betsEventId: inplayHit?.betsEventId || inplayHit?.id.replace(/^bf-/, "") || hit.betsEventId || hit.id.replace(/^bf-/, ""),
@@ -909,14 +1070,16 @@ export function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive 
       hasLiveOdds: Boolean(match.hasLiveOdds || hit.hasLiveOdds || match.market || match.referenceLine),
       market: preferMarket(match.market, hit.market),
       referenceLine: match.referenceLine || hit.referenceLine,
-    };
-  });
+    });
+  }
   for (const item of bets) {
     if (!used.has(item.id)) merged.push(item);
   }
   const deduped: Match[] = [];
-  for (const match of merged) {
-    const index = deduped.findIndex((item) => sameBetsFixture(item, match));
+  for (let indexAt = 0; indexAt < merged.length; indexAt += 1) {
+    const match = merged[indexAt];
+    if (indexAt > 0 && indexAt % 4 === 0) await yieldEventLoop();
+    const index = deduped.findIndex((item) => kickoffMaybeClose(item, match) && sameBetsFixture(item, match));
     if (index < 0) {
       deduped.push(match);
       continue;

@@ -5303,6 +5303,24 @@ html[data-theme="light"] .goal-net-mesh { stroke: rgba(51, 65, 85, 0.72); }
   justify-content: space-between;
   margin-top: 8px;
 }
+.follow-strip-head-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+.follow-strip-collapsed {
+  display: inline-flex;
+  align-items: center;
+}
+.follow-strip-icon {
+  border: 0;
+  background: transparent;
+  color: var(--gold);
+  padding: 8px 10px 8px 0;
+}
+.follow-strip-red {
+  color: #fb7185;
+  font-size: 11px;
+}
 .follow-strip-pill {
   display: inline-flex;
   align-items: center;
