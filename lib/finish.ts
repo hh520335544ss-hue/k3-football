@@ -11,6 +11,16 @@ export function unnamedEventLabel(home: boolean | null, type: MatchEvent["type"]
   return `${side}事件`;
 }
 
+export function unnamedEventAction(type: MatchEvent["type"]): string {
+  if (type === "penalty") return "点球";
+  if (type === "own-goal") return "乌龙";
+  if (type === "goal") return "进球";
+  if (type === "yellow") return "黄牌";
+  if (type === "red") return "红牌";
+  if (type === "sub") return "换人";
+  return "比赛事件";
+}
+
 function fragmentPlayerName(name: string): boolean {
   return /[()[\]{}]/.test(name) || /\)\s*[-–—]/.test(name) || /[-–—]\s*$/.test(name);
 }

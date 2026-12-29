@@ -1729,7 +1729,7 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
   if (!/^\d{1,12}$/.test(eventId)) throw new Error("比赛编号无效");
   const cacheKey = `bf:detail:${eventId}:${token.slice(-6)}`;
   const cached = cacheGet<MatchDetail>(cacheKey);
-  if (cached) return cached;
+  if (cached && !detailMissingScoredEvents(cached)) return cached;
   const stale = cacheGetStale<MatchDetail>(cacheKey);
   if (betsCoolingDown() && stale) return stale;
   const viewPath = `/v1/event/view?event_id=${encodeURIComponent(eventId)}`;
@@ -1782,7 +1782,11 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
   const englishEvents = asArray(englishRow.events).length
     ? eventsFromView(englishRow, match.home.id, match.away.id, homeNames, awayNames)
     : [];
-  const events = mergeMatchEvents(zhEvents, englishEvents, match.home.id, match.away.id);
+  let events = mergeMatchEvents(zhEvents, englishEvents, match.home.id, match.away.id);
+  if (!events.length) {
+    const historyEvents = await eventsFromHistory(eventId, token, match.home.id, match.away.id, homeNames, awayNames);
+    if (historyEvents.length) events = historyEvents;
+  }
   const reconciled = reconcileEventSides({
     ...match,
     events: events.length ? events : match.events,
@@ -1792,6 +1796,38 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
     commentary: [],
     lineups,
   };
-  cacheSet(cacheKey, detail, match.state === "in" ? DETAIL_LIVE_TTL_MS : DETAIL_PRE_TTL_MS);
+  const incomplete = detailMissingScoredEvents(detail);
+  cacheSet(cacheKey, detail, incomplete ? 20_000 : match.state === "in" ? DETAIL_LIVE_TTL_MS : DETAIL_PRE_TTL_MS);
   return detail;
+}
+
+function detailMissingScoredEvents(detail: Pick<MatchDetail, "state" | "home" | "away" | "events">): boolean {
+  if (detail.state === "pre") return false;
+  const goals = (detail.home.score ?? 0) + (detail.away.score ?? 0);
+  if (goals <= 0) return false;
+  return !(detail.events || []).some((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
+}
+
+async function eventsFromHistory(
+  eventId: string,
+  token: string,
+  homeId: string,
+  awayId: string,
+  homeNames: string[],
+  awayNames: string[],
+): Promise<MatchEvent[]> {
+  try {
+    const payload = await fetchBets(`/v1/event/history?event_id=${encodeURIComponent(eventId)}&qty=1`, token);
+    const results = asRecord(payload.results);
+    const rows = [...asArray(results.h2h), ...asArray(results.home), ...asArray(results.away), ...asArray(payload.results)];
+    for (const raw of rows) {
+      const row = asRecord(raw);
+      if (str(row.id) !== eventId && str(row.event_id) !== eventId) continue;
+      const events = eventsFromView(row, homeId, awayId, homeNames, awayNames);
+      if (events.length) return events;
+    }
+  } catch {
+    /* history is only a fallback when event/view has no incidents */
+  }
+  return [];
 }

@@ -457,6 +457,19 @@ const TEAM_ZH_RAW: Record<string, string> = {
   索西埃特奥姆尼斯波尔特斯拉尔梅埃: "皇家军队",
   "zoman fc": "佐曼",
   zoman: "佐曼",
+  "mumbai soccer prodigies": "孟买足球神童",
+  "mumbai prodigies": "孟买足球神童",
+  "bashundhara kings": "巴顺达拉国王",
+  bashundhara: "巴顺达拉国王",
+  "wa mostaganem": "WA穆斯塔加奈姆",
+  "mostaganem wa": "WA穆斯塔加奈姆",
+  "hercilio luz": "埃西利奥卢斯",
+  "hercilio luz fc": "埃西利奥卢斯",
+  "mcb oued sly": "MCB韦德西利",
+  "orb oued fodda": "ORB韦德福达",
+  "wb meftah": "WB梅夫塔",
+  "pwd sports club": "PWD体育",
+  "pwd sports": "PWD体育",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -534,7 +547,13 @@ function aliasKeys(name: string): string[] {
 export function rememberTeamNamePair(english: string, chinese: string): void {
   const zh = chinese.trim();
   if (!zh || !usableChineseName(zh)) return;
-  for (const key of aliasKeys(english)) LIVE_NAME_ZH.set(key, zh);
+  const pinned = dictionaryName(english) || (squadMarks(english).base ? dictionaryName(squadMarks(english).base) : "");
+  const next = pinned || zh;
+  for (const key of aliasKeys(english)) {
+    const previous = LIVE_NAME_ZH.get(key) || "";
+    if (previous && previous !== next && !pinned) continue;
+    LIVE_NAME_ZH.set(key, next);
+  }
 }
 
 export function cachedTeamNameZh(english: string): string {
@@ -793,10 +812,8 @@ function withSquadMarks(name: string, marks: { women: boolean; youth: string }):
   if (!next) return "";
   const spaced = latinDisplayName(next);
   if (marks.women && !next.includes("女")) next = spaced ? `${next} 女足` : `${next}女足`;
-  if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = spaced || latinDisplayName(next.replace(/\s*女足$/, "")) ? `${next} ${marks.youth}` : `${next}${marks.youth}`;
-  return next
-    .replace(/([A-Za-z0-9])\s+女足/g, "$1女足")
-    .replace(/([A-Za-z0-9])\s+(U\d{2})\b/gi, "$1$2");
+  if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = `${next} ${marks.youth}`;
+  return next.replace(/([A-Za-z0-9\u4e00-\u9fff])(U\d{2})\b/gi, "$1 $2");
 }
 
 function bareChinese(value: string): string {
@@ -891,7 +908,9 @@ export function isEnglandPremier(blob: string): boolean {
 }
 
 function compactClubMarks(name: string): string {
-  return name.replace(/([A-Za-z0-9])\s+女足/g, "$1女足").replace(/([A-Za-z0-9])\s+(U\d{2})\b/gi, "$1$2");
+  return name
+    .replace(/([A-Za-z0-9])\s+女足/g, "$1女足")
+    .replace(/([A-Za-z0-9\u4e00-\u9fff])(U\d{2})\b/gi, "$1 $2");
 }
 
 export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; sport?: string; home: { name: string; nameZh: string }; away: { name: string; nameZh: string } }>(match: T): T {

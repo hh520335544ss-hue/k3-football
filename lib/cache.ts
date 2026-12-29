@@ -1,7 +1,7 @@
 type Entry<T> = { expires: number; value: T };
 
 const store = new Map<string, Entry<unknown>>();
-const CACHE_MAX = 600;
+const CACHE_MAX = 4000;
 const STALE_KEEP_MS = 6 * 60 * 60_000;
 
 function prune(): void {

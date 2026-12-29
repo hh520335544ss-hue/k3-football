@@ -95,6 +95,12 @@ function hasStartingLineup(lineups: MatchDetail["lineups"]): boolean {
   return Boolean(lineups && (lineups.home.some((player) => player.starter) || lineups.away.some((player) => player.starter)));
 }
 
+function findRememberedLiveScore(detail: MatchDetail): Match | null {
+  const snap = findMatchSnapshot(detail);
+  if (snap?.id.startsWith("ls-") && sameFixture(detail, snap)) return snap;
+  return null;
+}
+
 async function recoverLiveScoreMatch(detail: MatchDetail): Promise<Match | null> {
   const date = detail.singaporeDate || formatSingaporeDate();
   const dates = [...new Set([date, formatSingaporeDate(), shiftSingaporeDate(date, -1), shiftSingaporeDate(date, 1)])];
@@ -146,10 +152,12 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
   }
   if (snap) next = overlayBoardSnapshot(next, snap);
   if (betsId) next = { ...next, betsEventId: next.betsEventId || betsId };
-  const eventsNeedNames = (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
+  const scored = (next.home.score ?? 0) + (next.away.score ?? 0) > 0;
+  const eventsMissing = scored && !(next.events || []).some((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
+  const eventsNeedNames = eventsMissing || (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
   if ((!hasStartingLineup(next.lineups) || eventsNeedNames) && !next.id.startsWith("ls-")) {
     try {
-      const liveHit = (snap?.id.startsWith("ls-") ? snap : null) || await recoverLiveScoreMatch(next);
+      const liveHit = (snap?.id.startsWith("ls-") ? snap : null) || findRememberedLiveScore(next) || await recoverLiveScoreMatch(next);
       if (liveHit?.id.startsWith("ls-")) {
         const live = await loadLiveScoreDetail(liveHit.id);
         next = mergeLiveSources(next, { ...live, id: next.id, betsEventId: next.betsEventId || live.betsEventId });
@@ -158,7 +166,8 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
       /* keep the current detail if LiveScore lineups or incidents are briefly unavailable */
     }
   }
-  const stillUnnamed = (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
+  const stillMissing = scored && !(next.events || []).some((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
+  const stillUnnamed = stillMissing || (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
   if (stillUnnamed) {
     try {
       const extras = await loadEspnMatchExtras(next);

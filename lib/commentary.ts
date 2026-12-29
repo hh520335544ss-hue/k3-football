@@ -1,5 +1,5 @@
 import { localizeEventLine } from "./event-zh";
-import { eventHasNamedPlayer, eventSideOf, unnamedEventLabel } from "./finish";
+import { eventHasNamedPlayer, eventSideOf, unnamedEventAction } from "./finish";
 import { parseFootballMinute } from "./football-clock";
 import { minuteValue } from "./match-visual";
 import { playerDisplayName } from "./player-zh";
@@ -50,7 +50,7 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const who = side.tag ? `[${side.tag}] ${side.name}` : side.name;
   const named = eventHasNamedPlayer(event);
   const player = named ? playerDisplayName(event.player) : "";
-  const unnamedGoal = unnamedEventLabel(side.home, event.type === "own-goal" ? "own-goal" : "goal");
+  const unnamedGoal = unnamedEventAction(event.type === "own-goal" ? "own-goal" : event.type === "penalty" ? "penalty" : "goal");
   const minute = event.minute || "—";
   const shownHome = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
     ? (homeScore + awayScore > 0 ? homeScore : (match.home.score ?? 0))
@@ -72,8 +72,8 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   if (event.type === "own-goal") {
     return `${minute} 【乌龙】${who}${player ? ` ${player} 打进乌龙` : unnamedGoal}，当前比分 ${score}`;
   }
-  if (event.type === "yellow") return `${minute} 【黄牌】${who}${player ? ` ${player} 吃到黄牌` : unnamedEventLabel(side.home, "yellow")}`;
-  if (event.type === "red") return `${minute} 【红牌】${who}${player ? ` ${player} 被罚下场` : unnamedEventLabel(side.home, "red")}`;
+  if (event.type === "yellow") return `${minute} 【黄牌】${who}${player ? ` ${player} 吃到黄牌` : unnamedEventAction("yellow")}`;
+  if (event.type === "red") return `${minute} 【红牌】${who}${player ? ` ${player} 被罚下场` : unnamedEventAction("red")}`;
   if (event.type === "sub") {
     const onName = playerDisplayName(event.playerOn || event.player);
     const offName = playerDisplayName(event.playerOff || "");
@@ -247,7 +247,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
     if (event.type === "goal" || event.type === "penalty" || event.type === "own-goal") {
       const kind = event.type === "penalty" ? "点球" : event.type === "own-goal" ? "乌龙" : "进球";
       const assist = event.assist ? playerDisplayName(event.assist) : "";
-      const unnamed = unnamedEventLabel(side.home, "goal");
+      const unnamed = unnamedEventAction(event.type === "penalty" ? "penalty" : event.type === "own-goal" ? "own-goal" : "goal");
       const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
       const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
       const goalTitle = event.unnamed && /第.+分钟 进球/.test(event.text || "")
@@ -275,7 +275,7 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
         minute: minuteBadge(event.minute),
         teamName: side.name,
         teamTag: side.tag,
-        title: player ? `${player} ${event.type === "red" ? "红牌" : "黄牌"}` : unnamedEventLabel(side.home, event.type),
+        title: player ? `${player} ${event.type === "red" ? "红牌" : "黄牌"}` : unnamedEventAction(event.type),
         detail: "",
         score: "",
         home: side.home !== false,

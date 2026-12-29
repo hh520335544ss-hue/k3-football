@@ -69,6 +69,13 @@ function matchFromTick(tick: LiveTick, date: string): Match {
   });
 }
 
+function liveBoardSignature(matches: Match[]): string {
+  return matches
+    .filter((match) => match.state === "in")
+    .map((match) => `${match.id}:${match.home.score ?? ""}:${match.away.score ?? ""}:${match.minute || ""}:${match.statusText || ""}`)
+    .join("|");
+}
+
 export async function overlayTodayLive(payload: ScoreboardPayload, token: string, date: string): Promise<ScoreboardPayload> {
   if (date !== formatSingaporeDate() || payload.sport && payload.sport !== "football") return payload;
   const snapshot = peekLiveFast(token);
@@ -77,6 +84,7 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
   const liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
   let matches = payload.matches;
   let changed = false;
+  const before = liveBoardSignature(matches);
   if (ticks.length) {
     const next = applyLiveTicks(matches, ticks);
     if (next !== matches) {
@@ -85,8 +93,11 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
     }
   }
   if (liveMatches.length) {
-    matches = ensureInplayMatches(matches, liveMatches.map((match) => localizeMatchNames(settleLiveMatch(match))));
-    changed = true;
+    const merged = ensureInplayMatches(matches, liveMatches.map((match) => localizeMatchNames(settleLiveMatch(match))));
+    if (liveBoardSignature(merged) !== before || merged.length !== matches.length) {
+      matches = merged;
+      changed = true;
+    }
   }
   const missing = ticks.filter((tick) => !matches.some((match) => tickMatches(match, tick) || match.id === tick.id));
   if (missing.length) {
@@ -100,7 +111,7 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
       changed = true;
     }
   }
-  if (changed) {
+  if (changed && (matches.length !== payload.matches.length || liveBoardSignature(matches) !== before || missing.length > 0)) {
     matches = guardFootballBoard(collapseBetsFixtures(matches.map((match) => settleLiveMatch(match))), date);
   }
   return {

@@ -157,10 +157,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const token = betsTokenOf(request, hostedBets);
     if (!token) return liveJson({ ok: false, error: "BetsAPI 未配置" }, 400);
     try {
-      const match = await overlayDetailClock(await loadDetailSwr(detailCacheKey(id, paid), async () => {
+      const match = localizeMatchNames(await overlayDetailClock(await loadDetailSwr(detailCacheKey(id, paid), async () => {
         const loaded = await loadBetsFootballDetail(id, token);
         return finishFootballDetail(loaded, request, hostedBets, footballKey);
-      }), token);
+      }), token));
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, token);
@@ -197,7 +197,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           apiFootballKey: footballKey,
         }), 4000, loaded)) as MatchDetail;
       });
-      const liveMatch = id.startsWith("ls-") ? await overlayDetailClock(match, betsTokenOf(request, hostedBets)) : match;
+      const liveMatch = id.startsWith("ls-") ? localizeMatchNames(await overlayDetailClock(match, betsTokenOf(request, hostedBets))) : match;
       rememberMatchIds([liveMatch]);
       rememberMatchSnapshots([liveMatch as Match]);
       return liveJson({ ok: true, match: liveMatch, fetchedAt: new Date().toISOString() });

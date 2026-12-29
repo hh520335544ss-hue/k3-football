@@ -16,6 +16,11 @@ const ESPN_ODDS_TTL_MS = 60_000;
 const BETS_ODDS_TTL_MS = 45_000;
 const LIVE_LIST_ODDS_TTL_MS = 20_000;
 const PRE_LIST_ODDS_TTL_MS = 8 * 60_000;
+const PRE_LIST_ODDS_MISS_TTL_MS = 75_000;
+const CORNER_PRE_TTL_MS = 15 * 60_000;
+const CORNER_LIVE_TTL_MS = 90_000;
+const CORNER_ROUND_MIN = 8;
+const CORNER_ROUND_IDLE = 24;
 const LIVE_LIST_ODDS_BUDGET_MS = 3200;
 const LIVE_LIST_ODDS_CONCURRENCY = 3;
 const LIVE_LIST_ODDS_CAP = 18;
@@ -886,6 +891,36 @@ function listOddsCacheKey(eventId: string, token: string, live: boolean): string
   return `odds:list:bet365:c6:${live ? "live" : "pre"}:${eventId}:${token.slice(-4)}`;
 }
 
+function cornerCacheKey(eventId: string, token: string): string {
+  return `odds:corner:bet365:${eventId}:${token.slice(-4)}`;
+}
+
+function bookHasPrice(book: MarketBook | null | undefined): boolean {
+  return Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen));
+}
+
+function withRememberedCorners(book: MarketBook, eventId: string, token: string): MarketBook {
+  if (book.cornerOpen || book.cornerLive) return book;
+  const remembered = cacheGet<{ cornerOpen: MarketBook["cornerOpen"]; cornerLive: MarketBook["cornerLive"]; cornerKind?: MarketBook["cornerKind"] }>(cornerCacheKey(eventId, token))
+    || cacheGetStale<{ cornerOpen: MarketBook["cornerOpen"]; cornerLive: MarketBook["cornerLive"]; cornerKind?: MarketBook["cornerKind"] }>(cornerCacheKey(eventId, token));
+  if (!remembered?.cornerOpen && !remembered?.cornerLive) return book;
+  return {
+    ...book,
+    cornerOpen: remembered.cornerOpen ?? null,
+    cornerLive: remembered.cornerLive ?? null,
+    cornerKind: remembered.cornerKind || book.cornerKind,
+  };
+}
+
+function rememberCornerQuote(eventId: string, token: string, live: boolean, book: MarketBook): void {
+  if (!book.cornerOpen && !book.cornerLive) return;
+  cacheSet(cornerCacheKey(eventId, token), {
+    cornerOpen: book.cornerOpen ?? null,
+    cornerLive: book.cornerLive ?? null,
+    cornerKind: book.cornerKind,
+  }, live ? CORNER_LIVE_TTL_MS : CORNER_PRE_TTL_MS);
+}
+
 function cachedListBook(eventId: string, token: string, live: boolean): MarketBook | null | undefined {
   const hit = cacheGet<{ book: MarketBook | null }>(listOddsCacheKey(eventId, token, live));
   if (hit) return hit.book;
@@ -899,8 +934,11 @@ function cachedListBook(eventId: string, token: string, live: boolean): MarketBo
 async function loadBet365ListSummary(eventId: string, token: string, live = true): Promise<MarketBook | null> {
   const cacheKey = listOddsCacheKey(eventId, token, live);
   const cached = cachedListBook(eventId, token, live);
-  if (cached !== undefined) return cached;
-  if (betsCoolingDown()) return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+  if (cached !== undefined) return cached ? withRememberedCorners(cached, eventId, token) : cached;
+  if (betsCoolingDown()) {
+    const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+    return stale ? withRememberedCorners(stale, eventId, token) : null;
+  }
   try {
     const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
     const results = asRecord(summary.results);
@@ -909,11 +947,20 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
       ? bookFromSummary({ results: { bet365: results[sourceKey] } }, "bet365", "football")
       : null;
     const usable = Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen || book.cornerOpen || book.cornerLive));
-    const slim = usable && book ? book : null;
-    cacheSet(cacheKey, { book: slim }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
-    return slim;
+    const previous = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book;
+    const merged = usable && book ? withRememberedCorners({
+      ...book,
+      cornerOpen: book.cornerOpen || previous?.cornerOpen || null,
+      cornerLive: book.cornerLive || previous?.cornerLive || null,
+      cornerKind: book.cornerKind || previous?.cornerKind,
+    }, eventId, token) : null;
+    if (merged) rememberCornerQuote(eventId, token, live, merged);
+    const ttl = merged ? (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS) : (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_MISS_TTL_MS);
+    cacheSet(cacheKey, { book: merged }, ttl);
+    return merged;
   } catch {
-    return cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+    const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
+    return stale ? withRememberedCorners(stale, eventId, token) : null;
   }
 }
 
@@ -924,17 +971,19 @@ export function applyCachedPrematchBooks(matches: Match[], token: string): Match
     if (match.state !== "pre" && match.state !== "in" && match.state !== "post") return match;
     const eventId = match.betsEventId || (match.id.startsWith("bf-") ? match.id.slice(3) : "");
     if (!/^\d{1,12}$/.test(eventId)) return match;
-    const book = cachedListBook(eventId, token, match.state === "in");
-    if (!book) return match;
-    if (!match.market) return applyMarket(match, book);
-    if (match.market.cornerOpen || match.market.cornerLive || (!book.cornerOpen && !book.cornerLive)) return match;
+    const cached = cachedListBook(eventId, token, match.state === "in");
+    const book = cached ? withRememberedCorners(cached, eventId, token) : cached;
+    const corners = withRememberedCorners(match.market || book || { cornerOpen: null, cornerLive: null } as MarketBook, eventId, token);
+    if (!book && !match.market) return match;
+    if (!match.market) return book ? applyMarket(match, book) : match;
+    if (match.market.cornerOpen || match.market.cornerLive || (!corners.cornerOpen && !corners.cornerLive && !book?.cornerOpen && !book?.cornerLive)) return match;
     return {
       ...match,
       market: {
         ...match.market,
-        cornerOpen: book.cornerOpen,
-        cornerLive: book.cornerLive,
-        cornerKind: book.cornerKind || match.market.cornerKind,
+        cornerOpen: corners.cornerOpen || book?.cornerOpen || match.market.cornerOpen,
+        cornerLive: corners.cornerLive || book?.cornerLive || match.market.cornerLive,
+        cornerKind: corners.cornerKind || book?.cornerKind || match.market.cornerKind,
       },
     };
   });
@@ -965,35 +1014,39 @@ function backfillRank(match: Match): number {
 }
 
 function rememberCornerBook(eventId: string, token: string, live: boolean, book: MarketBook): void {
+  rememberCornerQuote(eventId, token, live, book);
   const cacheKey = listOddsCacheKey(eventId, token, live);
-  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
-  if (!cached?.book) return;
+  const cached = cacheGet<{ book: MarketBook | null }>(cacheKey) || cacheGetStale<{ book: MarketBook | null }>(cacheKey);
+  const base = cached?.book && bookHasPrice(cached.book) ? cached.book : bookHasPrice(book) ? book : null;
+  if (!base) return;
   cacheSet(cacheKey, {
     book: {
-      ...cached.book,
-      cornerOpen: book.cornerOpen ?? cached.book.cornerOpen ?? null,
-      cornerLive: book.cornerLive ?? cached.book.cornerLive ?? null,
-      cornerKind: book.cornerKind || cached.book.cornerKind,
+      ...base,
+      cornerOpen: book.cornerOpen ?? base.cornerOpen ?? null,
+      cornerLive: book.cornerLive ?? base.cornerLive ?? null,
+      cornerKind: book.cornerKind || base.cornerKind,
     },
   }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
 }
 
 function scheduleCornerBackfill(matches: Match[], token: string): void {
-  if (!token || cornerBusy || backfillBusy || betsCoolingDown() || !matches.length) return;
+  if (!token || cornerBusy || betsCoolingDown() || !matches.length) return;
   const now = Date.now();
+  const pendingPrices = matches.some((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && (match.state === "in" || match.state === "pre" || match.state === "post"));
+  const quota = pendingPrices ? CORNER_ROUND_MIN : CORNER_ROUND_IDLE;
   const targets = matches
     .filter((match) => hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && !match.market?.cornerOpen && !match.market?.cornerLive)
     .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
-    .slice(0, 8);
+    .slice(0, quota);
   if (!targets.length) return;
   cornerBusy = true;
   void (async () => {
     const patched: Match[] = [];
     try {
       for (const match of targets) {
-        if (backfillBusy || betsCoolingDown()) break;
+        if (betsCoolingDown()) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         if (!match.market) continue;
         const withCorners = await attachCornerQuotes(match.market, eventId, "bet365", token, "football");
@@ -1010,18 +1063,16 @@ function scheduleCornerBackfill(matches: Match[], token: string): void {
 
 export function scheduleMarketBackfill(matches: Match[], token: string): void {
   if (!token || !matches.length) return;
+  scheduleCornerBackfill(matches, token);
   if (backfillBusy) return;
   const now = Date.now();
   const targets = matches
     .filter((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")))
-    .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
+    .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post" || match.state === "other")
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
     .slice(0, 48);
-  if (!targets.length) {
-    scheduleCornerBackfill(matches, token);
-    return;
-  }
+  if (!targets.length) return;
   backfillBusy = true;
   void (async () => {
     const patched: Match[] = [];
@@ -1033,7 +1084,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         if (!match) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         const book = await loadBet365ListSummary(eventId, token, match.state === "in");
-        if (book) patched.push(applyMarket(match, book));
+        if (book) patched.push(applyMarket(match, withRememberedCorners(book, eventId, token)));
       }
     };
     try {
@@ -1078,7 +1129,12 @@ export async function attachLiveBet365Summaries(matches: Match[], token: string)
   await Promise.all(Array.from({ length: Math.min(LIVE_LIST_ODDS_CONCURRENCY, pending.length) }, () => worker()));
   return matches.map((match) => {
     const book = books.get(match.id);
-    return book ? applyMarket(match, book) : match;
+    if (!book) return match;
+    const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+    const kept = match.market && (match.market.cornerOpen || match.market.cornerLive) && !book.cornerOpen && !book.cornerLive
+      ? { ...book, cornerOpen: match.market.cornerOpen, cornerLive: match.market.cornerLive, cornerKind: match.market.cornerKind || book.cornerKind }
+      : book;
+    return applyMarket(match, withRememberedCorners(kept, eventId, token));
   });
 }
 
