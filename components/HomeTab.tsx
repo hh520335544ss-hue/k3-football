@@ -13,6 +13,14 @@ import { APP_NAME } from "@/lib/version";
 import { depthTiltHandlers } from "@/components/DepthTilt";
 import { useEffect, useMemo, useState } from "react";
 
+function pickHomeFeatured(matches: Match[], footballChannel: boolean): Match | null {
+  if (footballChannel || matches.length === 0) return pickFeaturedMatch(matches);
+  const today = formatSingaporeDate();
+  const todayUpcoming = matches.filter((match) => isHotMatch(match) && match.singaporeDate === today && (match.state === "in" || match.state === "pre"));
+  if (todayUpcoming.length) return pickFeaturedMatch(todayUpcoming);
+  return pickFeaturedMatch(matches);
+}
+
 function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
   const today = formatSingaporeDate();
   const rank = (match: Match) => {
@@ -30,6 +38,11 @@ function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
   const rankB = rank(b);
   if (rankA !== rankB) return rankA - rankB;
   if (rankA <= 4) {
+    if (!footballChannel) {
+      const todayA = a.singaporeDate === today ? 0 : 1;
+      const todayB = b.singaporeDate === today ? 0 : 1;
+      if (todayA !== todayB) return todayA - todayB;
+    }
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
     return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
@@ -138,7 +151,7 @@ export function HomeTab({
       if (footballChannel) return !match.sport || match.sport === "football";
       return match.sport === selected.sport;
     });
-  const featured = starsChannel ? null : pickFeaturedMatch(scopedMatches);
+  const featured = starsChannel ? null : pickHomeFeatured(scopedMatches, footballChannel);
   const feedMatches = scopedMatches
     .filter((match) => {
       if (!footballChannel) return true;
@@ -410,7 +423,7 @@ export function HomeTab({
               </>
             ) : shownFeed.length === 0 ? (
               <div className="empty">
-                {loading ? `正在读取${selected.label}赛程…` : unlockHint || (sportChannel ? `前后 3 天暂无${selected.label}公开赛程。` : "这一栏暂时没有符合条件的比赛。")}
+                <p>{loading ? `正在读取${selected.label}赛程…` : unlockHint || (sportChannel ? `前后 3 天暂无${selected.label}公开赛程。` : "这一栏暂时没有符合条件的比赛。")}</p>
                 {unlockHint ? (
                   <button className="primary news-settings" onClick={onOpenSettings}>去数据源设置</button>
                 ) : null}

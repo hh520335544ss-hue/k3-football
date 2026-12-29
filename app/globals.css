@@ -2321,7 +2321,17 @@ img { display: block; }
 }
 [data-theme="dark"] .banner { background: #2a2110; border-color: #8a6a22; color: #ffe7b0; }
 [data-theme="dark"] .updatebar { background: #123024; border-color: #166534; }
-.empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+.empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.empty p { margin: 0; line-height: 1.55; max-width: 22em; }
+.empty .news-settings { margin-top: 0; }
 .live-empty {
   margin: 8px 12px 4px;
   padding: 8px 12px;
@@ -3268,8 +3278,10 @@ body, .app, .detail, .panel, .home-tab, .insights-tab, .library-tab, .profile-ta
   font-weight: 750;
 }
 .player-sheet-team { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--text); }
+.player-sheet-events { margin-top: 10px; }
 .player-sheet-events b { display: block; margin-bottom: 6px; color: var(--gold); font-size: 12px; }
 .player-sheet-events p { color: var(--text); }
+.player-sheet-empty { color: var(--muted); }
 .line-moved {
   display: inline-block;
   padding: 1px 6px;

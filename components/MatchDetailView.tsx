@@ -782,8 +782,35 @@ function compactTeam(name: string): string {
   return tidy.length > 3 ? tidy.slice(0, 3) : tidy;
 }
 
+const UNNAMED_EVENT = /^(主队|客队|双方)(进球|黄牌|红牌|换人|事件)$/;
+
+function usableSubName(name?: string): string {
+  const raw = (name || "").trim();
+  if (!raw || UNNAMED_EVENT.test(raw)) return "";
+  return raw;
+}
+
+function substitutionRows(match: MatchDetail): MatchEvent[] {
+  const subs = match.events.filter((event) => event.type === "sub");
+  const seen = new Set<string>();
+  const rows: MatchEvent[] = [];
+  for (const event of subs) {
+    const on = usableSubName(event.playerOn) || usableSubName(event.player);
+    const off = usableSubName(event.playerOff);
+    if (!on && !off) {
+      const sibling = subs.some((other) => other !== event && other.minute === event.minute && other.teamId === event.teamId && (usableSubName(other.playerOn) || usableSubName(other.player) || usableSubName(other.playerOff)));
+      if (sibling) continue;
+    }
+    const key = `${event.minute}|${event.teamId}|${on}|${off}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(event);
+  }
+  return rows;
+}
+
 function SubstitutionTimeline({ match }: { match: MatchDetail }) {
-  const subs = match.events.filter((event) => event.type === "sub" && (event.playerOn || event.playerOff || event.player));
+  const subs = substitutionRows(match);
   if (!subs.length) return null;
   return (
     <section className="sub-timeline" aria-label="换人时间线">
@@ -791,16 +818,17 @@ function SubstitutionTimeline({ match }: { match: MatchDetail }) {
       {subs.map((event, index) => {
         const away = eventIsAway(event, match.home.id, match.away.id);
         const team = away ? match.away.nameZh : match.home.nameZh;
-        const named = eventHasNamedPlayer(event);
-        const onName = named ? playerNameZh(event.playerOn || event.player || "") : "换人";
-        const offName = named ? playerNameZh(event.playerOff || "") : "";
+        const onRaw = usableSubName(event.playerOn) || usableSubName(event.player);
+        const offRaw = usableSubName(event.playerOff);
+        const onName = onRaw ? playerNameZh(onRaw) : "上场未公布";
+        const offName = offRaw ? playerNameZh(offRaw) : "";
         return (
-          <div className="sub-row" key={`${event.minute}-${event.playerOn || event.player}-${index}`}>
+          <div className="sub-row" key={`${event.minute}-${onRaw || offRaw || "sub"}-${index}`}>
             <span>{event.minute || "—"}</span>
             <b>{team}</b>
             <p>
-              <em className="sub-on">↑ {onName || "上场"}</em>
-              {offName ? <em className="sub-off">↓ {offName}</em> : null}
+              <em className="sub-on">↑ {onName}</em>
+              {offName ? <em className="sub-off">↓ {offName}</em> : <em className="sub-off">↓ 下场未公布</em>}
             </p>
           </div>
         );
@@ -1168,6 +1196,35 @@ function namesClose(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
+function sameListedPlayer(playerName: string, listedName: string): boolean {
+  const fold = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  const left = fold(playerName);
+  const right = fold(listedName);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length <= right.length ? right : left;
+  return shorter.length >= 5 && longer.includes(shorter);
+}
+
+function playerIntelNotes(match: MatchDetail, player: LineupPlayer, side: "home" | "away"): { injury: string; scorer: string } {
+  const intel = match.intel;
+  if (!intel) return { injury: "", scorer: "" };
+  const injuries = side === "home" ? intel.home : intel.away;
+  const injury = injuries.find((row) => sameListedPlayer(player.name, row.name) || sameListedPlayer(player.name, row.nameZh));
+  const teamZh = side === "home" ? match.home.nameZh : match.away.nameZh;
+  const team = side === "home" ? match.home.name : match.away.name;
+  const scorerIndex = (intel.scorers || []).findIndex((row) => {
+    const teamHit = !row.teamZh && !row.team ? true : sameListedPlayer(teamZh, row.teamZh || "") || sameListedPlayer(team, row.team || "") || (row.teamZh || "").includes(teamZh) || teamZh.includes(row.teamZh || "");
+    return teamHit && (sameListedPlayer(player.name, row.name) || sameListedPlayer(player.name, row.nameZh));
+  });
+  const scorer = scorerIndex >= 0 ? intel.scorers[scorerIndex] : null;
+  return {
+    injury: injury ? `${injury.kind === "suspension" ? "停赛" : "伤病"} · ${injury.reason || "原因未公布"}${injury.returnText ? ` · 预计复出 ${injury.returnText}` : ""}` : "",
+    scorer: scorer ? `联赛射手榜第 ${scorerIndex + 1} · ${scorer.goals} 球` : "",
+  };
+}
+
 function playerHit(player: LineupPlayer, event: MatchEvent): boolean {
   const ids = [player.id, player.aid].filter(Boolean);
   if (ids.some((id) => id === event.playerId || id === event.playerOnId || id === event.playerOffId)) return true;
@@ -1397,6 +1454,8 @@ function PlayerSheet({
   onClose: () => void;
 }) {
   const lines = playerEventLines(player, teamEvents(match.events, side === "home" ? match.home.id : match.away.id));
+  const notes = playerIntelNotes(match, player, side);
+  const formation = side === "home" ? match.lineups?.homeFormation : match.lineups?.awayFormation;
   return (
     <div className="player-sheet-mask" onClick={onClose}>
       <div className="player-sheet" role="dialog" aria-label="球员详情" onClick={(event) => event.stopPropagation()}>
@@ -1409,8 +1468,8 @@ function PlayerSheet({
           <div>
             <strong>{playerNameZh(player.name)}{player.captain ? <i className="player-captain">队长</i> : null}</strong>
             {playerNameZh(player.name) !== player.name ? <em>{player.name}</em> : null}
-            {[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).length ? (
-              <p>{[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补"].filter(Boolean).join(" · ")}</p>
+            {[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补", formation || ""].filter(Boolean).length ? (
+              <p>{[player.jersey ? `${player.jersey} 号` : "", playerRole(player.position), player.starter ? "首发" : "替补", formation ? `阵型 ${formation}` : ""].filter(Boolean).join(" · ")}</p>
             ) : null}
           </div>
         </div>
@@ -1418,12 +1477,15 @@ function PlayerSheet({
           <TeamCrest logo={side === "home" ? match.home.logo : match.away.logo} name={side === "home" ? match.home.nameZh : match.away.nameZh} size={22} />
           <span>{side === "home" ? match.home.nameZh : match.away.nameZh}</span>
         </div>
-        {lines.length ? (
-          <div className="player-sheet-events">
-            <b>本场事件</b>
-            {lines.map((line) => <p key={line}>{line}</p>)}
-          </div>
-        ) : null}
+        <div className="player-sheet-events">
+          <b>本场事件</b>
+          {lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p className="player-sheet-empty">{match.state === "pre" ? "比赛尚未开始，暂无本场事件" : "本场暂无进球、罚牌或换人"}</p>}
+        </div>
+        <div className="player-sheet-events">
+          <b>伤停与射手榜</b>
+          {notes.injury ? <p>{notes.injury}</p> : <p className="player-sheet-empty">暂无该球员伤停情报</p>}
+          {notes.scorer ? <p>{notes.scorer}</p> : <p className="player-sheet-empty">该球员未进入本联赛射手榜</p>}
+        </div>
       </div>
     </div>
   );

@@ -250,6 +250,83 @@ const TOKEN_ZH: Record<string, string> = {
   yates: "耶茨",
   pochettino: "波切蒂诺",
   glasner: "格拉斯纳",
+  nicolas: "尼古拉斯",
+  jackson: "杰克逊",
+  dominic: "多米尼克",
+  calvert: "卡尔弗特",
+  lewin: "勒温",
+  harvey: "哈维",
+  barnes: "巴恩斯",
+  alysson: "阿利森",
+  thierno: "蒂耶诺",
+  barry: "巴里",
+  kai: "凯",
+  havertz: "哈弗茨",
+  isak: "伊萨克",
+  vangelis: "万吉利斯",
+  pavlidis: "帕夫利迪斯",
+  gianluca: "詹卢卡",
+  prestianni: "普雷斯蒂安尼",
+  georgios: "乔治斯",
+  koutsias: "库齐亚斯",
+  leandro: "莱安德罗",
+  antonetti: "安东内蒂",
+  borja: "博尔哈",
+  sainz: "萨恩斯",
+  suarez: "苏亚雷斯",
+  froholdt: "弗罗霍尔特",
+  aghehowa: "阿格霍瓦",
+  pietuszewski: "皮耶图谢夫斯基",
+  kiwior: "基维奥尔",
+  bednarek: "贝德纳雷克",
+  goncalves: "贡萨尔维斯",
+  rosario: "罗萨里奥",
+  sanusi: "萨努西",
+  fofana: "福法纳",
+  djalo: "贾洛",
+  labidi: "拉比迪",
+  njoya: "恩乔亚",
+  baeza: "巴埃萨",
+  jensen: "延森",
+  marin: "马林",
+  soares: "苏亚雷斯",
+  kokolo: "科科洛",
+  liziero: "利济埃罗",
+  obando: "奥班多",
+  ulisses: "乌利塞斯",
+  gavriel: "加夫列尔",
+  varela: "瓦雷拉",
+  moura: "莫拉",
+  perez: "佩雷斯",
+  farioli: "法里奥利",
+  veiga: "维加",
+  hwang: "黄",
+  inbeom: "仁范",
+  mendes: "门德斯",
+  lima: "利马",
+  brito: "布里托",
+  dias: "迪亚斯",
+  song: "宋",
+  henriques: "恩里克斯",
+  oliveira: "奥利维拉",
+  andrade: "安德拉德",
+};
+
+const FULL_NAME_ZH: Record<string, string> = {
+  "dominic calvert lewin": "多米尼克·卡尔弗特-勒温",
+  "calvert lewin": "卡尔弗特-勒温",
+  "nicolas jackson": "尼古拉斯·杰克逊",
+  "harvey barnes": "哈维·巴恩斯",
+  "thierno barry": "蒂耶诺·巴里",
+  "kai havertz": "凯·哈弗茨",
+  "vangelis pavlidis": "万吉利斯·帕夫利迪斯",
+  "gianluca prestianni": "詹卢卡·普雷斯蒂安尼",
+  "georgios koutsias": "乔治斯·库齐亚斯",
+  "borja sainz": "博尔哈·萨恩斯",
+  "luis suarez": "路易斯·苏亚雷斯",
+  "in beom": "仁范",
+  "hwang in beom": "黄仁范",
+  "samu aghehowa": "萨穆·阿格霍瓦",
 };
 
 const SYLLABLES: Array<[string, string]> = [
@@ -303,9 +380,20 @@ function fold(value: string): string {
     .replace(/[^a-z]/g, "");
 }
 
+function nameKey(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+}
+
 function transliterateToken(token: string): string {
-  const key = fold(token);
-  if (!key) return token;
+  const rawKey = fold(token);
+  if (!rawKey) return token;
+  if (TOKEN_ZH[rawKey]) return TOKEN_ZH[rawKey];
+  const key = rawKey.replace(/([b-df-hj-np-tv-z])\1+/g, "$1");
   if (TOKEN_ZH[key]) return TOKEN_ZH[key];
   let rest = key;
   let out = "";
@@ -325,6 +413,8 @@ export function playerNameZh(name: string): string {
   const raw = name.trim();
   if (!raw) return "";
   if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  const full = FULL_NAME_ZH[nameKey(raw)];
+  if (full) return full;
   const parts = raw.split(/[\s·.\-]+/).filter(Boolean).filter((part) => !/^(de|da|do|dos|das|del|van|von)$/i.test(part) && !/^[A-Za-z]$/.test(part));
   if (!parts.length) return raw;
   return parts.map((part) => transliterateToken(part)).join("·");
