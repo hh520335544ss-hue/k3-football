@@ -29,11 +29,20 @@ export interface BoardBytes {
 const globalBoard = globalThis as typeof globalThis & {
   __k3BoardStore?: Map<string, Slot>;
   __k3BoardPending?: Map<string, Promise<ScoreboardPayload>>;
+  __k3BoardDisk?: {
+    loaded: boolean;
+    timer: ReturnType<typeof setTimeout> | null;
+    lastWrite: number;
+    writing: boolean;
+    refreshSeq: number;
+  };
 };
 const store = globalBoard.__k3BoardStore ?? new Map<string, Slot>();
 const pending = globalBoard.__k3BoardPending ?? new Map<string, Promise<ScoreboardPayload>>();
 globalBoard.__k3BoardStore = store;
 globalBoard.__k3BoardPending = pending;
+const boardDisk = globalBoard.__k3BoardDisk ?? { loaded: false, timer: null, lastWrite: 0, writing: false, refreshSeq: 0 };
+globalBoard.__k3BoardDisk = boardDisk;
 const MAX_SLOTS = 40;
 export const BOARD_FRESH_MS = 20_000;
 const FRESH_MS = BOARD_FRESH_MS;
@@ -41,11 +50,6 @@ const REFRESH_TIMEOUT_MS = 40_000;
 const COLD_WAIT_MS = 2_200;
 const DISK_PATH = "/tmp/k3-football-board.json";
 const DISK_WRITE_GAP_MS = 20_000;
-let diskLoaded = false;
-let diskTimer: ReturnType<typeof setTimeout> | null = null;
-let lastDiskWrite = 0;
-let diskWriting = false;
-let refreshSeq = 0;
 
 function sourceRank(value: ScoreboardPayload | undefined): number {
   if (value?.source === "betsapi") return 3;
@@ -98,16 +102,16 @@ function remember(key: string, value: ScoreboardPayload): void {
 }
 
 function scheduleDisk(): void {
-  const wait = Math.max(0, DISK_WRITE_GAP_MS - (Date.now() - lastDiskWrite));
-  if (diskTimer) return;
-  diskTimer = setTimeout(() => {
-    diskTimer = null;
+  const wait = Math.max(0, DISK_WRITE_GAP_MS - (Date.now() - boardDisk.lastWrite));
+  if (boardDisk.timer) return;
+  boardDisk.timer = setTimeout(() => {
+    boardDisk.timer = null;
     persistDisk();
   }, wait);
 }
 
 function persistDisk(): void {
-  if (diskWriting) return;
+  if (boardDisk.writing) return;
   try {
     const started = Date.now();
     const rows = [...store.entries()].map(([key, slot]) => [key, slot.value]);
@@ -115,19 +119,19 @@ function persistDisk(): void {
     const body = JSON.stringify(rows);
     const spent = Date.now() - started;
     if (spent >= 20) console.info(`[matches] disk-encode ${spent}ms bytes=${body.length} slots=${rows.length}`);
-    lastDiskWrite = Date.now();
-    diskWriting = true;
+    boardDisk.lastWrite = Date.now();
+    boardDisk.writing = true;
     writeFile(DISK_PATH, body, () => {
-      diskWriting = false;
+      boardDisk.writing = false;
     });
   } catch {
-    diskWriting = false;
+    boardDisk.writing = false;
   }
 }
 
 function hydrateDisk(): void {
-  if (diskLoaded) return;
-  diskLoaded = true;
+  if (boardDisk.loaded) return;
+  boardDisk.loaded = true;
   try {
     const started = Date.now();
     const rows = JSON.parse(readFileSync(DISK_PATH, "utf8")) as Array<[string, ScoreboardPayload]>;
@@ -189,7 +193,7 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
   }
   const waiting = pending.get(key);
   if (waiting) return waiting;
-  const seq = ++refreshSeq;
+  const seq = ++boardDisk.refreshSeq;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loadPromise = loader().then((value) => {
     remember(key, value);

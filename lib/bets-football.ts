@@ -1340,7 +1340,24 @@ function betsDayHint(path: string): string {
   return `${hit[1].slice(0, 4)}-${hit[1].slice(4, 6)}-${hit[1].slice(6, 8)}`;
 }
 
-const enRowsCache = new Map<string, { at: number; rows: Json[] }>();
+const globalFootball = globalThis as typeof globalThis & {
+  __k3BetsFootball?: {
+    enRowsCache: Map<string, { at: number; rows: Json[] }>;
+    inplayState: Map<string, { at: number; since: number; rows: Json[] }>;
+    dayRefresh: Map<string, Promise<Json[]>>;
+    lastBoard: Map<string, Match[]>;
+    diskLoaded: boolean;
+  };
+};
+const footballState = globalFootball.__k3BetsFootball ?? {
+  enRowsCache: new Map<string, { at: number; rows: Json[] }>(),
+  inplayState: new Map<string, { at: number; since: number; rows: Json[] }>(),
+  dayRefresh: new Map<string, Promise<Json[]>>(),
+  lastBoard: new Map<string, Match[]>(),
+  diskLoaded: false,
+};
+globalFootball.__k3BetsFootball = footballState;
+const enRowsCache = footballState.enRowsCache;
 
 function nameCacheKey(path: string, token: string): string {
   return `${token.slice(-6)}:${path}`;
@@ -1374,7 +1391,7 @@ async function localizedRows(path: string, token: string, englishTtlMs = EN_NAME
   }
 }
 
-const inplayState = new Map<string, { at: number; since: number; rows: Json[] }>();
+const inplayState = footballState.inplayState;
 
 export async function loadBetsInplay(token: string): Promise<Match[]> {
   const key = token.slice(-6);
@@ -1415,7 +1432,7 @@ async function fetchDayPage(kind: "upcoming" | "ended", day: string, page: numbe
   };
 }
 
-const dayRefresh = new Map<string, Promise<Json[]>>();
+const dayRefresh = footballState.dayRefresh;
 
 async function refreshDayRows(kind: "upcoming" | "ended", day: string, token: string, cacheKey: string): Promise<Json[]> {
   const pending = dayRefresh.get(cacheKey);
@@ -1517,13 +1534,12 @@ export async function loadBetsFootballEvents(date: string, token: string): Promi
   return rows;
 }
 
-const lastBoard = new Map<string, Match[]>();
+const lastBoard = footballState.lastBoard;
 const BETS_BOARD_DISK = "/tmp/k3-football-bets-board.json";
-let betsBoardDiskLoaded = false;
 
 function hydrateBetsBoardDisk(): void {
-  if (betsBoardDiskLoaded) return;
-  betsBoardDiskLoaded = true;
+  if (footballState.diskLoaded) return;
+  footballState.diskLoaded = true;
   try {
     const rows = JSON.parse(readFileSync(BETS_BOARD_DISK, "utf8")) as Array<[string, Match[]]>;
     for (const [key, matches] of rows) {

@@ -24,8 +24,9 @@ async function finishFootball(matches: Match[], tab: string) {
   return enrichFootballRanks(await enrichFootballStats(scoped));
 }
 
-let lastLiveScoreBoard: Match[] = [];
-let lastEspnBoard: Match[] = [];
+const globalFreeBoards = globalThis as typeof globalThis & { __k3FreeBoards?: { liveScore: Match[]; espn: Match[] } };
+const freeBoards = globalFreeBoards.__k3FreeBoards ?? { liveScore: [] as Match[], espn: [] as Match[] };
+globalFreeBoards.__k3FreeBoards = freeBoards;
 
 function withBudget<T>(promise: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   return new Promise((resolve) => {
@@ -84,24 +85,24 @@ export async function loadAutoFootballBoard(options: {
   const includeLive = dateParam === today;
   const betsPromise = betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]);
   const liveScorePromise = loadLiveScoreBoard("soccer", dateParam, includeLive).then((rows) => {
-    if (rows.length) lastLiveScoreBoard = rows;
+    if (rows.length) freeBoards.liveScore = rows;
     return rows;
   });
   const espnPromise = loadScoreboard(dateParam, includeLive).then((board) => {
-    if (board.matches.length) lastEspnBoard = board.matches;
+    if (board.matches.length) freeBoards.espn = board.matches;
     return board;
   });
   const freeBudgetMs = betsToken ? 6_000 : 12_000;
   const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
     betsPromise,
-    withBudget(liveScorePromise, freeBudgetMs, () => lastLiveScoreBoard),
-    withBudget(espnPromise, freeBudgetMs, () => ({ matches: lastEspnBoard })),
+    withBudget(liveScorePromise, freeBudgetMs, () => freeBoards.liveScore),
+    withBudget(espnPromise, freeBudgetMs, () => ({ matches: freeBoards.espn })),
   ]);
   const keptBets = betsToken ? lastBetsFootballBoard(dateParam, betsToken) : [];
   const freshBets = betsResult.status === "fulfilled" && betsResult.value.length ? betsResult.value : [];
   const betsMatches = freshBets.length ? freshBets : keptBets;
-  const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : lastLiveScoreBoard;
-  const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : lastEspnBoard;
+  const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : freeBoards.liveScore;
+  const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : freeBoards.espn;
   if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
     throw new Error("live source unreachable");
   }

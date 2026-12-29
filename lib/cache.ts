@@ -1,8 +1,14 @@
 type Entry<T> = { expires: number; value: T };
 
-const store = new Map<string, Entry<unknown>>();
+const globalCache = globalThis as typeof globalThis & { __k3Cache?: Map<string, Entry<unknown>> };
+const store = globalCache.__k3Cache ?? new Map<string, Entry<unknown>>();
+globalCache.__k3Cache = store;
 const CACHE_MAX = 4000;
 const STALE_KEEP_MS = 6 * 60 * 60_000;
+
+export function cacheSingleton(): Map<string, Entry<unknown>> {
+  return store;
+}
 
 function prune(): void {
   const now = Date.now();

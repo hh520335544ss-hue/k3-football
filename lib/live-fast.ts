@@ -31,6 +31,12 @@ const globalLive = globalThis as typeof globalThis & {
   __k3LiveBoards?: Map<string, Match[]>;
   __k3LiveSnapshots?: Map<string, FastSnapshot>;
   __k3LiveInflight?: Map<string, Promise<FastSnapshot>>;
+  __k3LiveWatch?: {
+    freeListeners: Set<(snapshot: FastSnapshot) => void>;
+    paidListeners: Set<(snapshot: FastSnapshot) => void>;
+    timer: ReturnType<typeof setInterval> | null;
+    activeToken: string;
+  };
 };
 const liveBoards = globalLive.__k3LiveBoards ?? new Map<string, Match[]>();
 const snapshots = globalLive.__k3LiveSnapshots ?? new Map<string, FastSnapshot>();
@@ -38,10 +44,15 @@ const inflight = globalLive.__k3LiveInflight ?? new Map<string, Promise<FastSnap
 globalLive.__k3LiveBoards = liveBoards;
 globalLive.__k3LiveSnapshots = snapshots;
 globalLive.__k3LiveInflight = inflight;
-const freeListeners = new Set<(snapshot: FastSnapshot) => void>();
-const paidListeners = new Set<(snapshot: FastSnapshot) => void>();
-let timer: ReturnType<typeof setInterval> | null = null;
-let activeToken = "";
+const liveWatch = globalLive.__k3LiveWatch ?? {
+  freeListeners: new Set<(snapshot: FastSnapshot) => void>(),
+  paidListeners: new Set<(snapshot: FastSnapshot) => void>(),
+  timer: null,
+  activeToken: "",
+};
+globalLive.__k3LiveWatch = liveWatch;
+const freeListeners = liveWatch.freeListeners;
+const paidListeners = liveWatch.paidListeners;
 
 function asRecord(value: unknown): Json {
   return value && typeof value === "object" ? (value as Json) : {};
@@ -480,25 +491,25 @@ export function diffTicks(previous: LiveTick[], next: LiveTick[]): LiveTick[] {
 
 export function watchLiveFast(token: string, listener: (snapshot: FastSnapshot) => void): () => void {
   if (token) {
-    activeToken = token;
+    liveWatch.activeToken = token;
     paidListeners.add(listener);
   } else {
     freeListeners.add(listener);
   }
-  if (!timer) {
-    timer = setInterval(() => {
+  if (!liveWatch.timer) {
+    liveWatch.timer = setInterval(() => {
       if (freeListeners.size) void refresh("").catch(() => undefined);
-      if (paidListeners.size && activeToken) void refresh(activeToken).catch(() => undefined);
+      if (paidListeners.size && liveWatch.activeToken) void refresh(liveWatch.activeToken).catch(() => undefined);
     }, 4000);
   }
   void getLiveFast(token).then(listener).catch(() => undefined);
   return () => {
     freeListeners.delete(listener);
     paidListeners.delete(listener);
-    if (!paidListeners.size) activeToken = "";
-    if (!freeListeners.size && !paidListeners.size && timer) {
-      clearInterval(timer);
-      timer = null;
+    if (!paidListeners.size) liveWatch.activeToken = "";
+    if (!freeListeners.size && !paidListeners.size && liveWatch.timer) {
+      clearInterval(liveWatch.timer);
+      liveWatch.timer = null;
     }
   };
 }
