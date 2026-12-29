@@ -126,6 +126,20 @@ const NAME_ALIAS: Record<string, string> = {
   "avs futebol": "avs",
   "avs futebol sad": "avs",
   "avs sad": "avs",
+  "al ain": "ain",
+  "al-ain": "ain",
+  ain: "ain",
+  ajman: "ajman",
+  "ajman club": "ajman",
+  "al ajman": "ajman",
+  "kagera sugar": "kagera sugar",
+  kagera: "kagera sugar",
+  "pamba sc": "pamba",
+  pamba: "pamba",
+  "khor fakkan": "khor fakkan",
+  khorfakkan: "khor fakkan",
+  "khor fakkan club": "khor fakkan",
+  "khorfakkan club": "khor fakkan",
 };
 
 const WOMEN_LEAGUE_IDS = new Set(["18992"]);
@@ -208,8 +222,14 @@ export function normalizeTeamName(value: string): string {
   const cached = NORMALIZE_CACHE.get(value);
   if (cached !== undefined) return cached;
   const raw = rawTeamName(value);
-  const stripped = stripClubSuffixes(raw);
+  const stripped = stripClubSuffixes(stripLeadingArticle(raw));
   return rememberCache(NORMALIZE_CACHE, value, NAME_ALIAS[raw] || NAME_ALIAS[stripped] || stripped || raw);
+}
+
+function stripLeadingArticle(value: string): string {
+  const tokens = value.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el")) tokens.shift();
+  return tokens.join(" ");
 }
 
 export function teamTokens(value: string): string[] {
@@ -320,6 +340,8 @@ export function teamNamesMatch(a: string, b: string, ignoreGender = false): bool
 function teamNamesMatchUncached(a: string, b: string, ignoreGender: boolean): boolean {
   if (!ignoreGender && isWomenLabel(a) !== isWomenLabel(b)) return false;
   if (!reserveMarksAgree(a, b)) return false;
+  const youth = (value: string) => (value.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
+  if (youth(a) !== youth(b)) return false;
   const left = normalizeTeamName(a);
   const right = normalizeTeamName(b);
   if (!left || !right || left.length < 2 || right.length < 2) return false;

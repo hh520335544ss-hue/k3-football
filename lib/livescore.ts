@@ -5,7 +5,7 @@ import { teamNameZh } from "./teams-zh";
 import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-names";
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
-import { playerNameZh } from "./player-zh";
+import { playerDisplayName } from "./player-zh";
 import { normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
@@ -1186,7 +1186,7 @@ function incidentPlayerId(row: Json): string {
 }
 
 function incidentUnnamed(row: Json, named: string): boolean {
-  return !named || str(row.ID) === "0" || incidentRawId(row) === "0";
+  return !named;
 }
 
 function unnamedIncidentLabel(side: 0 | 1, type: MatchEvent["type"]): string {
@@ -1345,7 +1345,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
       unnamed: unnamed || undefined,
       assist,
       text: type === "goal"
-        ? (assist ? `进球（助攻：${playerNameZh(assist)}）` : "进球")
+        ? (assist ? `进球（助攻：${playerDisplayName(assist)}）` : "进球")
         : type === "penalty" ? "点球" : type === "own-goal" ? "乌龙" : type === "yellow" ? "黄牌" : type === "red" ? "红牌" : "换人",
       scoring: type === "goal" || type === "penalty" || type === "own-goal",
     });
@@ -1366,7 +1366,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
     const goal = events.find((event) => event.scoring && event.minute === assist.minute && event.teamId === assist.teamId && !event.assist);
     if (goal) {
       goal.assist = assist.player;
-      if (goal.type === "goal") goal.text = `进球（助攻：${playerNameZh(assist.player)}）`;
+      if (goal.type === "goal") goal.text = `进球（助攻：${playerDisplayName(assist.player)}）`;
     }
   }
   events.sort((a, b) => minuteSort(a.minute) - minuteSort(b.minute));

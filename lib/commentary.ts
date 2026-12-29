@@ -2,7 +2,7 @@ import { localizeEventLine } from "./event-zh";
 import { eventHasNamedPlayer, eventSideOf, unnamedEventLabel } from "./finish";
 import { parseFootballMinute } from "./football-clock";
 import { minuteValue } from "./match-visual";
-import { playerNameZh } from "./player-zh";
+import { playerDisplayName } from "./player-zh";
 import type { Match, MatchEvent } from "./types";
 
 export interface TimelineItem {
@@ -49,7 +49,7 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const side = sideOf(match, event);
   const who = side.tag ? `[${side.tag}] ${side.name}` : side.name;
   const named = eventHasNamedPlayer(event);
-  const player = named ? playerNameZh(event.player) : "";
+  const player = named ? playerDisplayName(event.player) : "";
   const unnamedGoal = unnamedEventLabel(side.home, event.type === "own-goal" ? "own-goal" : "goal");
   const minute = event.minute || "—";
   const shownHome = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
@@ -60,23 +60,23 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
     : awayScore;
   const score = `${shownHome}-${shownAway}`;
   if (event.type === "goal") {
-    const assist = event.assist ? `（助攻：${playerNameZh(event.assist)}）` : "";
+    const assist = event.assist ? `（助攻：${playerDisplayName(event.assist)}）` : "";
     if (event.unnamed && /第.+分钟 进球/.test(event.text || "")) {
       return `⚽ ${event.text}，当前比分 ${score}`;
     }
-    return `${minute} 【进球】${who}${player ? `${player} 进球` : unnamedGoal}${assist}，当前比分 ${score}`;
+    return `${minute} 【进球】${who}${player ? ` ${player} 进球` : unnamedGoal}${assist}，当前比分 ${score}`;
   }
   if (event.type === "penalty") {
-    return `${minute} 【点球】${who}${player ? `${player} 点球破门` : unnamedGoal}，当前比分 ${score}`;
+    return `${minute} 【点球】${who}${player ? ` ${player} 点球破门` : unnamedGoal}，当前比分 ${score}`;
   }
   if (event.type === "own-goal") {
-    return `${minute} 【乌龙】${who}${player ? `${player} 打进乌龙` : unnamedGoal}，当前比分 ${score}`;
+    return `${minute} 【乌龙】${who}${player ? ` ${player} 打进乌龙` : unnamedGoal}，当前比分 ${score}`;
   }
-  if (event.type === "yellow") return `${minute} 【黄牌】${who}${player ? `${player} 吃到黄牌` : unnamedEventLabel(side.home, "yellow")}`;
-  if (event.type === "red") return `${minute} 【红牌】${who}${player ? `${player} 被罚下场` : unnamedEventLabel(side.home, "red")}`;
+  if (event.type === "yellow") return `${minute} 【黄牌】${who}${player ? ` ${player} 吃到黄牌` : unnamedEventLabel(side.home, "yellow")}`;
+  if (event.type === "red") return `${minute} 【红牌】${who}${player ? ` ${player} 被罚下场` : unnamedEventLabel(side.home, "red")}`;
   if (event.type === "sub") {
-    const onName = playerNameZh(event.playerOn || event.player);
-    const offName = playerNameZh(event.playerOff || "");
+    const onName = playerDisplayName(event.playerOn || event.player);
+    const offName = playerDisplayName(event.playerOff || "");
     return `${minute} 【换人】${who}换上 ${onName || "球员"}${offName ? `，换下 ${offName}` : ""}`;
   }
   if (event.type === "corner") return `${minute} 【角球】${who}获得角球`;
@@ -242,11 +242,11 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
   for (const { event, home, away } of scored) {
     const side = sideOf(match, event);
     const named = eventHasNamedPlayer(event);
-    const player = named ? playerNameZh(event.player) : "";
+    const player = named ? playerDisplayName(event.player) : "";
     const score = `${home}-${away}`;
     if (event.type === "goal" || event.type === "penalty" || event.type === "own-goal") {
       const kind = event.type === "penalty" ? "点球" : event.type === "own-goal" ? "乌龙" : "进球";
-      const assist = event.assist ? playerNameZh(event.assist) : "";
+      const assist = event.assist ? playerDisplayName(event.assist) : "";
       const unnamed = unnamedEventLabel(side.home, "goal");
       const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
       const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
@@ -283,8 +283,8 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       continue;
     }
     if (event.type === "sub") {
-      const onName = playerNameZh(event.playerOn || event.player);
-      const offName = playerNameZh(event.playerOff || "");
+      const onName = playerDisplayName(event.playerOn || event.player);
+      const offName = playerDisplayName(event.playerOff || "");
       items.push({
         key: `${event.minute}-sub-${event.playerOn || event.player}-${event.playerOff || ""}`,
         kind: "sub",

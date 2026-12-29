@@ -90,7 +90,7 @@ async function finishFootballDetail(
 ): Promise<MatchDetail> {
   const token = betsTokenOf(request, hostedBets);
   const analysisPromise = withBudget(loadMatchAnalysis(loaded, token), 9000, null);
-  const filled = await withBudget(backfillMatchDetail(loaded, token), 1800, loaded);
+  const filled = await withBudget(backfillMatchDetail(loaded, token), 4200, loaded);
   const snap = findMatchSnapshot(filled);
   const betsEventId = filled.betsEventId || snap?.betsEventId || (filled.id.startsWith("bf-") ? filled.id.slice(3) : "");
   if (betsEventId) filled.betsEventId = betsEventId;

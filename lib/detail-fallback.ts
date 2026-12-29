@@ -1,4 +1,6 @@
 import { loadBetsFootballBoard, loadBetsFootballDetail } from "./bets-football";
+import { loadEspnMatchExtras } from "./espn-commentary";
+import { mergeMatchEvents } from "./finish";
 import { localizeEventLines, toSimplifiedZh } from "./event-zh";
 import { loadLiveScoreBoard, loadLiveScoreDetail } from "./livescore";
 import { resolveBetsEventId } from "./market";
@@ -144,7 +146,8 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
   }
   if (snap) next = overlayBoardSnapshot(next, snap);
   if (betsId) next = { ...next, betsEventId: next.betsEventId || betsId };
-  if (!hasStartingLineup(next.lineups) && !next.id.startsWith("ls-")) {
+  const eventsNeedNames = (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
+  if ((!hasStartingLineup(next.lineups) || eventsNeedNames) && !next.id.startsWith("ls-")) {
     try {
       const liveHit = (snap?.id.startsWith("ls-") ? snap : null) || await recoverLiveScoreMatch(next);
       if (liveHit?.id.startsWith("ls-")) {
@@ -152,7 +155,21 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
         next = mergeLiveSources(next, { ...live, id: next.id, betsEventId: next.betsEventId || live.betsEventId });
       }
     } catch {
-      /* keep the current detail if LiveScore lineups are briefly unavailable */
+      /* keep the current detail if LiveScore lineups or incidents are briefly unavailable */
+    }
+  }
+  const stillUnnamed = (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
+  if (stillUnnamed) {
+    try {
+      const extras = await loadEspnMatchExtras(next);
+      if (extras?.events?.length) {
+        next = {
+          ...next,
+          events: mergeMatchEvents(next.events || [], extras.events, next.home.id, next.away.id),
+        };
+      }
+    } catch {
+      /* ESPN incidents are optional when LiveScore or BetsAPI already named the events */
     }
   }
   return tidyDetailNames(next);

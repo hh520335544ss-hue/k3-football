@@ -18,7 +18,7 @@ import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
-import { playerNameZh } from "@/lib/player-zh";
+import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import {
@@ -820,8 +820,8 @@ function SubstitutionTimeline({ match }: { match: MatchDetail }) {
         const team = away ? match.away.nameZh : match.home.nameZh;
         const onRaw = usableSubName(event.playerOn) || usableSubName(event.player);
         const offRaw = usableSubName(event.playerOff);
-        const onName = onRaw ? playerNameZh(onRaw) : "上场未公布";
-        const offName = offRaw ? playerNameZh(offRaw) : "";
+        const onName = onRaw ? playerDisplayName(onRaw) : "上场未公布";
+        const offName = offRaw ? playerDisplayName(offRaw) : "";
         return (
           <div className="sub-row" key={`${event.minute}-${onRaw || offRaw || "sub"}-${index}`}>
             <span>{event.minute || "—"}</span>
@@ -1280,7 +1280,7 @@ function playerEventLines(player: LineupPlayer, events: MatchEvent[]): string[] 
       continue;
     }
     const icon = event.scoring ? "⚽" : event.type === "yellow" ? "🟨" : event.type === "red" ? "🟥" : "";
-    const label = event.assist ? `进球（助攻：${playerNameZh(event.assist)}）` : event.text;
+    const label = event.assist ? `进球（助攻：${playerDisplayName(event.assist)}）` : event.text;
     lines.push(`${event.minute} ${icon}${label}`.trim());
   }
   if (player.subMinute && !lines.some((line) => line.includes(player.subMinute || ""))) {

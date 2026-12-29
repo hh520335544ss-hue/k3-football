@@ -52,6 +52,22 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "valkyrie fc": "瓦尔基里",
   "ac taipei": "台北",
   "taipei": "台北",
+  mumbai: "孟买",
+  thunderbolts: "雷霆",
+  "mumbai port trust": "孟买港务局",
+  "mumbai thunderbolts": "孟买雷霆",
+  cfci: "CFCI",
+  "cr belouizdad u20": "贝鲁伊兹达德",
+  "aso chlef": "ASO谢里夫",
+  "rc arba": "RC阿尔巴",
+  "rc arbaa": "RC阿尔巴",
+  "al ain": "艾因",
+  "al-ain": "艾因",
+  ain: "艾因",
+  ajman: "阿治曼",
+  "kagera sugar": "喀格拉制糖",
+  "pamba sc": "帕姆巴",
+  pamba: "帕姆巴",
   hualian: "花莲",
   "hualien": "花莲",
   "kaohsiung attackers": "高雄进攻",
@@ -538,6 +554,7 @@ const WORD_ZH: Record<string, string> = {
   atletico: "竞技",
   sporting: "竞技",
   wanderers: "流浪者",
+  mumbai: "孟买",
   rovers: "流浪",
   rangers: "流浪者",
   albion: "阿尔比恩",
@@ -680,6 +697,12 @@ function reserveMarkLabel(word: string): string {
   return "";
 }
 
+function clubAcronym(word: string): boolean {
+  if (/^(b|ii|fc|sc|cf|ac|u\d{2})$/i.test(word)) return false;
+  if (/^[A-Z0-9]{2,5}$/.test(word)) return true;
+  return /^[bcdfghjklmnpqrstvwxz]{2,4}$/i.test(word);
+}
+
 function transliterateWord(word: string): string {
   const lower = word.toLowerCase();
   if (WORD_ZH[lower] != null) return WORD_ZH[lower];
@@ -687,6 +710,7 @@ function transliterateWord(word: string): string {
   if (reserve) return reserve;
   if (/^u\d{2}$/i.test(word)) return word.toUpperCase();
   if (/^\d+$/.test(word)) return word;
+  if (clubAcronym(word)) return word.toUpperCase();
   if (lower === "united") return "联合";
   let rest = lower.replace(/[^a-z]/g, "");
   let out = "";
@@ -712,7 +736,27 @@ export function transliterateName(name: string): string {
   const parts = cleaned.split(/[\s/_.&-]+/).map(transliterateWord).filter(Boolean);
   if (parts.length > 1 && parts[parts.length - 1] === "联合") parts[parts.length - 1] = "联";
   const base = parts.join("") || name.replace(/[A-Za-z]/g, "").trim() || "球队";
-  return `${base}${women && !base.includes("女") ? "女足" : ""}${youth ? `U${youth[1]}` : ""}`;
+  const sounded = `${base}${women && !base.includes("女") ? "女足" : ""}${youth ? `U${youth[1]}` : ""}`;
+  if (garbledTeamSound(name, sounded)) return englishTeamFallback(name);
+  return sounded;
+}
+
+function englishTeamFallback(name: string): string {
+  return name.replace(/\s+/g, " ").trim();
+}
+
+function garbledTeamSound(english: string, sounded: string): boolean {
+  const bare = sounded.replace(/女足|U\d{2}/g, "");
+  if (!bare) return true;
+  if (/^尔/.test(bare)) return true;
+  if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔/.test(bare)) return true;
+  const acronym = (english.match(/\b[A-Za-z]{2,5}\b/g) || []).some((token) => clubAcronym(token));
+  const han = (bare.match(/[\u4e00-\u9fff]/g) || []).length;
+  if (acronym && han >= 4) return true;
+  if (han >= 12) return true;
+  const leftover = bare.match(/[A-Za-z]{3,}/g) || [];
+  if (han > 0 && leftover.some((token) => !clubAcronym(token))) return true;
+  return false;
 }
 
 function keepReserveMarks(value: string): string {
@@ -764,6 +808,8 @@ function unreliableChinese(source: string, english: string): boolean {
   if (/\d/.test(source) && /\d/.test(english) && /[\u4e00-\u9fff]/.test(source)) return true;
   if (/homosha\s*shen[gk]a/i.test(english) || source.replace(/\s/g, "") === "霍莫沙申加") return true;
   if (/布队/.test(source) && /\bB\b/i.test(english)) return true;
+  if (/^尔/.test(source.replace(/女足|U\d{2}/g, ""))) return true;
+  if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔|波尔特特鲁斯/.test(source)) return true;
   return false;
 }
 
@@ -790,7 +836,7 @@ export function localizeTeamName(english: string, chinese = ""): string {
     return withSquadMarks(dictionary, marks);
   }
   const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
-  if (cached && usableChineseName(cached) && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
+  if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
     return withSquadMarks(keepReserveMarks(cached), marks);
   }
   const preferredRaw = chinese.trim() || (hasHan(english) ? english : "");

@@ -405,6 +405,15 @@ export function bookFromBets(payload: Json, source: string, sport: SportId): Mar
   });
 }
 
+function summaryCorner(node: unknown, which: "open" | "live"): { quote: SideQuote; kind: "ah" | "ou" } | null {
+  if (Array.isArray(node)) {
+    const ends = cornerEnds(node);
+    const quote = which === "open" ? ends.open : ends.live;
+    return quote ? { quote, kind: ends.kind || "ou" } : null;
+  }
+  return betsCorner(asRecord(node));
+}
+
 function summaryMarketRow(node: unknown, which: "open" | "live"): Json | null {
   if (Array.isArray(node)) return which === "open" ? openOddsRow(node) : liveOddsRow(node);
   const row = asRecord(node);
@@ -432,8 +441,8 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
   const mlOpenRow = summaryMarketRow(start[`${prefix}_1`], "open");
   const mlOpen = mlOpenRow && rowLooksLive(mlOpenRow) ? null : betsMl(mlOpenRow);
   const mlLive = betsMl(summaryMarketRow(end[`${prefix}_1`], "live")) || mlOpen;
-  const cornerOpen = betsCorner(asRecord(start[`${prefix}_4`]));
-  const cornerLive = betsCorner(asRecord(end[`${prefix}_4`])) || cornerOpen;
+  const cornerOpen = summaryCorner(start[`${prefix}_4`] ?? odds[`${prefix}_4`], "open");
+  const cornerLive = summaryCorner(end[`${prefix}_4`] ?? odds[`${prefix}_4`], "live") || cornerOpen;
   if (!ahLive && !ouLive && !mlLive && !cornerOpen && !cornerLive) return null;
   const meta = BOOK_LABEL[canonicalBookSource(sourceName)] || { source: "bet365" as const, label: sourceName };
   return sanitizeOpenBook({
@@ -874,14 +883,14 @@ export async function attachMarkets(
 }
 
 function listOddsCacheKey(eventId: string, token: string, live: boolean): string {
-  return `odds:list:bet365:c5:${live ? "live" : "pre"}:${eventId}:${token.slice(-4)}`;
+  return `odds:list:bet365:c6:${live ? "live" : "pre"}:${eventId}:${token.slice(-4)}`;
 }
 
 function cachedListBook(eventId: string, token: string, live: boolean): MarketBook | null | undefined {
   const hit = cacheGet<{ book: MarketBook | null }>(listOddsCacheKey(eventId, token, live));
   if (hit) return hit.book;
   if (!live) {
-    const legacy = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c5:${eventId}:${token.slice(-4)}`);
+    const legacy = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c6:${eventId}:${token.slice(-4)}`);
     if (legacy) return legacy.book;
   }
   return undefined;
@@ -899,10 +908,8 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
     const book = sourceKey
       ? bookFromSummary({ results: { bet365: results[sourceKey] } }, "bet365", "football")
       : null;
-    const usable = Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen));
-    const slim = usable && book
-      ? (live ? await attachCornerQuotes(book, eventId, "bet365", token, "football") : book)
-      : null;
+    const usable = Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen || book.cornerOpen || book.cornerLive));
+    const slim = usable && book ? book : null;
     cacheSet(cacheKey, { book: slim }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
     return slim;
   } catch {
@@ -913,12 +920,23 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
 export function applyCachedPrematchBooks(matches: Match[], token: string): Match[] {
   if (!token || !matches.length) return matches;
   return matches.map((match) => {
-    if (match.market || (match.sport && match.sport !== "football")) return match;
+    if (match.sport && match.sport !== "football") return match;
     if (match.state !== "pre" && match.state !== "in" && match.state !== "post") return match;
     const eventId = match.betsEventId || (match.id.startsWith("bf-") ? match.id.slice(3) : "");
     if (!/^\d{1,12}$/.test(eventId)) return match;
     const book = cachedListBook(eventId, token, match.state === "in");
-    return book ? applyMarket(match, book) : match;
+    if (!book) return match;
+    if (!match.market) return applyMarket(match, book);
+    if (match.market.cornerOpen || match.market.cornerLive || (!book.cornerOpen && !book.cornerLive)) return match;
+    return {
+      ...match,
+      market: {
+        ...match.market,
+        cornerOpen: book.cornerOpen,
+        cornerLive: book.cornerLive,
+        cornerKind: book.cornerKind || match.market.cornerKind,
+      },
+    };
   });
 }
 
@@ -938,7 +956,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
   if (!token || backfillBusy || !matches.length) return;
   const now = Date.now();
   const targets = matches
-    .filter((match) => !match.market && (match.betsEventId || match.id.startsWith("bf-")))
+    .filter((match) => (match.betsEventId || match.id.startsWith("bf-")) && (!match.market || (!match.market.cornerOpen && !match.market.cornerLive)))
     .filter((match) => match.state === "in" || match.state === "pre" || match.state === "post")
     .sort((a, b) => {
       const rank = (match: Match) => (match.state === "in" ? 0 : match.betsEventId && match.id.startsWith("ls-") ? 1 : isHotMatch(match) ? 2 : 3);
@@ -957,8 +975,17 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         cursor += 1;
         if (!match) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
+        if (match.market && !match.market.cornerOpen && !match.market.cornerLive) {
+          const withCorners = await attachCornerQuotes(match.market, eventId, "bet365", token, "football");
+          if (withCorners.cornerOpen || withCorners.cornerLive) patched.push(applyMarket(match, withCorners));
+          continue;
+        }
         const book = await loadBet365ListSummary(eventId, token, match.state === "in");
-        if (book) patched.push(applyMarket(match, book));
+        if (!book) continue;
+        const filled = book.cornerOpen || book.cornerLive
+          ? book
+          : await attachCornerQuotes(book, eventId, "bet365", token, "football");
+        patched.push(applyMarket(match, filled));
       }
     };
     try {

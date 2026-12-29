@@ -11,17 +11,8 @@ export function unnamedEventLabel(home: boolean | null, type: MatchEvent["type"]
   return `${side}事件`;
 }
 
-function usablePlayerId(id?: string): boolean {
-  return Boolean(id && id !== "0");
-}
-
 export function eventHasNamedPlayer(event: MatchEvent): boolean {
   if (event.unnamed) return false;
-  if (event.playerId === "0" || event.playerOnId === "0" || event.playerOffId === "0") return false;
-  const hasId = event.type === "sub"
-    ? usablePlayerId(event.playerOnId) || usablePlayerId(event.playerOffId) || usablePlayerId(event.playerId)
-    : usablePlayerId(event.playerId);
-  if (!hasId) return false;
   const name = (event.player || event.playerOn || event.playerOff || "").trim();
   if (!name || UNNAMED_LABEL.test(name)) return false;
   return true;

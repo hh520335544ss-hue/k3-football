@@ -2,6 +2,7 @@
 
 import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
 import { compareHotFirst, compareInstant, dailyHotLabels, heatScore, isHotMatch, onTodaySlate, pinStarredFirst } from "@/lib/heat";
+import { isPendingFixture } from "@/lib/live-guard";
 import { listMarketText } from "@/components/OddsBoard";
 import { shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeDate, formatSingaporeWeekday } from "@/lib/time";
@@ -170,16 +171,19 @@ export function HomeTab({
   const [starFilter, setStarFilter] = useState<StarFilter>("all");
   const [starChip, setStarChip] = useState("");
   const [headlineOpen, setHeadlineOpen] = useState(false);
+  const pendingFeed = feedMatches.filter((match) => isPendingFixture(match));
+  const activeFeed = feedMatches.filter((match) => !isPendingFixture(match));
+  const [pendingOpen, setPendingOpen] = useState(false);
   const shownFeed = pinStars
     ? pinStarredFirst(
       homeQuery.trim()
-        ? feedMatches.filter((match) => `${match.home.nameZh}${match.away.nameZh}${match.leagueNameZh}${match.home.name}${match.away.name}`.includes(homeQuery.trim()))
-        : feedMatches,
+        ? activeFeed.filter((match) => `${match.home.nameZh}${match.away.nameZh}${match.leagueNameZh}${match.home.name}${match.away.name}`.includes(homeQuery.trim()))
+        : activeFeed,
       stars,
     )
     : (homeQuery.trim()
-      ? feedMatches.filter((match) => `${match.home.nameZh}${match.away.nameZh}${match.leagueNameZh}${match.home.name}${match.away.name}`.includes(homeQuery.trim()))
-      : feedMatches);
+      ? activeFeed.filter((match) => `${match.home.nameZh}${match.away.nameZh}${match.leagueNameZh}${match.home.name}${match.away.name}`.includes(homeQuery.trim()))
+      : activeFeed);
   const upcomingBase = scopedMatches
     .filter((match) => match.state === "pre")
     .sort((a, b) => compareHomeFeed(a, b, footballChannel))
@@ -456,6 +460,32 @@ export function HomeTab({
                 </div>
               </div>
             ))}
+            {pendingFeed.length ? (
+              <div className="pending-group">
+                <button type="button" className="pending-toggle" aria-expanded={pendingOpen} onClick={() => setPendingOpen((open) => !open)}>
+                  待定/延期 {pendingFeed.length}
+                  <span>{pendingOpen ? "收起" : "展开"}</span>
+                </button>
+                {pendingOpen ? pendingFeed.map((match) => (
+                  <div key={match.id} className="feed-card" role="button" tabIndex={0} onClick={() => onOpen(match)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpen(match); }}>
+                    <div className="feed-top">
+                      <span className="feed-league">
+                        <span className="league-pill" style={{ color: match.leagueColor }}>{shortLeagueTag(match.leagueNameZh, match.leagueName)}</span>
+                      </span>
+                      <span className="feed-top-side"><em>{match.statusText || "待定"}</em></span>
+                    </div>
+                    <div className="feed-score">
+                      <b>{match.home.nameZh}</b>
+                      <TeamCrest logo={match.home.logo} name={match.home.nameZh} size={22} />
+                      <strong>VS</strong>
+                      <TeamCrest logo={match.away.logo} name={match.away.nameZh} size={22} />
+                      <b>{match.away.nameZh}</b>
+                    </div>
+                    <div className="feed-sub">{match.singaporeDate} {match.kickoffTime}</div>
+                  </div>
+                )) : null}
+              </div>
+            ) : null}
           </div>
 
         </>

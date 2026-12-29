@@ -1,4 +1,5 @@
 import { parseFootballMinute } from "./football-clock";
+import { aliasTeamKey, aliasTeamsMatch } from "./fixture-alias";
 import { teamNamesMatch } from "./fixture-match";
 import { tickMatches } from "./live-ticks";
 import { formatSingaporeDate } from "./time";
@@ -127,16 +128,34 @@ function matchHasMarket(match: Match): boolean {
   return Boolean(match.market || match.referenceLine || match.hasLiveOdds);
 }
 
+function compactClub(name: string): string {
+  return aliasTeamKey(name).replace(/(footballclub|fc|sc|club)$/g, "");
+}
+
 function sameClubName(left: string, right: string): boolean {
   if (!left || !right) return false;
   if (left === right) return true;
-  return teamNamesMatch(left, right, true);
+  const youth = (value: string) => (value.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
+  if (youth(left) !== youth(right)) return false;
+  if (aliasTeamsMatch(left, right) || teamNamesMatch(left, right, true)) return true;
+  const a = compactClub(left);
+  const b = compactClub(right);
+  if (a.length < 5 || b.length < 5) return false;
+  return a === b;
 }
 
 function sharesTeam(left: Match, right: Match): boolean {
-  const leftNames = [left.home.name, left.home.nameZh, left.away.name, left.away.nameZh];
-  const rightNames = [right.home.name, right.home.nameZh, right.away.name, right.away.nameZh];
+  const leftNames = [left.home.name, left.home.nameZh, left.home.shortName, left.away.name, left.away.nameZh, left.away.shortName];
+  const rightNames = [right.home.name, right.home.nameZh, right.home.shortName, right.away.name, right.away.nameZh, right.away.shortName];
   return leftNames.some((name) => rightNames.some((other) => sameClubName(name, other)));
+}
+
+function sameFixtureDay(left: Match, right: Match): boolean {
+  if (left.singaporeDate && right.singaporeDate) return left.singaporeDate === right.singaporeDate;
+  const kickA = Date.parse(left.kickoff || "");
+  const kickB = Date.parse(right.kickoff || "");
+  if (!Number.isFinite(kickA) || !Number.isFinite(kickB)) return false;
+  return Math.abs(kickA - kickB) <= 18 * HOUR_MS;
 }
 
 function validConflictFixture(match: Match): boolean {
@@ -144,16 +163,24 @@ function validConflictFixture(match: Match): boolean {
   return matchHasMarket(match);
 }
 
-export function hideConflictingGhosts<T extends Match>(matches: T[]): T[] {
+export function isPendingFixture(match: Pick<Match, "state" | "statusText">): boolean {
+  if (match.state !== "other") return false;
+  return !/^(中断|腰斩|暂停)$/.test(match.statusText || "");
+}
+
+function kickoffAlreadyPassed(match: Match, now = Date.now()): boolean {
+  const kick = Date.parse(match.kickoff || "");
+  return Number.isFinite(kick) && now - kick > 6 * HOUR_MS;
+}
+
+export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.now()): T[] {
   return matches.filter((match) => {
-    if (match.state !== "other" || matchHasMarket(match)) return true;
-    const kick = Date.parse(match.kickoff || "");
-    if (!Number.isFinite(kick)) return true;
+    if (!isPendingFixture(match)) return true;
+    if (kickoffAlreadyPassed(match, now)) return false;
     const conflict = matches.some((other) => {
       if (other.id === match.id) return false;
       if (!validConflictFixture(other)) return false;
-      const otherKick = Date.parse(other.kickoff || "");
-      if (!Number.isFinite(otherKick) || Math.abs(kick - otherKick) > 2 * HOUR_MS) return false;
+      if (!sameFixtureDay(match, other)) return false;
       return sharesTeam(match, other);
     });
     return !conflict;

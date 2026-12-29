@@ -46,6 +46,7 @@ import {
 import { playCornerChime, playGoalWhistle, playRedCardChime, playStrongRedAlert, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
 import { loadWatchAlerts } from "@/lib/watch-alerts";
 import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, instantSection, isHotMatch, pinStarredFirst } from "@/lib/heat";
+import { isPendingFixture } from "@/lib/live-guard";
 import { freshLiveTicks } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
@@ -313,6 +314,7 @@ export function FootballApp() {
   const [updateReady, setUpdateReady] = useState(false);
   const [swVersion, setSwVersion] = useState(APP_VERSION);
   const [demoTick, setDemoTick] = useState(0);
+  const [pendingOpen, setPendingOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [leagueSheet, setLeagueSheet] = useState(false);
   const [sortSheet, setSortSheet] = useState(false);
@@ -1330,9 +1332,23 @@ export function FootballApp() {
     const base = liveEmpty
       ? matches.filter((match) => match.state === "pre").sort(compareHotFirst)
       : visible;
-    if (filter === "all" && !liveEmpty) return arrangeInstantList(base, stars, settings?.pinStars !== false);
-    return settings?.pinStars === false ? base : pinStarredFirst(base, stars);
+    const ordered = filter === "all" && !liveEmpty
+      ? arrangeInstantList(base, stars, settings?.pinStars !== false)
+      : settings?.pinStars === false ? base : pinStarredFirst(base, stars);
+    return ordered.filter((match) => !isPendingFixture(match));
   }, [liveEmpty, matches, visible, stars, settings?.pinStars, filter]);
+  const pendingListed = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return matches.filter((match) => {
+      if (!isPendingFixture(match)) return false;
+      if (filter === "live" || filter === "pre" || filter === "post" || filter === "stars") return false;
+      if (leagueNone) return false;
+      if (leaguePick.length && !leaguePick.includes(match.leagueId)) return false;
+      if (!q) return true;
+      const blob = `${match.leagueNameZh} ${match.leagueName} ${match.home.nameZh} ${match.home.name} ${match.away.nameZh} ${match.away.name}`.toLowerCase();
+      return blob.includes(q);
+    }).sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  }, [matches, filter, leaguePick, leagueNone, query]);
   const pinnedFloor = useMemo(() => listed.reduce((count, match) => count + (stars.includes(match.id) ? 1 : 0), 0), [listed, stars]);
   const listEpoch = `${date}|${sport}|${filter}|${gameFilter}|${query}|${sortMode}|${leagueNone ? "none" : leaguePick.join(",")}|${oddsOnly ? "odds" : "all"}|${moveOnly ? "move" : "all"}|${listView}|${groupMode ? "group" : "flat"}`;
   const { count: paintedCount, sentinelRef } = useProgressiveCount(listed.length, listEpoch, Math.max(40, pinnedFloor));
@@ -2139,6 +2155,38 @@ export function FootballApp() {
               );
             })}
             {paintedCount < listed.length ? <div ref={sentinelRef} className="list-sentinel" aria-hidden="true" /> : null}
+            {pendingListed.length ? (
+              <div className="pending-group">
+                <button type="button" className="pending-toggle" aria-expanded={pendingOpen} onClick={() => setPendingOpen((open) => !open)}>
+                  待定/延期 {pendingListed.length}
+                  <span>{pendingOpen ? "收起" : "展开"}</span>
+                </button>
+                {pendingOpen ? pendingListed.map((match, index) => (
+                  <MatchRow
+                    key={match.id}
+                    match={match}
+                    indexLabel=""
+                    starred={stars.includes(match.id)}
+                    pinned={false}
+                    flash=""
+                    goalSide=""
+                    waterMove={false}
+                    crown={crown[match.id]}
+                    showYellow={settings?.showYellow !== false}
+                    showRank={settings?.showRank !== false}
+                    syncedAt={syncedAt.current[match.id]}
+                    stagger={index}
+                    oddsView={listView === "odds"}
+                    oddsFormat={settings?.oddsFormat || "HK"}
+                    book={primaryListBook(match, listBooks[match.id])}
+                    books={listBookSets[match.id]}
+                    onOpen={openMatchById}
+                    onOdds={oddsMatchById}
+                    onStar={starMatchById}
+                  />
+                )) : null}
+              </div>
+            ) : null}
           </div>
         </div>
       )}

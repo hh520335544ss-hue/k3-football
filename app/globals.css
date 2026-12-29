@@ -936,6 +936,27 @@ img { display: block; }
   background: var(--strip);
   color: var(--text);
 }
+.pending-group {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.pending-toggle {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border: 0;
+  background: var(--strip);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.pending-toggle span {
+  color: var(--muted);
+  font-weight: 600;
+}
 .match-slot.star-pin .match-card {
   background: color-mix(in srgb, #f5c542 12%, var(--card));
   box-shadow: inset 3px 0 0 #f5c542;

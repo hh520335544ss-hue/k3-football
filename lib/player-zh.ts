@@ -419,3 +419,10 @@ export function playerNameZh(name: string): string {
   if (!parts.length) return raw;
   return parts.map((part) => transliterateToken(part)).join("·");
 }
+
+export function playerDisplayName(name: string): string {
+  const raw = name.trim();
+  if (!raw) return "";
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  return FULL_NAME_ZH[nameKey(raw)] || raw;
+}

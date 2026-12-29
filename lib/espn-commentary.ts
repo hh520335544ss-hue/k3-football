@@ -260,6 +260,7 @@ function eventsFromSummary(summary: Json, match: Match): MatchEvent[] {
       type: kind,
       teamId,
       player: athletes[0] || "",
+      unnamed: athletes[0] ? undefined : true,
       text: kind === "goal" ? "进球" : kind === "penalty" ? "点球" : kind === "own-goal" ? "乌龙" : kind === "yellow" ? "黄牌" : kind === "red" ? "红牌" : "换人",
       scoring: kind === "goal" || kind === "penalty" || kind === "own-goal",
     };
@@ -269,6 +270,7 @@ function eventsFromSummary(summary: Json, match: Match): MatchEvent[] {
       event.playerOn = parsed?.[1] || athletes[0] || "";
       event.playerOff = parsed?.[2] || athletes[1] || "";
       event.player = event.playerOn;
+      if (event.player) event.unnamed = undefined;
     } else if (event.scoring && athletes[1]) {
       event.assist = athletes[1];
     } else {

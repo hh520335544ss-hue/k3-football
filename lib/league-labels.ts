@@ -21,6 +21,7 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/jamaica\s*premier\s*league|jamaicapremierleague|牙买加超|牙买加甲/i, "牙买加超"],
   [/trinidad\s*(?:&|and)?\s*tobago\s*premier|trinidad.*premier|特立尼达和多巴哥超/i, "特立尼达和多巴哥超"],
   [/tanzania\s*cup|tanzaniacup/i, "坦桑尼亚杯"],
+  [/tanzania\s*premier\s*league|tanzaniapremierleague|坦桑尼亚足球超级联赛|坦桑尼亚足球超|坦桑超/i, "坦桑超"],
   [/maldives\s*premier\s*league|maldivespremierleague/i, "马尔代夫超"],
   [/mali\s*premiere\s*division|malipremieredivision/i, "马里甲"],
   [/sierra\s*leone\s*premier\s*league|sierraleonepremierleague/i, "塞拉利昂超"],
