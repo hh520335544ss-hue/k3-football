@@ -1,5 +1,6 @@
 import { mergeMatchEvents } from "./finish";
 import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
+import { capDetailGoals } from "./goal-fallback";
 import { blankFuturePrematch, restoreFutureKickoff } from "./live-guard";
 import { preserveMatchProgress } from "./live-progress";
 import type { Match, MatchDetail, MatchState } from "./types";
@@ -106,14 +107,14 @@ function cupScore(primary: Match, secondary: Match, side: "home" | "away"): numb
 }
 
 export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): MatchDetail {
-  if (!snap) return blankFuturePrematch(detail);
-  if (!snapshotSameFixture(detail, snap)) return blankFuturePrematch(detail);
+  if (!snap) return capDetailGoals(blankFuturePrematch(detail));
+  if (!snapshotSameFixture(detail, snap)) return capDetailGoals(blankFuturePrematch(detail));
   const held = preserveMatchProgress(snap, detail);
   detail = { ...detail, ...held, commentary: detail.commentary, lineups: detail.lineups, analysis: detail.analysis };
   const detailStopped = isStoppedMatch(detail);
   const state = detailStopped ? detail.state : richerState(detail.state, snap.state);
   const useSnapClock = !detailStopped && state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
-  return blankFuturePrematch({
+  const merged = blankFuturePrematch({
     ...detail,
     betsEventId: detail.betsEventId || snap.betsEventId,
     leagueName: detail.leagueName || snap.leagueName,
@@ -146,7 +147,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
       name: pickName(detail.home.name, snap.home.name),
       nameZh: pickName(detail.home.nameZh, snap.home.nameZh),
       logo: detail.home.logo || snap.home.logo,
-      score: detailStopped ? (detail.home.score ?? snap.home.score) : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "home") : (detail.home.score ?? snap.home.score),
+      score: snap.home.score ?? (detailStopped ? detail.home.score : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "home") : detail.home.score),
     },
     away: {
       ...detail.away,
@@ -154,13 +155,14 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
       name: pickName(detail.away.name, snap.away.name),
       nameZh: pickName(detail.away.nameZh, snap.away.nameZh),
       logo: detail.away.logo || snap.away.logo,
-      score: detailStopped ? (detail.away.score ?? snap.away.score) : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : (detail.away.score ?? snap.away.score),
+      score: snap.away.score ?? (detailStopped ? detail.away.score : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : detail.away.score),
     },
     events: mergeMatchEvents(detail.events, snap.events, detail.home.id || snap.home.id, detail.away.id || snap.away.id),
     stats: detail.stats || snap.stats,
     market: detail.market || snap.market || null,
     referenceLine: detail.referenceLine || snap.referenceLine,
   });
+  return capDetailGoals(merged, snap);
 }
 
 export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): MatchDetail {

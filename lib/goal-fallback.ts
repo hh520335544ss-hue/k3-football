@@ -250,6 +250,15 @@ function withCommentary<T extends Match>(match: T, previous: T): T {
   return match;
 }
 
+export function capDetailGoals<T extends Match>(detail: T, list?: Pick<Match, "home" | "away"> | null): T {
+  const listHome = list?.home.score;
+  const listAway = list?.away.score;
+  const scored = listHome != null && listAway != null && (listHome !== detail.home.score || listAway !== detail.away.score)
+    ? { ...detail, home: { ...detail.home, score: listHome }, away: { ...detail.away, score: listAway } }
+    : detail;
+  return ensureGoalEvents(scored);
+}
+
 export function ensureGoalEvents<T extends Match>(match: T): T {
   if (match.state === "pre") return match;
   const deduped = dedupeRecordedGoals({ ...match, events: dropApproxGoalDuplicates(match.events) });
@@ -268,11 +277,17 @@ export function ensureGoalEvents<T extends Match>(match: T): T {
   if (repaired.some((event, index) => event !== match.events[index])) {
     match = { ...match, events: repaired };
   }
-  const home = match.home.score ?? 0;
-  const away = match.away.score ?? 0;
-  if (home + away <= 0) {
+  if (match.home.score == null || match.away.score == null) {
     rememberLiveGoals(match);
     return match;
+  }
+  const home = match.home.score;
+  const away = match.away.score;
+  if (home + away <= 0) {
+    const withoutGoals = (match.events || []).filter((event) => !(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"));
+    const next = withoutGoals.length === (match.events || []).length ? match : { ...match, events: withoutGoals };
+    rememberLiveGoals(next);
+    return next;
   }
   const trimmed = trimGoalsToScore(match);
   if (trimmed.length !== (match.events || []).length || trimmed.some((event, index) => event !== match.events[index])) {

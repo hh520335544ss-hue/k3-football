@@ -24,7 +24,7 @@ import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
 import { blankFuturePrematch, closeZombieMatch } from "@/lib/live-guard";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
-import { ensureGoalEvents } from "@/lib/goal-fallback";
+import { capDetailGoals, ensureGoalEvents } from "@/lib/goal-fallback";
 import { settleLiveMatch } from "@/lib/bets-football";
 
 export const dynamic = "force-dynamic";
@@ -165,7 +165,7 @@ async function finishFootballDetail(
   const intel = await withBudget(loadMatchIntel(resolvedBase), 8000, { home: [], away: [], scorers: [], source: "" });
   const resolved = { ...resolvedBase, intel };
   rememberMatchIds([resolved]);
-  const aligned = blankFuturePrematch(alignDetailWithBoard(resolved));
+  const aligned = capDetailGoals(blankFuturePrematch(alignDetailWithBoard(resolved)), findMatchSnapshot(resolved));
   rememberMatchSnapshots([aligned]);
   return aligned;
 }
@@ -201,19 +201,20 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const token = betsTokenOf(request, hostedBets);
     if (!token) return liveJson({ ok: false, error: "BetsAPI 未配置" }, 400);
     try {
-      const match = localizeMatchNames(await overlayDetailClock(await loadDetailSwr(detailCacheKey(id, paid), async () => {
-        const loaded = await loadBetsFootballDetail(id, token);
-        return finishFootballDetail(loaded, request, hostedBets, footballKey);
+      const loaded = localizeMatchNames(await overlayDetailClock(await loadDetailSwr(detailCacheKey(id, paid), async () => {
+        const detail = await loadBetsFootballDetail(id, token);
+        return finishFootballDetail(detail, request, hostedBets, footballKey);
       }), token));
+      const match = capDetailGoals(loaded, findMatchSnapshot(loaded));
       return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, token);
       if (fallback) {
         try {
           const match = localizeMatchNames(await finishFootballDetail(fallback, request, hostedBets, footballKey));
-          return liveJson({ ok: true, match: closeZombieMatch(match), fetchedAt: new Date().toISOString() });
+          return liveJson({ ok: true, match: capDetailGoals(closeZombieMatch(match), findMatchSnapshot(match)), fetchedAt: new Date().toISOString() });
         } catch {
-          return liveJson({ ok: true, match: closeZombieMatch(fallback), fetchedAt: new Date().toISOString() });
+          return liveJson({ ok: true, match: capDetailGoals(closeZombieMatch(fallback), findMatchSnapshot(fallback)), fetchedAt: new Date().toISOString() });
         }
       }
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
@@ -249,13 +250,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         }), 4000, loaded)) as MatchDetail;
       });
       const liveMatch = id.startsWith("ls-") ? localizeMatchNames(await overlayDetailClock(match, betsTokenOf(request, hostedBets))) : match;
-      const aligned = id.startsWith("ls-") ? alignDetailWithBoard(liveMatch) : liveMatch;
+      const aligned = id.startsWith("ls-") ? capDetailGoals(alignDetailWithBoard(liveMatch), findMatchSnapshot(liveMatch)) : liveMatch;
       rememberMatchIds([aligned]);
       rememberMatchSnapshots([aligned as Match]);
       return liveJson({ ok: true, match: aligned, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
-      if (fallback) return liveJson({ ok: true, match: id.startsWith("ls-") ? closeZombieMatch(fallback) : fallback, fetchedAt: new Date().toISOString() });
+      if (fallback) return liveJson({ ok: true, match: id.startsWith("ls-") ? capDetailGoals(closeZombieMatch(fallback), findMatchSnapshot(fallback)) : fallback, fetchedAt: new Date().toISOString() });
       return liveJson({ ok: false, error: "比赛详情暂时无法读取" }, 502);
     }
   }
