@@ -21,16 +21,8 @@ export function rememberMatchSnapshots(matches: Match[]): void {
   const now = Date.now();
   for (const match of matches) {
     if (!match?.id) continue;
-    const previous = snapshots.get(match.id)?.match;
-    const previousReal = (previous?.events || []).some((event) => (event.scoring || event.type === "goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
-    const incomingApprox = !(match.events || []).some((event) => (event.scoring || event.type === "goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
-    const kept = previous
-      && previousReal
-      && (incomingApprox || (previous.events?.length || 0) > (match.events?.length || 0))
-      && (previous.home.score ?? null) === (match.home.score ?? null)
-      && (previous.away.score ?? null) === (match.away.score ?? null)
-      ? { ...match, events: previous.events }
-      : match;
+    const previous = snapshots.get(match.id)?.match || (match.betsEventId ? snapshots.get(`bf-${match.betsEventId}`)?.match : undefined);
+    const kept = previous ? preserveMatchProgress(previous, match) : match;
     snapshots.set(match.id, { match: kept, at: now });
     if (kept.betsEventId) snapshots.set(`bf-${kept.betsEventId}`, { match: kept, at: now });
   }

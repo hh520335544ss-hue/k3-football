@@ -8,14 +8,15 @@ import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
-import { peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
+import { findMatchSnapshot, peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
 import { formatSingaporeDate } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
 import { localizeMatchNames } from "./zh-names";
-import { retainTrustedLive } from "./live-progress";
+import { preserveMatchProgress, retainTrustedLive } from "./live-progress";
 import { attachBoardGoals } from "./goal-fallback";
+import { scheduleGoalSync } from "./goal-sync";
 
 async function finishFootball(matches: Match[], tab: string) {
   const scoped = tab === "live"
@@ -129,8 +130,27 @@ export async function loadAutoFootballBoard(options: {
   const withCachedBooks = betsToken ? applyCachedPrematchBooks(withMarkets, betsToken) : withMarkets;
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withCachedBooks, betsToken) : withCachedBooks;
   const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
-  const overlaid = attachBoardGoals(guarded, guarded.map((match) => peekMatchSnapshot(match.id)));
+  const aligned = guarded.map((match) => {
+    const snap = peekMatchSnapshot(match.id) || (match.betsEventId ? peekMatchSnapshot(`bf-${match.betsEventId}`) : null) || findMatchSnapshot(match);
+    if (!snap) return match;
+    const held = preserveMatchProgress(match, { ...snap, id: match.id, betsEventId: match.betsEventId || snap.betsEventId });
+    return {
+      ...match,
+      state: held.state,
+      statusText: held.statusText,
+      minute: held.minute,
+      clockSeconds: held.clockSeconds,
+      clockSyncedAt: held.clockSyncedAt,
+      timerRunning: held.timerRunning,
+      period: held.period,
+      home: { ...match.home, score: held.home.score },
+      away: { ...match.away, score: held.away.score },
+      events: held.events,
+    };
+  });
+  const overlaid = attachBoardGoals(aligned, aligned.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
+  scheduleGoalSync(overlaid, betsToken);
   rememberMatchIds(overlaid);
   rememberMatchIds(localized);
   rememberMatchSnapshots(localized);

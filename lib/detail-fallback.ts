@@ -118,7 +118,6 @@ async function recoverLiveScoreMatch(detail: MatchDetail): Promise<Match | null>
 }
 
 export async function backfillMatchDetail(detail: MatchDetail, betsToken: string): Promise<MatchDetail> {
-  rememberMatchSnapshots([detail]);
   let snap = findMatchSnapshot(detail);
   let next = overlayBoardSnapshot(detail, snap);
   const namesReady = Boolean(next.home.name && next.away.name && next.home.name !== "待定" && next.away.name !== "待定");
@@ -181,7 +180,9 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
       /* ESPN incidents are optional when LiveScore or BetsAPI already named the events */
     }
   }
-  return tidyDetailNames(next);
+  const aligned = overlayBoardSnapshot(next, findMatchSnapshot(next) || snap);
+  rememberMatchSnapshots([aligned]);
+  return tidyDetailNames(aligned);
 }
 
 export async function detailFromSnapshot(id: string, betsToken: string): Promise<MatchDetail | null> {

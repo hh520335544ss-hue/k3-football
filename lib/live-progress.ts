@@ -34,6 +34,17 @@ function keptScore(next: number | null | undefined, previous: number | null | un
   return next ?? previous ?? null;
 }
 
+function realGoalEvents(events: Match["events"] | undefined): boolean {
+  return (events || []).some((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
+}
+
+function keptEvents(previous: Match, incoming: Match): Match["events"] {
+  const sameScore = (incoming.home.score ?? null) === (previous.home.score ?? null) && (incoming.away.score ?? null) === (previous.away.score ?? null);
+  if (sameScore && realGoalEvents(previous.events) && !realGoalEvents(incoming.events)) return previous.events;
+  if (incoming.events?.length) return incoming.events;
+  return previous.events;
+}
+
 export function preserveMatchProgress<T extends Match>(previous: T | null | undefined, incoming: T): T {
   if (!previous) return incoming;
   const exit = isExplicitExit(incoming);
@@ -67,7 +78,7 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
       score: keptScore(incoming.away.score, previous.away.score),
       logo: incoming.away.logo || previous.away.logo,
     },
-    events: incoming.events?.length ? incoming.events : previous.events,
+    events: keptEvents(previous, incoming),
     betsEventId: incoming.betsEventId || previous.betsEventId,
   };
 }

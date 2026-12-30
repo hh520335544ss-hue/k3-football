@@ -1,5 +1,6 @@
 import { cacheGet, cacheSet } from "./cache";
-import { playerNameZh } from "./player-zh";
+import { loadLiveScoreBoard, loadLiveScoreLineupPayload } from "./livescore";
+import { playerDisplayName, playerNameZh } from "./player-zh";
 import { teamNameZh } from "./teams-zh";
 import type { InjuryItem, Match, MatchIntel, ScorerItem } from "./types";
 import { localizeTeamName } from "./zh-names";
@@ -253,8 +254,82 @@ function mergeInjuries(primary: InjuryItem[], extra: InjuryItem[]): InjuryItem[]
   return out;
 }
 
+function returnTextFromStamp(value: unknown): string {
+  const raw = text(value);
+  const hit = raw.match(/^(\d{4})(\d{2})(\d{2})/);
+  if (!hit) return "";
+  return `${Number(hit[2])}月${Number(hit[3])}日`;
+}
+
+function liveScoreKind(row: Json): InjuryItem["kind"] {
+  const reason = text(row.Rs);
+  const posA = Number(row.PosA);
+  const rt = Number(row.Rt);
+  if (posA === 8 || rt === 2 || rt === 3 || /suspend|suspension|停赛|禁赛|yellow card|red card/i.test(reason)) return "suspension";
+  if (/doubt|questionable|存疑|出战成疑|50-50/i.test(reason)) return "doubtful";
+  return "injury";
+}
+
+function liveScorePosition(row: Json): string {
+  const raw = text(row.Pon);
+  if (/守门|门将|goalkeeper/i.test(raw) || Number(row.Pos) === 1) return "门将";
+  if (/后卫|defend/i.test(raw) || Number(row.Pos) === 2) return "后卫";
+  if (/中场|midfield/i.test(raw) || Number(row.Pos) === 3) return "中场";
+  if (/前锋|forward|attack/i.test(raw) || Number(row.Pos) === 4) return "前锋";
+  return raw;
+}
+
+export function injuriesFromLiveScoreLineups(payload: Json | null | undefined): { home: InjuryItem[]; away: InjuryItem[] } {
+  const home: InjuryItem[] = [];
+  const away: InjuryItem[] = [];
+  for (const team of asArray(payload?.Lu).map(asRecord)) {
+    const bucket = Number(team.Tnb) === 2 ? away : Number(team.Tnb) === 1 ? home : null;
+    if (!bucket) continue;
+    for (const item of asArray(team.IS).map(asRecord)) {
+      const name = [text(item.Fn), text(item.Ln)].filter(Boolean).join(" ") || text(item.Snm || item.Pn);
+      if (!name) continue;
+      const kind = liveScoreKind(item);
+      const reason = text(item.Rs) || (kind === "suspension" ? "停赛" : kind === "doubtful" ? "存疑" : "伤病");
+      bucket.push({
+        name,
+        nameZh: playerDisplayName(name) || name,
+        position: liveScorePosition(item),
+        reason,
+        kind,
+        returnText: returnTextFromStamp(item.Rton),
+      });
+    }
+  }
+  return { home, away };
+}
+
+async function liveScoreEventId(match: Match): Promise<string> {
+  if (/^ls-\d{1,12}$/.test(match.id)) return match.id.slice(3);
+  const day = match.singaporeDate;
+  if (!day) return "";
+  try {
+    const board = await loadLiveScoreBoard("soccer", day, match.state === "in", true);
+    const hit = board.find((item) => {
+      if (!item.id.startsWith("ls-")) return false;
+      const homeHit = [match.home.name, match.home.nameZh].some((name) => [item.home.name, item.home.nameZh].some((other) => namesClose(name, other)));
+      const awayHit = [match.away.name, match.away.nameZh].some((name) => [item.away.name, item.away.nameZh].some((other) => namesClose(name, other)));
+      return homeHit && awayHit;
+    });
+    return hit ? hit.id.slice(3) : "";
+  } catch {
+    return "";
+  }
+}
+
+async function injuriesFromLiveScore(match: Match): Promise<{ home: InjuryItem[]; away: InjuryItem[] }> {
+  const eid = await liveScoreEventId(match);
+  if (!eid) return { home: [], away: [] };
+  const payload = await loadLiveScoreLineupPayload(eid);
+  return injuriesFromLiveScoreLineups(payload);
+}
+
 export async function loadMatchIntel(match: Match): Promise<MatchIntel> {
-  const cacheKey = `intel:v1:${match.id}:${match.home.name}:${match.away.name}`;
+  const cacheKey = `intel:v2:${match.id}:${match.home.name}:${match.away.name}`;
   const cached = cacheGet<MatchIntel>(cacheKey);
   if (cached) return cached;
   const slug = leagueSlugOf(match);
@@ -262,12 +337,15 @@ export async function loadMatchIntel(match: Match): Promise<MatchIntel> {
   const summary = eventId ? await fetchJson(`${ESPN}/all/summary?event=${encodeURIComponent(eventId)}`) : null;
   const fromSummary = summary ? injuriesFromSummary(summary, match) : { home: [], away: [] };
   const fromLeague = slug ? await injuriesFromLeague(slug, match) : { home: [], away: [] };
+  const fromLiveScore = await injuriesFromLiveScore(match);
   const scorers = slug ? await scorersFromLeague(slug) : [];
+  const home = mergeInjuries(fromLiveScore.home, mergeInjuries(fromSummary.home, fromLeague.home));
+  const away = mergeInjuries(fromLiveScore.away, mergeInjuries(fromSummary.away, fromLeague.away));
   const intel: MatchIntel = {
-    home: mergeInjuries(fromSummary.home, fromLeague.home),
-    away: mergeInjuries(fromSummary.away, fromLeague.away),
+    home,
+    away,
     scorers,
-    source: eventId || slug ? "espn" : "",
+    source: fromLiveScore.home.length || fromLiveScore.away.length ? "livescore" : eventId || slug ? "espn" : "",
   };
   cacheSet(cacheKey, intel, INTEL_TTL_MS);
   return intel;

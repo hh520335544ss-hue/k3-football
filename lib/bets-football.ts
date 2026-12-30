@@ -55,11 +55,21 @@ async function fetchBets(path: string, token: string, chinese = false, date = ""
   return fetchBetsApi(path, token, chinese, date);
 }
 
-function betsState(status: string, hasScore = false, hasTimer = false): MatchState {
+function explicitStopText(status: string): string {
+  if (status === "4") return "延期";
+  if (status === "5") return "取消";
+  if (status === "8") return "中止";
+  return "";
+}
+
+function betsState(status: string, hasScore = false, hasTimer = false, kickoffMs = 0): MatchState {
   if (status === "0") return "pre";
   if (status === "1" || status === "7") return "in";
   if (status === "2") return hasScore || hasTimer ? "in" : "other";
   if (status === "3") return "post";
+  if (explicitStopText(status)) return "other";
+  if (kickoffMs && kickoffMs > Date.now()) return "pre";
+  if (status === "9" && kickoffMs && kickoffMs > Date.now() - 30 * 60_000) return "pre";
   return "other";
 }
 
@@ -131,8 +141,11 @@ export function mapBetsFootball(row: Json): Match | null {
   const hasScore = parsedScore[0] != null && parsedScore[1] != null;
   const kickoffMs = (num(row.time) || 0) * 1000;
   const kickoff = kickoffMs ? new Date(kickoffMs).toISOString() : "";
-  let state = betsState(str(row.time_status), hasScore, num(timer.tm) != null);
-  if (state === "in" && str(row.time_status) === "2" && num(timer.tm) == null && kickoffMs && Date.now() - kickoffMs > 210 * 60_000) {
+  const timeStatus = str(row.time_status);
+  const stopText = explicitStopText(timeStatus);
+  let state = betsState(timeStatus, hasScore, num(timer.tm) != null, kickoffMs);
+  if (!stopText && state === "other" && kickoffMs && kickoffMs > Date.now()) state = "pre";
+  if (state === "in" && timeStatus === "2" && num(timer.tm) == null && kickoffMs && Date.now() - kickoffMs > 210 * 60_000) {
     state = hasScore ? "post" : "other";
   }
   const [homeScore, awayScore] = state === "in" && !hasScore ? [0, 0] : parsedScore;
@@ -145,7 +158,9 @@ export function mapBetsFootball(row: Json): Match | null {
   const translated = str(league.id) === "1950" ? "卢旺达超" : footballLeagueZh(leagueName, str(league.zh_name), str(league.cc));
   const tagged = shortLeagueTag(translated, `${leagueName} cc:${str(league.cc)}`);
   const leagueNameZh = /[\u4e00-\u9fff]/.test(tagged) && tagged !== "联赛" ? tagged : translated;
-  const clock = minuteOf(row, state);
+  const clock = stopText
+    ? { minute: "", statusText: stopText, clockSeconds: null, timerRunning: false, period: 0, clockSyncedAt: null }
+    : minuteOf(row, state);
   const halftime = clock.minute === "HT" || clock.statusText === "中场" || clock.statusText === "HT";
   const rawHtHome = num(half.home) ?? (state === "in" && halftime ? homeScore : null);
   const rawHtAway = num(half.away) ?? (state === "in" && halftime ? awayScore : null);
@@ -882,7 +897,10 @@ function namesAlignLoose(left: string, right: string): boolean {
 
 function quoteFilled(quote: { line?: number | null; leftEu?: number | null; rightEu?: number | null; homeEu?: number | null; drawEu?: number | null; awayEu?: number | null } | null | undefined): boolean {
   if (!quote) return false;
-  return quote.line != null || quote.leftEu != null || quote.rightEu != null || quote.homeEu != null || quote.drawEu != null || quote.awayEu != null;
+  if (quote.homeEu != null || quote.drawEu != null || quote.awayEu != null) {
+    return quote.homeEu != null && quote.drawEu != null && quote.awayEu != null;
+  }
+  return quote.leftEu != null && quote.rightEu != null;
 }
 
 function marketRichness(market: Match["market"]): number {
@@ -897,14 +915,14 @@ function preferMarket(left: Match["market"], right: Match["market"]): Match["mar
   const extra = primary === left ? right : left;
   return {
     ...primary,
-    ahOpen: primary.ahOpen || extra.ahOpen,
-    ahLive: primary.ahLive || extra.ahLive,
-    ouOpen: primary.ouOpen || extra.ouOpen,
-    ouLive: primary.ouLive || extra.ouLive,
-    mlOpen: primary.mlOpen || extra.mlOpen,
-    mlLive: primary.mlLive || extra.mlLive,
-    cornerOpen: primary.cornerOpen || extra.cornerOpen,
-    cornerLive: primary.cornerLive || extra.cornerLive,
+    ahOpen: quoteFilled(primary.ahOpen) ? primary.ahOpen : (quoteFilled(extra.ahOpen) ? extra.ahOpen : null),
+    ahLive: quoteFilled(primary.ahLive) ? primary.ahLive : (quoteFilled(extra.ahLive) ? extra.ahLive : (quoteFilled(primary.ahOpen) ? primary.ahOpen : (quoteFilled(extra.ahOpen) ? extra.ahOpen : null))),
+    ouOpen: quoteFilled(primary.ouOpen) ? primary.ouOpen : (quoteFilled(extra.ouOpen) ? extra.ouOpen : null),
+    ouLive: quoteFilled(primary.ouLive) ? primary.ouLive : (quoteFilled(extra.ouLive) ? extra.ouLive : (quoteFilled(primary.ouOpen) ? primary.ouOpen : (quoteFilled(extra.ouOpen) ? extra.ouOpen : null))),
+    mlOpen: quoteFilled(primary.mlOpen) ? primary.mlOpen : (quoteFilled(extra.mlOpen) ? extra.mlOpen : null),
+    mlLive: quoteFilled(primary.mlLive) ? primary.mlLive : (quoteFilled(extra.mlLive) ? extra.mlLive : (quoteFilled(primary.mlOpen) ? primary.mlOpen : (quoteFilled(extra.mlOpen) ? extra.mlOpen : null))),
+    cornerOpen: quoteFilled(primary.cornerOpen) ? primary.cornerOpen : (quoteFilled(extra.cornerOpen) ? extra.cornerOpen : null),
+    cornerLive: quoteFilled(primary.cornerLive) ? primary.cornerLive : (quoteFilled(extra.cornerLive) ? extra.cornerLive : (quoteFilled(primary.cornerOpen) ? primary.cornerOpen : (quoteFilled(extra.cornerOpen) ? extra.cornerOpen : null))),
   };
 }
 
@@ -1853,7 +1871,7 @@ export function playersFromEventText(text: string, teamNames: string[]): { playe
   return { ...empty, assist };
 }
 
-function eventsFromView(row: Json, homeId: string, awayId: string, homeNames: string[] = [], awayNames: string[] = []): MatchEvent[] {
+export function eventsFromView(row: Json, homeId: string, awayId: string, homeNames: string[] = [], awayNames: string[] = []): MatchEvent[] {
   const out: MatchEvent[] = [];
   const teamNames = [...homeNames, ...awayNames];
   for (const raw of asArray(row.events)) {

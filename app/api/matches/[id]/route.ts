@@ -12,7 +12,7 @@ import { loadMatchDetail } from "@/lib/espn";
 import { loadMatchIntel } from "@/lib/intel";
 import { loadLiveScoreDetail } from "@/lib/livescore";
 import { enrichMatchMarket } from "@/lib/market";
-import { findMatchSnapshot, rememberMatchSnapshots } from "@/lib/match-snapshot";
+import { findMatchSnapshot, overlayBoardSnapshot, rememberMatchSnapshots } from "@/lib/match-snapshot";
 import type { Match, MatchDetail } from "@/lib/types";
 import { loadSportBoard, loadSportDetail } from "@/lib/multisport";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
@@ -74,15 +74,26 @@ function betsTokenOf(request: Request, hostedBets: string): string {
   return personalBets && personalBets.length <= 120 ? personalBets : hostedBets;
 }
 
+function alignDetailWithBoard(match: MatchDetail): MatchDetail {
+  const snap = findMatchSnapshot(match);
+  const aligned = overlayBoardSnapshot(match, snap);
+  rememberMatchSnapshots([aligned]);
+  return aligned;
+}
+
 async function overlayDetailClock(match: MatchDetail, token: string): Promise<MatchDetail> {
-  if (match.state !== "in" || (match.sport && match.sport !== "football")) return match;
+  const snap = findMatchSnapshot(match);
+  if (snap && snap.state === "in" && match.state !== "in" && match.state !== "post") {
+    match = overlayBoardSnapshot(match, snap);
+  }
+  if (match.state !== "in" || (match.sport && match.sport !== "football")) return alignDetailWithBoard(match);
   try {
     const snapshot = await getLiveFast(token);
     const [next] = applyLiveTicks([match], snapshot.ticks);
     const merged = next ? { ...match, ...next } : match;
-    return closeZombieMatch(settleLiveMatch(merged) as MatchDetail);
+    return alignDetailWithBoard(closeZombieMatch(settleLiveMatch(merged) as MatchDetail));
   } catch {
-    return match;
+    return alignDetailWithBoard(match);
   }
 }
 
@@ -148,11 +159,12 @@ async function finishFootballDetail(
   const guarded = closeZombieMatch(match);
   const keptId = guarded.betsEventId || betsEventId || findMatchSnapshot(guarded)?.betsEventId || "";
   const resolvedBase = keptId ? { ...guarded, betsEventId: keptId } : guarded;
-  const intel = await withBudget(loadMatchIntel(resolvedBase), 4500, { home: [], away: [], scorers: [], source: "" });
+  const intel = await withBudget(loadMatchIntel(resolvedBase), 8000, { home: [], away: [], scorers: [], source: "" });
   const resolved = { ...resolvedBase, intel };
   rememberMatchIds([resolved]);
-  rememberMatchSnapshots([resolved]);
-  return resolved;
+  const aligned = alignDetailWithBoard(resolved);
+  rememberMatchSnapshots([aligned]);
+  return aligned;
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -234,9 +246,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         }), 4000, loaded)) as MatchDetail;
       });
       const liveMatch = id.startsWith("ls-") ? localizeMatchNames(await overlayDetailClock(match, betsTokenOf(request, hostedBets))) : match;
-      rememberMatchIds([liveMatch]);
-      rememberMatchSnapshots([liveMatch as Match]);
-      return liveJson({ ok: true, match: liveMatch, fetchedAt: new Date().toISOString() });
+      const aligned = id.startsWith("ls-") ? alignDetailWithBoard(liveMatch) : liveMatch;
+      rememberMatchIds([aligned]);
+      rememberMatchSnapshots([aligned as Match]);
+      return liveJson({ ok: true, match: aligned, fetchedAt: new Date().toISOString() });
     } catch {
       const fallback = await detailFromSnapshot(id, betsTokenOf(request, hostedBets));
       if (fallback) return liveJson({ ok: true, match: id.startsWith("ls-") ? closeZombieMatch(fallback) : fallback, fetchedAt: new Date().toISOString() });

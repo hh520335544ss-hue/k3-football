@@ -15,6 +15,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
+import { moneyQuotePriced, preferPricedMoney, preferPricedSide, sideQuotePriced } from "@/lib/quote-price";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
 import { safeFetchJson } from "@/lib/safe-fetch";
@@ -261,9 +262,11 @@ function QuoteCells({
   format: OddsFormat;
   kind: "ah" | "ou";
 }) {
-  if (!quote || (quote.line == null && quote.leftEu == null && quote.rightEu == null)) {
+  const priced = preferPricedSide(quote, open);
+  if (!priced) {
     return <><span>—</span><span>—</span><span>—</span></>;
   }
+  quote = priced;
   const line = kind === "ah" ? ahBoardLabel(quote.line) : quote.line == null ? "—" : formatLineNumber(quote.line);
   return (
     <>
@@ -551,7 +554,7 @@ export function OddsBoard({
       {!books.length ? <p className="odds-note">未配置多家机构盘口时，仅显示 1 个公开来源。不会补造水位。</p> : null}
 
       {pill === "corner" ? (
-        rows.some((item) => item.cornerOpen || item.cornerLive) ? (
+        rows.some((item) => sideQuotePriced(item.cornerOpen) || sideQuotePriced(item.cornerLive)) ? (
           <div className="odds-table-wrap">
             <table className="odds-grid">
               <thead>
@@ -571,14 +574,14 @@ export function OddsBoard({
                 </tr>
               </thead>
               <tbody>
-                {rows.filter((item) => item.cornerOpen || item.cornerLive).map((item) => (
+                {rows.filter((item) => sideQuotePriced(item.cornerOpen) || sideQuotePriced(item.cornerLive)).map((item) => (
                   <tr key={`${item.source}-${item.provider}-corner`} className="book-row">
                     <td className="book-name">{item.provider || item.sourceLabel}</td>
                     <td colSpan={3} className="quote-pack">
-                      <QuoteCells quote={item.cornerOpen} open={null} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                      <QuoteCells quote={preferPricedSide(item.cornerOpen, null)} open={null} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
                     </td>
                     <td colSpan={3} className="quote-pack">
-                      <QuoteCells quote={item.cornerLive} open={item.cornerOpen} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                      <QuoteCells quote={preferPricedSide(item.cornerLive, item.cornerOpen)} open={preferPricedSide(item.cornerOpen, null)} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
                     </td>
                   </tr>
                 ))}
@@ -588,7 +591,7 @@ export function OddsBoard({
         ) : (
           <p className="empty-detail">暂无公开角球盘口。有真实角球水位时才会显示。</p>
         )
-      ) : rows.length ? (
+      ) : rows.some((item) => pill === "ml" ? (moneyQuotePriced(item.mlOpen) || moneyQuotePriced(item.mlLive)) : pill === "ah" ? (sideQuotePriced(item.ahOpen) || sideQuotePriced(item.ahLive)) : (sideQuotePriced(item.ouOpen) || sideQuotePriced(item.ouLive))) ? (
         <div className="odds-table-wrap">
           <table className="odds-grid">
             <thead>
@@ -608,7 +611,7 @@ export function OddsBoard({
               </tr>
             </thead>
             <tbody>
-              {rows.map((item) => (
+              {rows.filter((item) => pill === "ml" ? (moneyQuotePriced(item.mlOpen) || moneyQuotePriced(item.mlLive)) : pill === "ah" ? (sideQuotePriced(item.ahOpen) || sideQuotePriced(item.ahLive)) : (sideQuotePriced(item.ouOpen) || sideQuotePriced(item.ouLive))).map((item) => (
                 <tr
                   key={`${item.source}-${item.provider}`}
                   className="book-row"
@@ -631,22 +634,22 @@ export function OddsBoard({
                   <td className="book-name">{item.provider || item.sourceLabel}</td>
                   {pill === "ml" ? (
                     <>
-                      <td>{formatOdds(item.mlOpen?.homeEu ?? null, format)}</td>
-                      <td>{formatOdds(item.mlOpen?.drawEu ?? null, format)}</td>
-                      <td>{formatOdds(item.mlOpen?.awayEu ?? null, format)}</td>
-                      <td className={waterClass(item.mlOpen?.homeEu, item.mlLive?.homeEu)}>{waterText(item.mlOpen?.homeEu, item.mlLive?.homeEu, format)}</td>
-                      <td className={waterClass(item.mlOpen?.drawEu, item.mlLive?.drawEu)}>{waterText(item.mlOpen?.drawEu, item.mlLive?.drawEu, format)}</td>
-                      <td className={waterClass(item.mlOpen?.awayEu, item.mlLive?.awayEu)}>{waterText(item.mlOpen?.awayEu, item.mlLive?.awayEu, format)}</td>
+                      <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.homeEu ?? null, format)}</td>
+                      <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.drawEu ?? null, format)}</td>
+                      <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.awayEu ?? null, format)}</td>
+                      <td className={waterClass(item.mlOpen?.homeEu, preferPricedMoney(item.mlLive, item.mlOpen)?.homeEu)}>{waterText(item.mlOpen?.homeEu, preferPricedMoney(item.mlLive, item.mlOpen)?.homeEu ?? null, format)}</td>
+                      <td className={waterClass(item.mlOpen?.drawEu, preferPricedMoney(item.mlLive, item.mlOpen)?.drawEu)}>{waterText(item.mlOpen?.drawEu, preferPricedMoney(item.mlLive, item.mlOpen)?.drawEu ?? null, format)}</td>
+                      <td className={waterClass(item.mlOpen?.awayEu, preferPricedMoney(item.mlLive, item.mlOpen)?.awayEu)}>{waterText(item.mlOpen?.awayEu, preferPricedMoney(item.mlLive, item.mlOpen)?.awayEu ?? null, format)}</td>
                     </>
                   ) : (
                     <>
                       <td colSpan={3} className="quote-pack">
-                        <QuoteCells quote={pill === "ah" ? item.ahOpen : item.ouOpen} open={null} format={format} kind={pill === "ah" ? "ah" : "ou"} />
+                        <QuoteCells quote={preferPricedSide(pill === "ah" ? item.ahOpen : item.ouOpen, null)} open={null} format={format} kind={pill === "ah" ? "ah" : "ou"} />
                       </td>
                       <td colSpan={3} className="quote-pack">
                         <QuoteCells
-                          quote={pill === "ah" ? item.ahLive : item.ouLive}
-                          open={pill === "ah" ? item.ahOpen : item.ouOpen}
+                          quote={preferPricedSide(pill === "ah" ? item.ahLive : item.ouLive, pill === "ah" ? item.ahOpen : item.ouOpen)}
+                          open={preferPricedSide(pill === "ah" ? item.ahOpen : item.ouOpen, null)}
                           format={format}
                           kind={pill === "ah" ? "ah" : "ou"}
                         />

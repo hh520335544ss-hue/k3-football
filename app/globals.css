@@ -1954,6 +1954,8 @@ img { display: block; }
 .intel-player-meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; }
 .intel-tag { background: #fde8e8; color: #b42318; border-radius: 999px; padding: 2px 8px; font-size: 12px; }
 .intel-tag.ban { background: #fff4d6; color: #8a5a00; }
+.intel-tag.doubt { background: #e8f1fd; color: #1d4f91; }
+.lineup-absences { margin-top: 12px; }
 .intel-player p { margin: 6px 0 0; font-size: 13px; }
 .intel-return { color: var(--muted); }
 .intel-empty-side { margin: 0; color: var(--muted); font-size: 13px; }

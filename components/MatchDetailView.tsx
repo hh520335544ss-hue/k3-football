@@ -1228,7 +1228,7 @@ function playerIntelNotes(match: MatchDetail, player: LineupPlayer, side: "home"
   });
   const scorer = scorerIndex >= 0 ? intel.scorers[scorerIndex] : null;
   return {
-    injury: injury ? `${injury.kind === "suspension" ? "停赛" : "伤病"} · ${injury.reason || "原因未公布"}${injury.returnText ? ` · 预计复出 ${injury.returnText}` : ""}` : "",
+    injury: injury ? `${injury.kind === "suspension" ? "停赛" : injury.kind === "doubtful" ? "存疑" : "伤病"} · ${injury.reason || "原因未公布"}${injury.returnText ? ` · 预计复出 ${injury.returnText}` : ""}` : "",
     scorer: scorer ? `联赛射手榜第 ${scorerIndex + 1} · ${scorer.goals} 球` : "",
   };
 }
@@ -1361,6 +1361,7 @@ function LineupPanel({ match, onOpenPlayer }: { match: MatchDetail; onOpenPlayer
       <div className="lineup-board">
         <SubstitutionTimeline match={match} />
         <p className="empty-detail">阵容未公布</p>
+        <LineupAbsences match={match} />
       </div>
     );
   }
@@ -1446,7 +1447,26 @@ function LineupPanel({ match, onOpenPlayer }: { match: MatchDetail; onOpenPlayer
           ))}
         </div>
       </section>
+      <LineupAbsences match={match} />
     </div>
+  );
+}
+
+function LineupAbsences({ match }: { match: MatchDetail }) {
+  const intel = match.intel;
+  const home = intel?.home || [];
+  const away = intel?.away || [];
+  if (intel === undefined) return <p className="empty-detail">正在读取伤停情报…</p>;
+  if (!home.length && !away.length) return <p className="empty-detail">暂无伤停情报</p>;
+  return (
+    <section className="intel-panel lineup-absences">
+      <div className="intel-head">
+        <h2>伤停名单</h2>
+        <p>{match.home.nameZh} {home.length} 人 · {match.away.nameZh} {away.length} 人</p>
+      </div>
+      <InjuryList title={match.home.nameZh || match.home.name} rows={home} />
+      <InjuryList title={match.away.nameZh || match.away.name} rows={away} />
+    </section>
   );
 }
 
@@ -1638,7 +1658,7 @@ function InjuryList({ title, rows }: { title: string; rows: InjuryItem[] }) {
           </div>
           <div className="intel-player-meta">
             <span>{row.position || "位置未公布"}</span>
-            <span className={row.kind === "suspension" ? "intel-tag ban" : "intel-tag"}>{row.kind === "suspension" ? "停赛" : "伤病"}</span>
+            <span className={row.kind === "suspension" ? "intel-tag ban" : row.kind === "doubtful" ? "intel-tag doubt" : "intel-tag"}>{row.kind === "suspension" ? "停赛" : row.kind === "doubtful" ? "存疑" : "伤病"}</span>
           </div>
           <p>{row.reason}</p>
           <p className="intel-return">{row.returnText ? `预计复出 ${row.returnText}` : "复出时间未公布"}</p>

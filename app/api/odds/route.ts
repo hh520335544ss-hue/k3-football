@@ -1,6 +1,7 @@
 import { loadMatchDetail } from "@/lib/espn";
 import { loadLiveScoreDetail } from "@/lib/livescore";
 import { loadBookOddsHistory, loadBookmakerBooks, loadSelectedBook, resolveBetsEventId } from "@/lib/market";
+import { normalizeMarketBook } from "@/lib/quote-price";
 import { peekBetsFootballMatch } from "@/lib/bets-football";
 import { peekMatchSnapshot } from "@/lib/match-snapshot";
 import { impliedConfidence } from "@/lib/odds";
@@ -128,7 +129,12 @@ export async function GET(request: Request) {
         source: historySource,
       }, { headers: LIVE_HEADERS });
     }
-    return Response.json({ ok: true, book: market, books, requested: book }, { headers: LIVE_HEADERS });
+    return Response.json({
+      ok: true,
+      book: market ? normalizeMarketBook(market) : market,
+      books: books.map((item) => normalizeMarketBook(item)),
+      requested: book,
+    }, { headers: LIVE_HEADERS });
   } catch {
     return Response.json({ ok: false, error: "盘口暂时无法读取" }, { status: 502, headers: LIVE_HEADERS });
   }

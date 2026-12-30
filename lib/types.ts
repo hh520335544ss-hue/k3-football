@@ -260,7 +260,7 @@ export interface InjuryItem {
   nameZh: string;
   position: string;
   reason: string;
-  kind: "injury" | "suspension";
+  kind: "injury" | "suspension" | "doubtful";
   returnText: string;
 }
 

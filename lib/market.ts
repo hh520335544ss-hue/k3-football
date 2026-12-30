@@ -7,6 +7,7 @@ import { isHotMatch } from "./heat";
 import { leagueById } from "./leagues";
 import { patchBoardMarkets } from "./board-swr";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
+import { normalizeMarketBook } from "./quote-price";
 import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
 
 type Json = Record<string, unknown>;
@@ -84,8 +85,9 @@ function pairedTotalLine(over: number | null, under: number | null): number | nu
 
 export function referenceFromMarket(book: MarketBook | null | undefined): ReferenceLine | null {
   if (!book) return null;
-  const ah = book.ahLive || book.ahOpen;
-  const ou = book.ouLive || book.ouOpen;
+  const priced = normalizeMarketBook(book);
+  const ah = priced.ahLive || priced.ahOpen;
+  const ou = priced.ouLive || priced.ouOpen;
   if (!ah?.line && ah?.line !== 0 && ou?.line == null) return null;
   const homeLine = ah?.line ?? null;
   return {
@@ -103,7 +105,8 @@ export function referenceFromMarket(book: MarketBook | null | undefined): Refere
 
 export function applyMarket(match: Match, book: MarketBook | null | undefined): Match {
   if (!book) return match;
-  return { ...match, market: book, referenceLine: referenceFromMarket(book), hasLiveOdds: true };
+  const priced = normalizeMarketBook(book);
+  return { ...match, market: priced, referenceLine: referenceFromMarket(priced), hasLiveOdds: true };
 }
 
 export function espnOddsBooks(oddsRaw: unknown): Json[] {
@@ -192,7 +195,7 @@ export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
 
   if (!ahOpen && !ahLive && !ouOpen && !ouLive && !mlOpen && !mlLive) return null;
   const provider = str(asRecord(first.provider).name) || "ESPN";
-  return {
+  return normalizeMarketBook({
     source: "espn",
     sourceLabel: "公开盘口参考",
     provider,
@@ -204,7 +207,7 @@ export function parseEspnMarket(oddsRaw: unknown): MarketBook | null {
     mlLive,
     cornerOpen: null,
     cornerLive: null,
-  };
+  });
 }
 
 function normName(value: string): string {
@@ -397,7 +400,7 @@ export function bookFromBets(payload: Json, source: string, sport: SportId): Mar
   const mlOpen = betsMl(openOddsRow(mlRows));
   if (!ahLive && !ouLive && !mlLive && !corner.open && !corner.live) return null;
   const meta = BOOK_LABEL[canonicalBookSource(source)] || { source: "bet365" as const, label: source };
-  return sanitizeOpenBook({
+  return normalizeMarketBook(sanitizeOpenBook({
     source: meta.source,
     sourceLabel: meta.label,
     provider: meta.label,
@@ -410,7 +413,7 @@ export function bookFromBets(payload: Json, source: string, sport: SportId): Mar
     cornerOpen: corner.open,
     cornerLive: corner.live,
     cornerKind: corner.kind,
-  });
+  }));
 }
 
 function summaryCorner(node: unknown, which: "open" | "live"): { quote: SideQuote; kind: "ah" | "ou" } | null {
@@ -453,7 +456,7 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
   const cornerLive = summaryCorner(end[`${prefix}_4`] ?? odds[`${prefix}_4`], "live") || cornerOpen;
   if (!ahLive && !ouLive && !mlLive && !cornerOpen && !cornerLive) return null;
   const meta = BOOK_LABEL[canonicalBookSource(sourceName)] || { source: "bet365" as const, label: sourceName };
-  return sanitizeOpenBook({
+  return normalizeMarketBook(sanitizeOpenBook({
     source: meta.source,
     sourceLabel: meta.label,
     provider: meta.label,
@@ -466,7 +469,7 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
     cornerOpen: cornerOpen?.quote ?? null,
     cornerLive: cornerLive?.quote ?? null,
     cornerKind: cornerLive?.kind || cornerOpen?.kind,
-  });
+  }));
 }
 
 async function lookupCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<{ book: MarketBook; status: "hit" | "empty" | "failed" }> {
@@ -1260,7 +1263,7 @@ export async function loadSelectedBook(eventId: string, token: string, sport: Sp
 export async function loadBookmakerBooks(eventId: string, token: string, sport: SportId, live = false): Promise<MarketBook[]> {
   const cacheKey = `odds:bets:all:c5:${sport}:${eventId}:${token.slice(-4)}`;
   const cached = cacheGet<MarketBook[]>(cacheKey);
-  if (cached) return cached;
+  if (cached) return cached.map((book) => normalizeMarketBook(book));
   const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
   const books: MarketBook[] = [];
   try {
@@ -1311,9 +1314,10 @@ export async function loadBookmakerBooks(eventId: string, token: string, sport: 
     }
   }
   const stale = cacheGetStale<MarketBook[]>(cacheKey);
-  if (!books.length && stale?.length) return stale;
-  cacheSet(cacheKey, books, ttl);
-  return books;
+  if (!books.length && stale?.length) return stale.map((book) => normalizeMarketBook(book));
+  const priced = books.map((book) => normalizeMarketBook(book));
+  cacheSet(cacheKey, priced, ttl);
+  return priced;
 }
 
 function historyMinute(addTime: number, kickoff: string, index: number, timeStr: string, finished: boolean, last: boolean): string {

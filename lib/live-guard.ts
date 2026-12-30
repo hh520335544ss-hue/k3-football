@@ -114,6 +114,14 @@ export function demoteZombieMatch<T extends Match>(match: T, today = formatSinga
   return closed;
 }
 
+export function restoreFutureKickoff<T extends Match>(match: T, now = Date.now()): T {
+  if (match.state !== "other") return match;
+  if (/取消|延期|腰斩|中断|暂停|中止|已取消/.test(match.statusText || "")) return match;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick) || kick <= now) return match;
+  return { ...match, state: "pre", statusText: "未开", minute: "" };
+}
+
 export function settleOverduePre<T extends Match>(match: T, now = Date.now()): T {
   if (match.state === "in" || match.state === "post") return match;
   if (match.home.score != null || match.away.score != null) return match;
@@ -192,7 +200,7 @@ export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = settleOverduePre(demoteFutureLive(demoteZombieMatch(match, today) || match), Date.now());
+    const guarded = settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now());
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;

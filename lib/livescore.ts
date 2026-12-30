@@ -1619,6 +1619,16 @@ async function loadLiveScoreCommentary(eid: string): Promise<string[]> {
   }
 }
 
+export async function loadLiveScoreLineupPayload(eid: string): Promise<Json | null> {
+  if (!/^\d{1,12}$/.test(eid)) return null;
+  try {
+    const packed = await loadLiveScoreLineups(eid);
+    return packed.subs || null;
+  } catch {
+    return null;
+  }
+}
+
 async function loadLiveScoreLineups(eid: string): Promise<{ lineups: MatchDetail["lineups"]; subs: Json }> {
   const cacheKey = `ls:lineups:v5:${LOCALE}:${eid}`;
   const cached = cacheGet<{ lineups: MatchDetail["lineups"]; subs: Json }>(cacheKey);
