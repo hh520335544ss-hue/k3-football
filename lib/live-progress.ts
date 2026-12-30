@@ -1,6 +1,6 @@
 import { aliasTeamsMatch } from "./fixture-alias";
 import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
-import { parseFootballMinute } from "./football-clock";
+import { minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import { futurePrematch, restoreFutureKickoff } from "./live-guard";
 import type { Match, MatchState } from "./types";
 
@@ -75,7 +75,9 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
     const parsed = parseFootballMinute((match.minute || match.statusText || "").replace(/'/g, ""));
     return parsed ? parsed.base * 100 + parsed.extra : -1;
   };
-  const rewindClock = previous.state === "in" && incoming.state === "in" && minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0;
+  const previousIllegal = minuteExceedsKickoff(previous.minute || previous.statusText, previous.kickoff || incoming.kickoff, previous.period || 1);
+  const incomingConfirm = /^(补时|待确认)$/.test(incoming.minute || incoming.statusText || "");
+  const rewindClock = previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0;
   const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
   return restoreFutureKickoff({
     ...incoming,

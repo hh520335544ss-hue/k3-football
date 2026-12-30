@@ -2121,7 +2121,7 @@ export function FootballApp() {
                 {focusStrip.map((match) => {
                   const live = match.state === "in";
                   const score = match.state === "pre" ? "VS" : `${match.home.score ?? 0}-${match.away.score ?? 0}`;
-                  const clock = live ? (match.minute || match.statusText || "进行中") : match.state === "post" ? (match.statusText || "完") : match.kickoffTime;
+                  const clock = live ? (liveMinuteLabel(match) || "进行中") : match.state === "post" ? (match.statusText || "完") : match.kickoffTime;
                   return (
                     <button key={match.id} type="button" className="today-focus-chip" onClick={() => openMatchById(match.id)}>
                       <span className="today-focus-league">{shortLeagueTag(match.leagueNameZh, match.leagueName)}</span>
@@ -3037,6 +3037,7 @@ function mergeBoardKeepingFreshTicks(
   const matches = next.matches.map((match) => {
     const current = previous.get(match.id);
     const stamp = synced[match.id];
+    if (match.state === "post" || /^(补时|待确认|完场)$/.test(match.minute || match.statusText || "")) return match;
     if (!current || match.state !== "in" || current.state !== "in" || !stamp || Date.now() - stamp > 12_000) return match;
     const boardTotal = (match.home.score ?? 0) + (match.away.score ?? 0);
     const liveTotal = (current.home.score ?? 0) + (current.away.score ?? 0);

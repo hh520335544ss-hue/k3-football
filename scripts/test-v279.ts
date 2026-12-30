@@ -73,7 +73,8 @@ const lagged = match({
 });
 const kept = preserveMatchProgress(live, lagged);
 check("ns does not rewind live", kept.state === "in" && kept.home.score === 1 && kept.minute === "68'", `${kept.state} ${kept.home.score} ${kept.minute}`);
-const rewound = preserveMatchProgress({ ...live, minute: "47'", statusText: "47'" }, { ...live, minute: "46'", statusText: "46'" });
+const rewindKick = new Date(Date.now() - 70 * 60_000).toISOString();
+const rewound = preserveMatchProgress({ ...live, kickoff: rewindKick, minute: "47'", statusText: "47'" }, { ...live, kickoff: rewindKick, minute: "46'", statusText: "46'" });
 check("live minute does not rewind", rewound.minute === "47'", rewound.minute);
 
 const pending = preserveMatchProgress(live, { ...lagged, state: "other", statusText: "待定" });

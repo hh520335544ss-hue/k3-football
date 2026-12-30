@@ -1,4 +1,4 @@
-import { clampFootballMinute, formatFootballMinute, parseFootballMinute } from "./football-clock";
+import { capMinuteToKickoff, clampFootballMinute, clockConfirmLabel, clockPeriod, FINISH_AFTER_MS, formatFootballMinute, kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import type { Match } from "./types";
 
 const TICK_MS = 5000;
@@ -38,7 +38,9 @@ export function useLiveClockTick(): number {
 }
 
 function halted(match: Match): boolean {
-  return /^(中断|腰斩|暂停)$/.test(match.statusText || "") || match.statusText === "中场" || match.minute === "HT" || match.minute === "中场";
+  return /^(中断|腰斩|暂停|补时|待确认)$/.test(match.statusText || "")
+    || /^(中断|腰斩|暂停|补时|待确认|HT|中场)$/.test(match.minute || "")
+    || match.statusText === "中场";
 }
 
 function minuteRank(label: string): number {
@@ -52,6 +54,12 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   if ((match.sport && match.sport !== "football") || /^(lsb-|bb-)/.test(match.id)) {
     if (match.state === "in" && (!raw || /^(NS|未开|进行中)$/i.test(raw))) return raw && raw !== "NS" && raw !== "未开" ? raw : "进行中";
     return raw;
+  }
+  if (match.state === "post") return "";
+  if (match.state === "in") {
+    if (kickoffAgeMs(match.kickoff, clock) >= FINISH_AFTER_MS) return "完场";
+    const confirm = clockConfirmLabel(match.minute, match.statusText, match.kickoff, clock);
+    if (confirm) return confirm;
   }
   if (halted(match) || match.state !== "in") return raw === "HT" ? "中场" : raw;
   if (match.period >= 5 || /点球|^点$|Pen|PSO/i.test(`${match.statusText || ""} ${match.minute || ""}`)) return "点球";
@@ -84,8 +92,16 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
     extra = clamped.extra;
   }
   let label = extra > 0 ? `${base}+${extra}` : String(base);
+  const period = clockPeriod(label, match.period || 1);
+  if (match.kickoff) {
+    const capped = capMinuteToKickoff(label, match.kickoff, period, clock).replace(/'/g, "");
+    if (capped) label = capped;
+  }
+  const confirm = clockConfirmLabel(label, label, match.kickoff, clock);
+  if (confirm) return confirm;
   const previous = lastShown.get(match.id);
-  if (previous && minuteRank(label) >= 0 && minuteRank(previous) > minuteRank(label) && match.state === "in" && !halted(match)) {
+  const previousIllegal = Boolean(previous && match.kickoff && minuteExceedsKickoff(previous, match.kickoff, clockPeriod(previous, match.period || 1), clock));
+  if (previous && !previousIllegal && minuteRank(label) >= 0 && minuteRank(previous) > minuteRank(label) && match.state === "in" && !halted(match)) {
     label = previous;
   } else if (minuteRank(label) >= 0) {
     lastShown.set(match.id, label);

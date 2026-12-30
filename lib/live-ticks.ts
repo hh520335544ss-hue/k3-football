@@ -70,7 +70,7 @@ function fresherMinute(match: Match, tick: LiveTick): string {
   if (!next) return match.minute;
   if (match.state === "post") return match.minute;
   if (tick.state !== "in" || match.state !== "in") return next;
-  if (/中场|HT|中断|腰斩|暂停|完场/.test(next) || /中场|HT/.test(match.minute || "")) return next;
+  if (/中场|HT|中断|腰斩|暂停|完场|补时|待确认/.test(next) || /中场|HT/.test(match.minute || "")) return next;
   return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
 }
 
@@ -126,6 +126,7 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
         minute: "",
         timerRunning: false,
         clockSeconds: null,
+        clockSyncedAt: tick.clockSyncedAt ?? Date.now(),
         home: { ...match.home, score: tick.homeScore ?? match.home.score },
         away: { ...match.away, score: tick.awayScore ?? match.away.score },
       };
@@ -165,8 +166,10 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
       yellowCards: { home: tick.homeYellow, away: tick.awayYellow },
       redCards: { home: tick.homeRed, away: tick.awayRed },
       clockSeconds: tick.clockSeconds ?? match.clockSeconds,
-      clockSyncedAt: tick.clockSyncedAt ?? Date.now(),
-      timerRunning: tick.timerRunning ?? match.timerRunning,
+      clockSyncedAt: (tick.minute || tick.statusText) === (match.minute || match.statusText) && match.clockSyncedAt
+        ? match.clockSyncedAt
+        : (tick.clockSyncedAt ?? match.clockSyncedAt ?? Date.now()),
+      timerRunning: /^(补时|待确认)$/.test(minute) ? false : (tick.timerRunning ?? match.timerRunning),
       period: tick.period || match.period,
     };
   });

@@ -150,7 +150,7 @@ const covered = ensureGoalEvents(match({
 check("real goal drops the extra approx filler", covered.events.filter((event) => event.scoring).length === 1 && covered.events[0]?.minute === "12'", JSON.stringify(covered.events));
 
 const names: Array<[string, string, string]> = [
-  ["Sektzia Nes Tziona U19", "塞克特齐阿内斯特齐翁阿", "Sektzia Nes Tziona U19"],
+  ["Sektzia Nes Tziona U19", "塞克特齐阿内斯特齐翁阿", "内斯锡奥纳 U19"],
   ["Ankara Keciorengucu U19", "安卡拉凯西奥雷恩古库", "凯西奥伦古库 U19"],
   ["Buyukcekmecegucu U19", "", "布克切克梅杰 U19"],
   ["Esenler Erokspor U19", "", "厄洛克士邦 U19"],

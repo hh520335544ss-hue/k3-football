@@ -73,7 +73,7 @@ const restored = [
   "Sariyer U19",
 ].map((name) => [name, localizeTeamName(name)] as const);
 check("ordinary names stay Chinese", restored.every(([, zh]) => /[\u4e00-\u9fff]/.test(zh)), restored.map(([name, zh]) => `${name}=${zh}`).join(" | "));
-check("junk transliteration still falls back", localizeTeamName("Sektzia Nes Tziona U19") === "Sektzia Nes Tziona U19", localizeTeamName("Sektzia Nes Tziona U19"));
+check("sektzia uses the readable club name", localizeTeamName("Sektzia Nes Tziona U19") === "内斯锡奥纳 U19", localizeTeamName("Sektzia Nes Tziona U19"));
 
 resetLiveGoalsForTest();
 const penafiel = ensureGoalEvents(match({

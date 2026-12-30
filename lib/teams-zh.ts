@@ -756,6 +756,12 @@ const DISPLAY_ZH: Record<string, string> = {
   "Sharjah SCC": "沙迦",
   Sharjah: "沙迦",
   "Sharjah Cultural Club": "沙迦",
+  "UD San Pedro": "圣佩德罗",
+  "ISI Dangkor Senchey FC": "ISI森策",
+  "ISI Dangkor Senchey": "ISI森策",
+  "Sektzia Nes Tziona": "内斯锡奥纳",
+  "Sektzia Nes Tziona U19": "内斯锡奥纳 U19",
+  KOZAF: "科扎夫",
 };
 
 function stripClubSuffix(name: string): string {

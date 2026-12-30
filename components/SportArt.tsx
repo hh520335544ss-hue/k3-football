@@ -433,7 +433,7 @@ function crestProxy(logo: string): string {
   return remote ? `/api/team-logo?v=281&src=${encodeURIComponent(remote)}` : "";
 }
 
-function monogram(name: string): string {
+export function monogram(name: string): string {
   const chars = [...name.replace(/\s+/g, "")].filter((ch) => /[\u4e00-\u9fffA-Za-z0-9]/.test(ch));
   const han = chars.find((ch) => /[\u4e00-\u9fff]/.test(ch));
   return han || (chars[0] || "队").toUpperCase();

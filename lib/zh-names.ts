@@ -687,6 +687,12 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "elite ladies": "精英",
   "the elite ladies fc": "精英",
   "elite ladies fc": "精英",
+  "ud san pedro": "圣佩德罗",
+  "isi dangkor senchey": "ISI森策",
+  "dangkor senchey": "ISI森策",
+  "sektzia nes tziona": "内斯锡奥纳",
+  "nes tziona": "内斯锡奥纳",
+  kozaf: "科扎夫",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));

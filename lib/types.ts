@@ -398,4 +398,5 @@ export interface LiveTick {
   clockSyncedAt?: number | null;
   timerRunning?: boolean;
   period?: number;
+  kickoff?: string;
 }

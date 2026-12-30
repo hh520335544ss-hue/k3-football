@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadBetsInplay } from "./bets-football";
 import { aliasTeamsMatch } from "./fixture-alias";
 import { espnLeagueIsWomen, isWomenLabel, teamNamesMatch } from "./fixture-match";
+import { pickElapsedMinute, settleFootballClock } from "./football-clock";
 import { isZombieLive, isZombieTick } from "./live-guard";
 import { loadLiveScoreLive } from "./livescore";
 import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
@@ -104,6 +105,36 @@ function tickFromMatch(match: Match): LiveTick {
     clockSyncedAt: match.clockSyncedAt ?? Date.now(),
     timerRunning: match.timerRunning,
     period: match.period,
+    kickoff: match.kickoff,
+  };
+}
+
+function tickFinished(tick: LiveTick): boolean {
+  return tick.state === "post" || /完场|^FT$|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`);
+}
+
+function settleTick(tick: LiveTick, now = Date.now()): LiveTick {
+  const settled = settleFootballClock({
+    id: tick.id,
+    state: tick.state,
+    minute: tick.minute,
+    statusText: tick.statusText,
+    clockSeconds: tick.clockSeconds ?? null,
+    clockSyncedAt: tick.clockSyncedAt,
+    timerRunning: tick.timerRunning,
+    period: tick.period || 1,
+    sport: "football",
+    kickoff: tick.kickoff,
+  }, now);
+  return {
+    ...tick,
+    state: settled.state as LiveTick["state"],
+    minute: settled.minute,
+    statusText: settled.statusText,
+    clockSeconds: settled.clockSeconds,
+    clockSyncedAt: settled.clockSyncedAt ?? tick.clockSyncedAt ?? now,
+    timerRunning: settled.timerRunning,
+    period: settled.period,
   };
 }
 
@@ -186,17 +217,43 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const scoreB = (b.homeScore ?? 0) + (b.awayScore ?? 0);
   const winner = scoreB > scoreA || (scoreB === scoreA && minuteValue(b.minute) > minuteValue(a.minute)) ? b : a;
   const other = winner === a ? b : a;
-  const clocked = a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner;
   const named = tickIsWomen(a) && !tickIsWomen(b) ? a : tickIsWomen(b) && !tickIsWomen(a) ? b : winner;
+  const id = a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id;
+  const kickoff = a.kickoff || b.kickoff;
+  if (tickFinished(a) || tickFinished(b)) {
+    const done = tickFinished(a) ? a : b;
+    return {
+      ...winner,
+      homeName: named.homeName || winner.homeName,
+      awayName: named.awayName || winner.awayName,
+      homeNameZh: named.homeNameZh || winner.homeNameZh,
+      awayNameZh: named.awayNameZh || winner.awayNameZh,
+      id,
+      state: "post",
+      minute: "",
+      statusText: "完场",
+      homeScore: done.homeScore ?? winner.homeScore,
+      awayScore: done.awayScore ?? winner.awayScore,
+      clockSeconds: null,
+      clockSyncedAt: Date.now(),
+      timerRunning: false,
+      kickoff,
+    };
+  }
+  const period = Math.max(a.period || 1, b.period || 1);
+  const picked = kickoff
+    ? pickElapsedMinute(a.minute || a.statusText, b.minute || b.statusText, kickoff, period)
+    : (a.clockSeconds != null ? a.minute : b.clockSeconds != null ? b.minute : winner.minute);
+  const clocked = picked === (b.minute || b.statusText) ? b : picked === (a.minute || a.statusText) ? a : (a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner);
   return {
     ...winner,
     homeName: named.homeName || winner.homeName,
     awayName: named.awayName || winner.awayName,
     homeNameZh: named.homeNameZh || winner.homeNameZh,
     awayNameZh: named.awayNameZh || winner.awayNameZh,
-    id: a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id,
-    minute: clocked.minute || winner.minute,
-    statusText: clocked.statusText || winner.statusText,
+    id,
+    minute: picked || clocked.minute || winner.minute,
+    statusText: picked || clocked.statusText || winner.statusText,
     homeYellow: Math.max(a.homeYellow, b.homeYellow),
     awayYellow: Math.max(a.awayYellow, b.awayYellow),
     homeRed: Math.max(a.homeRed, b.homeRed),
@@ -207,6 +264,7 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
     clockSyncedAt: clocked.clockSyncedAt ?? winner.clockSyncedAt,
     timerRunning: clocked.timerRunning ?? winner.timerRunning,
     period: clocked.period ?? winner.period,
+    kickoff,
   };
 }
 
@@ -326,7 +384,7 @@ async function refresh(token: string): Promise<FastSnapshot> {
       try {
         const live = await loadBetsInplay(token);
         liveMatches = live.filter((match) => match.state === "in" && !isZombieLive(match));
-        const betsTicks = liveMatches.map(tickFromMatch);
+        const betsTicks = live.filter((match) => (match.state === "in" || match.state === "post") && (match.state === "post" || !isZombieLive(match))).map(tickFromMatch);
         let freeTicks: LiveTick[] = [];
         try {
           const free = await loadFreeTicks();
@@ -360,17 +418,17 @@ async function refresh(token: string): Promise<FastSnapshot> {
     }
     const at = Date.now();
     const collapsed: LiveTick[] = [];
-    for (const tick of ticks.filter((item) => item.state === "in" && !isZombieTick(item))) {
+    for (const tick of ticks.filter((item) => (item.state === "in" || item.state === "post") && !isZombieTick(item))) {
       const index = collapsed.findIndex((item) => sameMatch(item, tick));
       if (index < 0) collapsed.push(tick);
       else collapsed[index] = preferFresher(collapsed[index], tick);
     }
-    ticks = collapsed.map((tick) => ({
+    ticks = collapsed.map((tick) => settleTick({
       ...tick,
       homeNameZh: localizeTeamName(tick.homeName, tick.homeNameZh),
       awayNameZh: localizeTeamName(tick.awayName, tick.awayNameZh),
       clockSyncedAt: tick.clockSyncedAt ?? at,
-    }));
+    }, at));
     liveBoards.set(key, liveMatches);
     const snapshot = { at, source, ticks, matches: liveMatches };
     snapshots.set(key, snapshot);
