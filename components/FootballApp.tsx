@@ -321,7 +321,7 @@ export function FootballApp() {
   const [cardsEnter, setCardsEnter] = useState(true);
   const [sortMode, setSortMode] = useState<SortMode>("hot");
   const prevScores = useRef<Record<string, { home: number; away: number }>>({});
-  const flashTimer = useRef<number | null>(null);
+  const flashTimers = useRef<Record<string, number>>({});
   const extrasAt = useRef(0);
   const fired = useRef<Set<string>>(new Set());
   const touchY = useRef<number | null>(null);
@@ -733,15 +733,26 @@ export function FootballApp() {
           };
           const scoped = inAlertScope(settings, found || match, starsRef.current);
           const hear = alertsHear(settings, found || match, starsRef.current);
-          if (!scoped) continue;
           const pulse = (kind: FlashKind, side?: "home" | "away") => {
             setFlashIds((prevFlash) => ({ ...prevFlash, [matchId]: kind }));
             if (side) setGoalSides((prevSide) => ({ ...prevSide, [matchId]: side }));
-            if (flashTimer.current) window.clearTimeout(flashTimer.current);
-            flashTimer.current = window.setTimeout(() => {
-              setFlashIds({});
-              setGoalSides({});
-            }, kind === "goal" ? 3000 : 2600);
+            const timers = flashTimers.current;
+            if (timers[matchId]) window.clearTimeout(timers[matchId]);
+            timers[matchId] = window.setTimeout(() => {
+              setFlashIds((prevFlash) => {
+                if (!(matchId in prevFlash)) return prevFlash;
+                const next = { ...prevFlash };
+                delete next[matchId];
+                return next;
+              });
+              setGoalSides((prevSide) => {
+                if (!(matchId in prevSide)) return prevSide;
+                const next = { ...prevSide };
+                delete next[matchId];
+                return next;
+              });
+              delete timers[matchId];
+            }, kind === "goal" ? 5000 : 2600);
           };
           if (home > prev.home || away > prev.away) {
             const fireKey = `${matchId}:goal:${home}-${away}`;
@@ -749,7 +760,7 @@ export function FootballApp() {
               fired.current.add(fireKey);
               const side = home > prev.home ? "home" : "away";
               pulse("goal", side);
-              if (eventPopupOn(settings, "goal")) {
+              if (scoped && eventPopupOn(settings, "goal")) {
                 showEventBanner({
                   id: `${tick.id}:goal:${home}-${away}`,
                   kind: "goal",
@@ -760,11 +771,12 @@ export function FootballApp() {
                   side,
                 });
               }
-              if (hear) {
+              if (scoped && hear) {
                 try { playGoalWhistle(); } catch { /* autoplay may be blocked until a tap */ }
               }
             }
           }
+          if (!scoped) continue;
           if (red > prev.red) {
             const fireKey = `${matchId}:red:${red}`;
             if (!fired.current.has(fireKey)) {
@@ -934,13 +946,13 @@ export function FootballApp() {
       if (cancelled && watched) {
         pushToast(`VAR 取消进球 · ${match.home.nameZh} ${homeScore}-${awayScore} ${match.away.nameZh}`, 6000);
       }
-      if (scored && watched) {
+      if (scored) {
         const fireKey = `${match.id}:goal:${key}`;
         if (!fired.current.has(fireKey)) {
           fired.current.add(fireKey);
           nextFlash[match.id] = "goal";
           nextGoalSide[match.id] = homeScore > (prev?.home ?? 0) ? "home" : "away";
-          if (eventPopupOn(settings, "goal")) {
+          if (watched && eventPopupOn(settings, "goal")) {
             showEventBanner({
               id: fireKey,
               kind: "goal",
@@ -951,11 +963,13 @@ export function FootballApp() {
               side: nextGoalSide[match.id],
             });
           }
-          if (hear) try { playGoalWhistle(); } catch { /* autoplay may be blocked */ }
+          if (watched && hear) try { playGoalWhistle(); } catch { /* autoplay may be blocked */ }
         }
-        const text = `⚽ 进球！${match.home.nameZh} ${homeScore}-${awayScore} ${match.away.nameZh}`;
-        if (settings.notifications && Notification.permission === "granted") {
-          new Notification(`${APP_NAME} · 进球`, { body: text });
+        if (watched) {
+          const text = `⚽ 进球！${match.home.nameZh} ${homeScore}-${awayScore} ${match.away.nameZh}`;
+          if (settings.notifications && Notification.permission === "granted") {
+            new Notification(`${APP_NAME} · 进球`, { body: text });
+          }
         }
       }
       const reds = (match.redCards?.home ?? match.home.red) + (match.redCards?.away ?? match.away.red);
@@ -1073,11 +1087,25 @@ export function FootballApp() {
       setFlashIds((prev) => ({ ...prev, ...nextFlash }));
       if (Object.keys(nextGoalSide).length) setGoalSides((prev) => ({ ...prev, ...nextGoalSide }));
       if (Object.values(nextFlash).some((kind) => kind === "goal" || kind === "red")) telegramHaptic("light");
-      if (flashTimer.current) window.clearTimeout(flashTimer.current);
-      flashTimer.current = window.setTimeout(() => {
-        setFlashIds({});
-        setGoalSides({});
-      }, Object.values(nextFlash).includes("goal") ? 3000 : 2600);
+      for (const [matchId, kind] of Object.entries(nextFlash)) {
+        const timers = flashTimers.current;
+        if (timers[matchId]) window.clearTimeout(timers[matchId]);
+        timers[matchId] = window.setTimeout(() => {
+          setFlashIds((prevFlash) => {
+            if (!(matchId in prevFlash)) return prevFlash;
+            const next = { ...prevFlash };
+            delete next[matchId];
+            return next;
+          });
+          setGoalSides((prevSide) => {
+            if (!(matchId in prevSide)) return prevSide;
+            const next = { ...prevSide };
+            delete next[matchId];
+            return next;
+          });
+          delete timers[matchId];
+        }, kind === "goal" ? 5000 : 2600);
+      }
     }
   }, [matches, alerts, settings, pushToast, stars, showEventBanner]);
 

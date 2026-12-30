@@ -296,6 +296,11 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "kuching city fc": "古晋城",
   "kuching city": "古晋城",
   "kuching fa": "古晋FA",
+  "pulau pinang": "槟城",
+  "pulau pinang fc": "槟城",
+  penang: "槟城",
+  "penang fc": "槟城",
+  "penang fa": "槟城",
   melaka: "马六甲",
   "melaka fc": "马六甲",
   imigresen: "移民局FC",
@@ -651,6 +656,10 @@ const TEAM_ZH_RAW: Record<string, string> = {
   maleyeit: "玛列亚特",
   "maleyeit kafr el zayiat": "玛列亚特",
   "kafr el zayiat": "玛列亚特",
+  maleyat: "玛列亚特",
+  "maleyat kafr el zayat": "玛列亚特",
+  "maleyat kafr el zayiat": "玛列亚特",
+  "kafr el zayat": "玛列亚特",
   "al zawraa": "扎瓦拉",
   "al zawra a": "扎瓦拉",
   zawraa: "扎瓦拉",
@@ -891,7 +900,7 @@ export function contextualClubZh(english: string, chinese = "", context = ""): s
 
 export function rememberTeamNamePair(english: string, chinese: string): void {
   const zh = chinese.trim();
-  if (!zh || !usableChineseName(zh)) return;
+  if (!zh || !usableChineseName(zh) || unreliableChinese(zh, english)) return;
   const pinned = dictionaryName(english) || (squadMarks(english).base ? dictionaryName(squadMarks(english).base) : "");
   const next = pinned || zh;
   for (const key of rememberedKeys(english)) {
@@ -1191,6 +1200,7 @@ function unreliableChinese(source: string, english: string): boolean {
   if (/^尔/.test(source.replace(/女足|U\d{2}/g, ""))) return true;
   if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔|波尔特特鲁斯/.test(source)) return true;
   if (/塞克特齐阿内斯特齐翁阿|安卡拉凯西奥雷恩古库|布尤克塞克梅塞古库|埃塞恩莱尔埃罗克斯波尔|卡尔塔尔布尔瓦尔斯波尔|阿曼阿特巴格赫达德|马里耶特|卡弗尔阿尔萨伊阿特|扎夫拉阿|亚吉拉安曼|贾泽埃拉|埃尔奥伯|埃尔奥博乌尔|萨埃尔|安阿特尔|巴阿阿|沙巴布奥尔多恩|杜巴伊联|马卡比基斯赫罗诺特哈德洛|纳格瑞森美兰|内热里塞姆比兰|精英女足FC/.test(source)) return true;
+  if (source.replace(/\s/g, "") === "槟城尤" && /pinang|penang/i.test(english)) return true;
   return false;
 }
 
@@ -1206,10 +1216,6 @@ export function localizeTeamName(english: string, chinese = "", context = ""): s
   };
   const contextual = contextualClubZh(english || source, chinese, context) || (marks.base ? contextualClubZh(marks.base, chinese, context) : "");
   if (contextual) return withSquadMarks(contextual, marks);
-  const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
-  if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
-    return withSquadMarks(keepReserveMarks(cached), marks);
-  }
   const mappedEarly = dictionaryName(english)
     || dictionaryName(source)
     || (marks.base ? dictionaryName(marks.base) : "");
@@ -1219,6 +1225,10 @@ export function localizeTeamName(english: string, chinese = "", context = ""): s
     || (marks.base ? dictionaryName(marks.base) : "")
     || (marks.base ? countryTeamZh(marks.base) : "");
   if (mapped) return withSquadMarks(withReserveMark(mapped, english || source), marks);
+  const cached = cachedTeamNameZh(english) || cachedTeamNameZh(source) || (marks.base ? cachedTeamNameZh(marks.base) : "");
+  if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
+    return withSquadMarks(keepReserveMarks(cached), marks);
+  }
   const dictionarySource = marks.base || english || source;
   const dictionary = [marks.base ? teamNameZh(marks.base) : "", teamNameZh(dictionarySource)]
     .find((name) => name && name !== dictionarySource && name !== marks.base && /[\u4e00-\u9fff]/.test(name) && !/[A-Za-z]{3,}/.test(name))

@@ -931,7 +931,7 @@ img { display: block; }
 .score.ht { color: var(--blue); }
 .score.pre { color: var(--text); font-size: 14px; font-weight: 750; }
 [data-theme="dark"] .score.pre { color: var(--text); }
-.score.goal { animation: goalflash 1.05s ease-in-out 6; position: relative; }
+.score.goal { animation: goalflash 1s ease-in-out 5; position: relative; }
 .goal-pill {
   display: inline-block;
   margin-left: 3px;
@@ -4467,7 +4467,7 @@ html:not([data-theme="light"]) .event-banner.goal {
   min-width: 14px;
   padding: 0 2px;
   border-radius: 4px;
-  animation: scoregold 0.5s ease-in-out 6;
+  animation: scoregold 0.5s ease-in-out 10;
   color: #FF4D6D;
 }
 @keyframes scoregold {
@@ -5120,7 +5120,7 @@ html:not([data-theme="light"]) .match-card.flash-corner {
 }
 
 .score-cell.scored {
-  animation: scoregold 0.5s ease-in-out 6;
+  animation: scoregold 0.5s ease-in-out 10;
 }
 @keyframes scoregold {
   0%, 100% { transform: scale(1); opacity: 1; background: transparent; color: #FF4D6D; }
