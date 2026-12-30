@@ -18,6 +18,7 @@ import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
+import { MatchProgress } from "@/components/MatchProgress";
 import { StandingsPanel } from "@/components/StandingsPanel";
 import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
@@ -387,6 +388,7 @@ export function MatchDetailView({
 
       {tab === "live" && (
         <>
+          {match.sport && match.sport !== "football" ? null : <MatchProgress match={match} />}
           <div className="live-pills" data-active={pill}>
             {([
               ["events", "事件"],
@@ -826,8 +828,8 @@ function SubstitutionTimeline({ match }: { match: MatchDetail }) {
         const team = away ? match.away.nameZh : match.home.nameZh;
         const onRaw = usableSubName(event.playerOn) || usableSubName(event.player);
         const offRaw = usableSubName(event.playerOff);
-        const onName = onRaw ? playerDisplayName(onRaw) : "上场未公布";
-        const offName = offRaw ? playerDisplayName(offRaw) : "";
+        const onName = onRaw ? playerNameZh(onRaw) : "上场未公布";
+        const offName = offRaw ? playerNameZh(offRaw) : "";
         return (
           <div className="sub-row" key={`${event.minute}-${onRaw || offRaw || "sub"}-${index}`}>
             <span>{event.minute || "—"}</span>
@@ -1578,7 +1580,8 @@ function VenueWeatherBar({ match }: { match: Match }) {
       cancelled = true;
     };
   }, [match.id, match.venue, match.venueCity]);
-  return <p className={`venue-weather-bar${line ? "" : " pending"}`}>{line || "\u00a0"}</p>;
+  if (!line) return null;
+  return <p className="venue-weather-bar">{line}</p>;
 }
 
 function WatchAlertDrawer({ matchId }: { matchId: string }) {

@@ -763,8 +763,65 @@ img { display: block; }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.venue-weather-bar.pending {
-  color: transparent;
+.match-progress {
+  margin: 8px 12px 0;
+  padding: 8px 10px 6px;
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.1);
+}
+.match-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.match-progress-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.match-progress-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+}
+.match-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #34d399, #f5b731);
+}
+.match-progress-ht {
+  position: absolute;
+  top: -14px;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-size: 9px;
+  color: var(--muted);
+}
+.match-progress-mark {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #f8fafc;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.45);
+}
+.match-progress-mark.goal { background: #f5b731; }
+.match-progress-mark.yellow { background: #facc15; }
+.match-progress-mark.red { background: #ef4444; }
+.match-progress-mark.away { outline: 1px solid #93c5fd; }
+.match-progress-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.match-progress-empty {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 .watch-alert-drawer { margin: 8px 12px 0; }
 .watch-alert-toggle {
@@ -834,6 +891,7 @@ img { display: block; }
     line-height: 15px;
     font-size: 12px;
     overflow: hidden;
+    word-break: keep-all;
   }
 }
 .side .team-crest-wrap { width: 16px; height: 16px; box-shadow: none; background: transparent; }

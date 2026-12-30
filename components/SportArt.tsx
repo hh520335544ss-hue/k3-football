@@ -425,12 +425,12 @@ function crestSrc(logo: string): string {
   } catch {
     return "";
   }
-  return `/api/team-logo?src=${encodeURIComponent(remote)}`;
+  return `/api/team-logo?v=281&src=${encodeURIComponent(remote)}`;
 }
 
 function crestProxy(logo: string): string {
   const remote = crestRemote(logo);
-  return remote ? `/api/team-logo?src=${encodeURIComponent(remote)}` : "";
+  return remote ? `/api/team-logo?v=281&src=${encodeURIComponent(remote)}` : "";
 }
 
 function monogram(name: string): string {

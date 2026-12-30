@@ -34,7 +34,7 @@ const RULES: HeatRule[] = [
   { tier: 1, score: 82, zh: ["欧协联"], slugs: ["uefa.europa.conf"], pattern: /conference league|欧协联/i, country: /uefa|欧洲|欧协/i, reject: /女|青年|资格/i },
   { tier: 1, score: 81, zh: ["意超杯"], slugs: ["ita.super_cup"], pattern: /supercoppa|意大利超级杯|意超杯/i, country: /意大利|italy|意超杯/i },
   { tier: 1, score: 80, zh: ["足总杯", "英足总杯"], slugs: ["eng.fa"], pattern: /\bfa cup\b|足总杯/i, country: /英格兰|england|足总杯|英足总/i, reject: /女|青年/i },
-  { tier: 1, score: 80, zh: ["联赛杯", "英联杯"], slugs: ["eng.league_cup"], pattern: /league cup|carabao|efl cup|联赛杯|英联杯/i, country: /英格兰|england|英联杯|联赛杯/i, reject: /女|青年/i },
+  { tier: 1, score: 80, zh: ["联赛杯", "英联杯"], slugs: ["eng.league_cup"], pattern: /league cup|carabao|efl cup|联赛杯|英联杯/i, country: /英格兰|england|英联杯|carabao|efl|联赛杯/i, reject: /女|青年|泰国|thailand|thai|泰联杯/i },
   { tier: 1, score: 80, zh: ["国王杯"], slugs: ["esp.copa_del_rey"], pattern: /copa del rey|国王杯/i, country: /西班牙|spain|国王杯/i, reject: /女|青年/i },
   { tier: 1, score: 80, zh: ["意大利杯"], slugs: ["ita.coppa_italia"], pattern: /coppa italia|意大利杯/i, country: /意大利|italy|意大利杯/i, reject: /女|青年/i },
   { tier: 1, score: 80, zh: ["德国杯"], slugs: ["ger.dfb_pokal"], pattern: /dfb[-\s]?pokal|德国杯/i, country: /德国|germany|德国杯/i, reject: /女|青年/i },
@@ -76,7 +76,10 @@ function isMinor(match: Match): boolean {
 function ruleHits(rule: HeatRule, match: Match, tag: string): boolean {
   const raw = blobOf(match);
   if (rule.reject?.test(raw)) return false;
-  if (rule.zh.includes(match.leagueNameZh) || rule.zh.includes(tag)) return true;
+  if (rule.zh.includes(match.leagueNameZh) || rule.zh.includes(tag)) {
+    if (rule.country && !rule.country.test(raw) && !rule.slugs.includes(match.leagueSlug)) return false;
+    return true;
+  }
   if (rule.slugs.includes(match.leagueSlug)) return true;
   if (!rule.pattern?.test(raw)) return false;
   return Boolean(rule.country?.test(raw));

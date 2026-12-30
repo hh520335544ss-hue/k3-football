@@ -30,13 +30,6 @@ const IMAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
 };
 
-const FALLBACK_SVG = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <path d="M32 4 56 14v18c0 14-10 24-24 28C18 56 8 46 8 32V14z" fill="#152033"/>
-  <path d="M32 8 52 16v15c0 12-8 20-20 24-12-4-20-12-20-24V16z" fill="none" stroke="#F5B731" stroke-width="2"/>
-  <text x="32" y="39" text-anchor="middle" fill="#F5B731" font-size="22" font-weight="800" font-family="sans-serif">队</text>
-</svg>`;
-
 function allowedUrl(raw: string): URL | null {
   if (!raw || raw.length > MAX_SRC) return null;
   try {
@@ -75,8 +68,19 @@ function imageResponse(type: string, body: ArrayBuffer | string, cache = true): 
   });
 }
 
+const MISSING_CREST = Uint8Array.from([
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+]);
+
 function fallbackResponse(): Response {
-  return imageResponse("image/svg+xml; charset=utf-8", FALLBACK_SVG, false);
+  return new Response(MISSING_CREST, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/png",
+      "Cache-Control": "public, max-age=120",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 function rememberMiss(key: string): void {

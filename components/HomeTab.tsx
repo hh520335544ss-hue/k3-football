@@ -429,6 +429,9 @@ export function HomeTab({
                   {sportChannel ? `${scheduleText(match)} · ${match.kickoffTime}` : `${match.singaporeDate} ${match.kickoffTime}`}
                   {finishSubline(match) ? <> · <span className="finish-subline">{finishSubline(match)}</span></> : null}
                   {match.state === "in" && listMarketText(match) ? ` · ${listMarketText(match)}` : match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
+                  {(!match.sport || match.sport === "football") && match.state !== "pre" && (match.corners?.home ?? match.home.corners) != null && (match.corners?.away ?? match.away.corners) != null ? ` · 角 ${match.corners?.home ?? match.home.corners}-${match.corners?.away ?? match.away.corners}` : ""}
+                  {(!match.sport || match.sport === "football") && match.state !== "pre" && ((match.yellowCards?.home ?? match.home.yellow ?? 0) + (match.yellowCards?.away ?? match.away.yellow ?? 0) > 0) ? ` · 黄 ${(match.yellowCards?.home ?? match.home.yellow ?? 0)}-${(match.yellowCards?.away ?? match.away.yellow ?? 0)}` : ""}
+                  {(!match.sport || match.sport === "football") && match.state !== "pre" && ((match.redCards?.home ?? match.home.red ?? 0) + (match.redCards?.away ?? match.away.red ?? 0) > 0) ? ` · 红 ${(match.redCards?.home ?? match.home.red ?? 0)}-${(match.redCards?.away ?? match.away.red ?? 0)}` : ""}
                   {(!match.sport || match.sport === "football") && bothScored(match) ? " · 双方进球" : ""}
                   {match.state === "in" && lastGoalText(match) ? ` · ${lastGoalText(match)}` : ""}
                 </div>

@@ -367,8 +367,8 @@ async function refresh(token: string): Promise<FastSnapshot> {
     }
     ticks = collapsed.map((tick) => ({
       ...tick,
-      homeNameZh: tick.homeNameZh || localizeTeamName(tick.homeName),
-      awayNameZh: tick.awayNameZh || localizeTeamName(tick.awayName),
+      homeNameZh: localizeTeamName(tick.homeName, tick.homeNameZh),
+      awayNameZh: localizeTeamName(tick.awayName, tick.awayNameZh),
       clockSyncedAt: tick.clockSyncedAt ?? at,
     }));
     liveBoards.set(key, liveMatches);

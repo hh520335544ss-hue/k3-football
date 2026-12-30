@@ -45,11 +45,11 @@ function match(partial: Partial<Match> & Pick<Match, "id" | "home" | "away">): M
 check("jordan u20 uses country dictionary", localizeTeamName("Jordan U20", "乔尔丹 U20") === "约旦 U20", localizeTeamName("Jordan U20", "乔尔丹 U20"));
 check("lebanon u20 uses country dictionary", localizeTeamName("Lebanon U20", "莱班翁 U20") === "黎巴嫩 U20", localizeTeamName("Lebanon U20", "莱班翁 U20"));
 check("turkey youth national team", localizeTeamName("Turkey U19") === "土耳其 U19", localizeTeamName("Turkey U19"));
-check("nutifood keeps academy name", localizeTeamName("Nutifood Academy U19") === "Nutifood足球学院 U19", localizeTeamName("Nutifood Academy U19"));
+check("nutifood keeps academy name", localizeTeamName("Nutifood Academy U19") === "纽蒂福足球学院 U19", localizeTeamName("Nutifood Academy U19"));
 check("unknown academy stays english", localizeTeamName("Example Academy U19") === "Example Academy U19", localizeTeamName("Example Academy U19"));
 check("istanbulspor", localizeTeamName("Istanbulspor AS U19") === "伊斯坦布尔体育 U19", localizeTeamName("Istanbulspor AS U19"));
 check("beyoglu", localizeTeamName("Beyoglu Yeni Carsi FK U19") === "贝伊奥卢耶尼卡西 U19", localizeTeamName("Beyoglu Yeni Carsi FK U19"));
-check("coffee stays english", localizeTeamName("Coffee de Madrid SK U19") === "Coffee de Madrid SK U19", localizeTeamName("Coffee de Madrid SK U19"));
+check("coffee madrid is chinese", localizeTeamName("Coffee de Madrid SK U19") === "马德里咖啡 U19", localizeTeamName("Coffee de Madrid SK U19"));
 check("as armee", localizeTeamName("AS Armee") === "国家军队", localizeTeamName("AS Armee"));
 check("morvant", localizeTeamName("Morvant Caledonia Utd") === "莫尔万特喀里多尼亚联", localizeTeamName("Morvant Caledonia Utd"));
 check("queens park curly apostrophe", localizeTeamName("Queen’s Park CC") === "女王公园CC", localizeTeamName("Queen’s Park CC"));
@@ -91,7 +91,7 @@ const minor = match({
   leagueName: "Vietnam U19",
   kickoff: "2026-12-30T08:00:00.000Z",
   home: side("h4", "Ha Tinh U19", "河静 U19"),
-  away: side("a4", "Nutifood Academy U19", "Nutifood足球学院 U19"),
+    away: side("a4", "Nutifood Academy U19", "纽蒂福足球学院 U19"),
 });
 
 const instant = arrangeInstantList([minor, finished, epl, live], [], true);
