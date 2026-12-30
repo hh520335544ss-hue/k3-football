@@ -76,3 +76,21 @@ export function inFootballMatchday(singaporeDate: string, kickoffTime: string, d
   if (singaporeDate === date) return true;
   return singaporeDate === shiftSingaporeDate(date, 1) && Boolean(kickoffTime) && kickoffTime < "11:00";
 }
+
+/** A date list keeps that matchday. Today's list may also keep a match that is still live after midnight. */
+export function belongsOnFootballDate(
+  match: { singaporeDate?: string; kickoffTime?: string; state?: string },
+  date: string,
+  today = formatSingaporeDate(),
+): boolean {
+  if (inFootballMatchday(match.singaporeDate || "", match.kickoffTime || "", date)) return true;
+  return date === today && match.state === "in";
+}
+
+export function scopeFootballDateList<T extends { singaporeDate?: string; kickoffTime?: string; state?: string }>(
+  matches: T[],
+  date: string,
+  today = formatSingaporeDate(),
+): T[] {
+  return matches.filter((match) => belongsOnFootballDate(match, date, today));
+}

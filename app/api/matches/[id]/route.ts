@@ -77,8 +77,9 @@ function betsTokenOf(request: Request, hostedBets: string): string {
 function alignDetailWithBoard(match: MatchDetail): MatchDetail {
   const snap = findMatchSnapshot(match);
   const aligned = overlayBoardSnapshot(match, snap);
-  rememberMatchSnapshots([aligned]);
-  return aligned;
+  const settled = aligned.sport && aligned.sport !== "football" ? aligned : { ...aligned, ...settleLiveMatch(aligned) };
+  rememberMatchSnapshots([settled]);
+  return settled;
 }
 
 async function overlayDetailClock(match: MatchDetail, token: string): Promise<MatchDetail> {

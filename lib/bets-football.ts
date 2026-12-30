@@ -6,7 +6,7 @@ import { colorForLeague, shortLeagueTag } from "./leagues";
 import { leagueNameZh } from "./livescore";
 import { teamNameZh } from "./teams-zh";
 import { countryFromCode, localizeTeamName, shortenLeagueZh } from "./zh-names";
-import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
+import { formatSingaporeDate, formatSingaporeTime, inFootballMatchday, scopeFootballDateList, shiftSingaporeDate, singaporeDateOf } from "./time";
 import { betsDisplayClock, pickElapsedMinute, settleFootballClock } from "./football-clock";
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { retainTrustedLive } from "./live-progress";
@@ -1796,7 +1796,7 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
     if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (date === today && match.state === "in")) merged.set(match.id, match);
   }
   const collapsed = collapseBetsFixtures([...merged.values()]).map(settleLiveMatch);
-  const board = retainTrustedLive(collapsed, previous).map((match) => restoreFutureKickoff(blankFuturePrematch(match))).sort((a, b) => {
+  const board = scopeFootballDateList(retainTrustedLive(collapsed, previous), date).map((match) => restoreFutureKickoff(blankFuturePrematch(match))).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);

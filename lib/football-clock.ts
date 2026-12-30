@@ -110,7 +110,7 @@ export function stoppagePastConfirm(minute: string, statusText = ""): boolean {
   const parsed = parseFootballMinute((minute || statusText || "").replace(/'/g, ""));
   if (!parsed) return false;
   if (parsed.base > 90) return true;
-  return parsed.base === 90 && parsed.extra >= 8;
+  return parsed.base === 90 && parsed.extra >= 7;
 }
 
 export function kickoffAgeMs(kickoff: string, now = Date.now()): number {
@@ -171,8 +171,8 @@ function haltedClock(minute: string, statusText: string): boolean {
     || statusText === "中场";
 }
 
-const globalClocks = globalThis as typeof globalThis & { __k3SourceClocks?: Map<string, { minute: string; syncedAt: number }> };
-const sourceClocks = globalClocks.__k3SourceClocks ?? new Map<string, { minute: string; syncedAt: number }>();
+const globalClocks = globalThis as typeof globalThis & { __k3SourceClocks?: Map<string, { minute: string; syncedAt: number; seconds: number | null }> };
+const sourceClocks = globalClocks.__k3SourceClocks ?? new Map<string, { minute: string; syncedAt: number; seconds: number | null }>();
 globalClocks.__k3SourceClocks = sourceClocks;
 
 /** Keep the previous sync time when the upstream minute has not moved, so a repeated stale clock still advances locally. */
@@ -181,6 +181,7 @@ export function holdFootballClock<T extends {
   state: string;
   minute: string;
   statusText: string;
+  clockSeconds?: number | null;
   clockSyncedAt?: number | null;
   timerRunning?: boolean;
 }>(match: T, now = Date.now()): T {
@@ -188,10 +189,16 @@ export function holdFootballClock<T extends {
   const minute = (match.minute || match.statusText || "").replace(/'/g, "").trim();
   const previous = sourceClocks.get(match.id);
   if (previous && previous.minute === minute && match.timerRunning !== false && !haltedClock(match.minute, match.statusText)) {
-    return { ...match, clockSyncedAt: previous.syncedAt };
+    const incoming = match.clockSeconds;
+    const rewound = (incoming == null || incoming <= 0) && (previous.seconds ?? 0) > 0;
+    return {
+      ...match,
+      clockSyncedAt: previous.syncedAt,
+      clockSeconds: rewound ? previous.seconds : (incoming ?? previous.seconds ?? match.clockSeconds ?? null),
+    };
   }
   const syncedAt = match.clockSyncedAt || now;
-  sourceClocks.set(match.id, { minute, syncedAt });
+  sourceClocks.set(match.id, { minute, syncedAt, seconds: match.clockSeconds ?? null });
   if (sourceClocks.size > 4_000) {
     const oldest = sourceClocks.keys().next().value;
     if (oldest) sourceClocks.delete(oldest);
@@ -225,8 +232,8 @@ export function advanceFootballClock<T extends {
   const synced = match.clockSyncedAt || 0;
   if (!parsed || !synced) return match;
   const elapsed = Math.max(0, Math.floor((now - synced) / 1000));
-  if (elapsed < 60) return match;
   const seconds = Math.max(0, match.clockSeconds ?? 0) + elapsed;
+  if (seconds < 60) return match;
   const advanced = Math.floor(seconds / 60);
   let base = parsed.base;
   let extra = parsed.extra;

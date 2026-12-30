@@ -3,13 +3,15 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { gzipSync } from "node:zlib";
 import { BOARD_MAX_AGE_MS, stampAgeMs } from "./live-fresh";
-import { rememberMatchSnapshots } from "./match-snapshot";
+import { findMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { rememberMatchIds } from "./paid-access";
 import type { Match, ScoreboardPayload } from "./types";
-import { retainTrustedLive } from "./live-progress";
+import { preserveMatchProgress, retainTrustedLive } from "./live-progress";
 import { blankFuturePrematch, restoreFutureKickoff } from "./live-guard";
 import { attachBoardGoals } from "./goal-fallback";
 import { peekMatchSnapshot } from "./match-snapshot";
+import { settleFootballClock } from "./football-clock";
+import { scopeFootballDateList } from "./time";
 
 interface Slot {
   value: ScoreboardPayload;
@@ -79,6 +81,35 @@ function encodeBoard(value: ScoreboardPayload): Pick<Slot, "json" | "gzip" | "en
   return { json, gzip, encodedAt: generatedAt, encodedStale: stale };
 }
 
+function alignBoardMatch(match: Match): Match {
+  const snap = findMatchSnapshot(match);
+  const held = snap
+    ? preserveMatchProgress(match, { ...snap, id: match.id, betsEventId: match.betsEventId || snap.betsEventId })
+    : match;
+  const merged = held.state === match.state && held.minute === match.minute && held.statusText === match.statusText
+    ? match
+    : {
+      ...match,
+      state: held.state,
+      statusText: held.statusText,
+      minute: held.minute,
+      clockSeconds: held.clockSeconds,
+      clockSyncedAt: held.clockSyncedAt,
+      timerRunning: held.timerRunning,
+      period: held.period,
+      home: { ...match.home, score: held.home.score },
+      away: { ...match.away, score: held.away.score },
+    };
+  if (merged.state === "post" || merged.state === "in") return settleFootballClock(merged);
+  return merged;
+}
+
+function scopeBoardPayload(value: ScoreboardPayload): ScoreboardPayload {
+  if (!value?.matches?.length || (value.sport && value.sport !== "football") || !value.date) return value;
+  const matches = scopeFootballDateList(value.matches, value.date).map((match) => alignBoardMatch(match));
+  return { ...value, matches, liveCount: matches.filter((match) => match.state === "in").length };
+}
+
 function remember(key: string, value: ScoreboardPayload): void {
   const previous = store.get(key);
   if (previous && stampAgeMs(previous.value.fetchedAt) < stampAgeMs(value.fetchedAt) - 1_000) return;
@@ -98,9 +129,9 @@ function remember(key: string, value: ScoreboardPayload): void {
   const retained = retainedMarkets?.length
     ? attachBoardGoals(retainedMarkets, retainedMarkets.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match)))
     : retainedMarkets;
-  const stamped = value.matches?.length
-    ? { ...value, matches: retained, liveCount: retained.filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }
-    : value;
+  const stamped = scopeBoardPayload(value.matches?.length
+    ? { ...value, matches: retained || value.matches, liveCount: (retained || value.matches).filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }
+    : value);
   const encoded = stamped.matches?.length ? encodeBoard(stamped) : {};
   if (stamped.matches?.length) {
     rememberMatchIds(stamped.matches);
@@ -160,7 +191,7 @@ function hydrateDisk(): void {
       const current = store.get(key);
       if (current?.value?.matches?.length) continue;
       if (current?.value?.fetchedAt && stampAgeMs(current.value.fetchedAt) <= stampAgeMs(value.fetchedAt)) continue;
-      const matches = value.matches.map((match) => restoreFutureKickoff(blankFuturePrematch(match)));
+      const matches = scopeBoardPayload({ ...value, matches: value.matches.map((match) => restoreFutureKickoff(blankFuturePrematch(match))) }).matches;
       const cleaned = { ...value, matches, liveCount: matches.filter((match) => match.state === "in").length };
       store.set(key, { value: cleaned, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
       rememberMatchIds(matches);
@@ -247,8 +278,9 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
 }
 
 function cachedPayload(value: ScoreboardPayload, now = Date.now()): ScoreboardPayload {
-  const age = stampAgeMs(value.generatedAt || value.fetchedAt, now);
-  return { ...value, cached: true, stale: age > BOARD_MAX_AGE_MS };
+  const scoped = scopeBoardPayload(value);
+  const age = stampAgeMs(scoped.generatedAt || scoped.fetchedAt, now);
+  return { ...scoped, cached: true, stale: age > BOARD_MAX_AGE_MS };
 }
 
 export function commitBoardSnapshot(key: string, value: ScoreboardPayload): void {
@@ -287,6 +319,12 @@ export function peekBoardBytes(key: string): BoardBytes | null {
   hydrateDisk();
   const hit = store.get(key);
   if (!hit?.value?.matches?.length) return null;
+  const scoped = scopeBoardPayload(hit.value);
+  if (scoped.matches !== hit.value.matches) {
+    hit.value = scoped;
+    hit.json = undefined;
+    hit.gzip = undefined;
+  }
   const generatedAt = snapshotStamp(hit.value);
   const stale = stampAgeMs(generatedAt) > BOARD_MAX_AGE_MS;
   if (!hit.json || !hit.gzip || hit.encodedAt !== generatedAt || hit.encodedStale !== stale) {
@@ -304,6 +342,8 @@ export function peekBoardPayload(key: string): ScoreboardPayload | null {
   hydrateDisk();
   const hit = store.get(key);
   if (!hit?.value?.matches?.length) return null;
+  const scoped = scopeBoardPayload(hit.value);
+  if (scoped.matches !== hit.value.matches) hit.value = scoped;
   return hit.value;
 }
 
@@ -340,7 +380,8 @@ export async function loadBoardSwr(
     new Promise<null>((resolve) => setTimeout(() => resolve(null), COLD_WAIT_MS)),
   ]);
   if (winner?.value?.matches.length) {
-    return winner.full ? winner.value : { ...winner.value, cached: false, stale: false };
+    const scoped = scopeBoardPayload(winner.value);
+    return winner.full ? scoped : { ...scoped, cached: false, stale: false };
   }
   const late = store.get(key)?.value;
   if (late?.matches?.length) return cachedPayload(late);
@@ -348,7 +389,7 @@ export async function loadBoardSwr(
     fast,
     new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
   ]);
-  if (fastLate?.matches.length) return fastLate;
+  if (fastLate?.matches.length) return scopeBoardPayload(fastLate);
   const again = store.get(key)?.value;
   if (again?.matches?.length) return cachedPayload(again);
   if (fastLoader) {
@@ -356,7 +397,7 @@ export async function loadBoardSwr(
       fast,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_200)),
     ]);
-    if (forced?.matches.length) return forced;
+    if (forced?.matches.length) return scopeBoardPayload(forced);
   }
   const settled = store.get(key)?.value;
   if (settled?.matches?.length) return cachedPayload(settled);

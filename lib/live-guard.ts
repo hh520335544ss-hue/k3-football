@@ -2,7 +2,7 @@ import { parseFootballMinute } from "./football-clock";
 import { aliasTeamKey, aliasTeamsMatch } from "./fixture-alias";
 import { teamNamesMatch } from "./fixture-match";
 import { tickMatches } from "./live-ticks";
-import { formatSingaporeDate } from "./time";
+import { belongsOnFootballDate, formatSingaporeDate } from "./time";
 import type { LiveTick, Match } from "./types";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -250,6 +250,7 @@ export function guardFootballBoard<T extends Match>(matches: T[], date: string, 
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;
+    if (!belongsOnFootballDate(guarded, date, today)) continue;
     next.push(guarded);
   }
   return hideConflictingGhosts(next);

@@ -393,16 +393,21 @@ const heldPending = preserveMatchProgress(
   }),
 );
 check("future pending snapshot cannot hide a valid kickoff", heldPending.state === "pre" && heldPending.statusText === "未开", `${heldPending.state} ${heldPending.statusText}`);
-const guardedPending = guardFootballBoard([pending, match({
-  id: "bf-13226817",
-  state: "other",
-  statusText: "待定",
-  minute: "待定",
-  kickoff: futureKick,
-  home: side("h2", "Al Ain SCC U23", "艾因 U23"),
-  away: side("a2", "Dubai United U23", "杜巴伊联 U23"),
-})], "2026-12-31", "2026-12-30");
-check("guard lists future reserve fixtures as upcoming", guardedPending.every((item) => item.state === "pre" && item.statusText === "未开"), guardedPending.map((item) => item.statusText).join(","));
+const guardedPending = guardFootballBoard([
+  { ...pending, singaporeDate: "2026-12-31", kickoffTime: "20:00" },
+  match({
+    id: "bf-13226817",
+    state: "other",
+    statusText: "待定",
+    minute: "待定",
+    kickoff: futureKick,
+    singaporeDate: "2026-12-31",
+    kickoffTime: "20:00",
+    home: side("h2", "Al Ain SCC U23", "艾因 U23"),
+    away: side("a2", "Dubai United U23", "杜巴伊联 U23"),
+  }),
+], "2026-12-31", "2026-12-30");
+check("guard lists future reserve fixtures as upcoming", guardedPending.length === 2 && guardedPending.every((item) => item.state === "pre" && item.statusText === "未开"), guardedPending.map((item) => `${item.id}:${item.statusText}`).join(","));
 
 check("wahda names unify", localizeTeamName("Al-Wahda") === "阿尔瓦赫达" && localizeTeamName("Al Wahda Abu Dhabi") === "阿尔瓦赫达", `${localizeTeamName("Al-Wahda")} ${localizeTeamName("Al Wahda Abu Dhabi")}`);
 check("hatta names unify", localizeTeamName("Hatta") === "哈塔" && localizeTeamName("Hatta Dubai") === "哈塔" && localizeTeamName("Hatta Dubai U23") === "哈塔 U23", `${localizeTeamName("Hatta")} ${localizeTeamName("Hatta Dubai")} ${localizeTeamName("Hatta Dubai U23")}`);

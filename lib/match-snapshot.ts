@@ -114,6 +114,12 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
   const detailStopped = isStoppedMatch(detail);
   const state = detailStopped ? detail.state : richerState(detail.state, snap.state);
   const useSnapClock = !detailStopped && state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
+  const finished = state === "post";
+  const finishText = /点球完|加时完|完场/.test(detail.statusText || "")
+    ? detail.statusText
+    : /点球完|加时完|完场/.test(snap.statusText || "")
+      ? snap.statusText
+      : "完场";
   const merged = blankFuturePrematch({
     ...detail,
     betsEventId: detail.betsEventId || snap.betsEventId,
@@ -125,8 +131,8 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
     kickoffTime: detail.kickoffTime || snap.kickoffTime,
     singaporeDate: detail.singaporeDate || snap.singaporeDate,
     state,
-    statusText: detailStopped ? detail.statusText : useSnapClock ? (snap.statusText || detail.statusText) : (detail.statusText || snap.statusText),
-    minute: detailStopped ? detail.minute : useSnapClock ? (snap.minute || detail.minute) : (detail.minute || snap.minute),
+    statusText: finished ? finishText : detailStopped ? detail.statusText : useSnapClock ? (snap.statusText || detail.statusText) : (detail.statusText || snap.statusText),
+    minute: finished ? "" : detailStopped ? detail.minute : useSnapClock ? (snap.minute || detail.minute) : (detail.minute || snap.minute),
     clockSeconds: detail.clockSeconds ?? snap.clockSeconds,
     clockSyncedAt: detail.clockSyncedAt ?? snap.clockSyncedAt,
     timerRunning: detail.timerRunning ?? snap.timerRunning,

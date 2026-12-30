@@ -11,7 +11,7 @@ import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, at
 import { findMatchSnapshot, peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
-import { formatSingaporeDate } from "./time";
+import { formatSingaporeDate, scopeFootballDateList } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
 import { localizeMatchNames } from "./zh-names";
 import { preserveMatchProgress, retainTrustedLive } from "./live-progress";
@@ -27,9 +27,24 @@ async function finishFootball(matches: Match[], tab: string) {
   return enrichFootballRanks(await enrichFootballStats(scoped));
 }
 
-const globalFreeBoards = globalThis as typeof globalThis & { __k3FreeBoards?: { liveScore: Match[]; espn: Match[] } };
-const freeBoards = globalFreeBoards.__k3FreeBoards ?? { liveScore: [] as Match[], espn: [] as Match[] };
-globalFreeBoards.__k3FreeBoards = freeBoards;
+type FreeBoardCache = { liveScore: Map<string, Match[]>; espn: Map<string, Match[]> };
+const globalFreeBoards = globalThis as typeof globalThis & { __k3FreeBoards?: FreeBoardCache };
+
+function freeBoardCache(): FreeBoardCache {
+  const current = globalFreeBoards.__k3FreeBoards;
+  if (current?.liveScore instanceof Map && current.espn instanceof Map) return current;
+  const next: FreeBoardCache = { liveScore: new Map(), espn: new Map() };
+  globalFreeBoards.__k3FreeBoards = next;
+  return next;
+}
+
+function readFreeBoard(kind: "liveScore" | "espn", date: string): Match[] {
+  return freeBoardCache()[kind].get(date) || [];
+}
+
+function writeFreeBoard(kind: "liveScore" | "espn", date: string, rows: Match[]): void {
+  if (rows.length) freeBoardCache()[kind].set(date, rows);
+}
 
 function withBudget<T>(promise: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   return new Promise((resolve) => {
@@ -88,26 +103,26 @@ export async function loadAutoFootballBoard(options: {
   const includeLive = dateParam === today;
   const betsPromise = betsToken ? loadBetsFootballBoard(dateParam, betsToken) : Promise.resolve([]);
   const liveScorePromise = loadLiveScoreBoard("soccer", dateParam, includeLive).then((rows) => {
-    const kept = retainTrustedLive(rows, freeBoards.liveScore);
-    if (kept.length) freeBoards.liveScore = kept;
+    const kept = scopeFootballDateList(retainTrustedLive(rows, readFreeBoard("liveScore", dateParam)), dateParam, today);
+    writeFreeBoard("liveScore", dateParam, kept);
     return kept;
   });
   const espnPromise = loadScoreboard(dateParam, includeLive).then((board) => {
-    const kept = retainTrustedLive(board.matches, freeBoards.espn);
-    if (kept.length) freeBoards.espn = kept;
+    const kept = scopeFootballDateList(retainTrustedLive(board.matches, readFreeBoard("espn", dateParam)), dateParam, today);
+    writeFreeBoard("espn", dateParam, kept);
     return { ...board, matches: kept };
   });
   const freeBudgetMs = betsToken ? 6_000 : 12_000;
   const [betsResult, liveScoreResult, espnResult] = await Promise.allSettled([
     betsPromise,
-    withBudget(liveScorePromise, freeBudgetMs, () => freeBoards.liveScore),
-    withBudget(espnPromise, freeBudgetMs, () => ({ matches: freeBoards.espn })),
+    withBudget(liveScorePromise, freeBudgetMs, () => readFreeBoard("liveScore", dateParam)),
+    withBudget(espnPromise, freeBudgetMs, () => ({ matches: readFreeBoard("espn", dateParam) })),
   ]);
   const keptBets = betsToken ? lastBetsFootballBoard(dateParam, betsToken) : [];
   const freshBets = betsResult.status === "fulfilled" && betsResult.value.length ? betsResult.value : [];
-  const betsMatches = freshBets.length ? freshBets : keptBets;
-  const liveScoreMatches = liveScoreResult.status === "fulfilled" ? liveScoreResult.value : freeBoards.liveScore;
-  const espnMatches = espnResult.status === "fulfilled" ? espnResult.value.matches : freeBoards.espn;
+  const betsMatches = scopeFootballDateList(freshBets.length ? freshBets : keptBets, dateParam, today);
+  const liveScoreMatches = scopeFootballDateList(liveScoreResult.status === "fulfilled" ? liveScoreResult.value : readFreeBoard("liveScore", dateParam), dateParam, today);
+  const espnMatches = scopeFootballDateList(espnResult.status === "fulfilled" ? espnResult.value.matches : readFreeBoard("espn", dateParam), dateParam, today);
   if (!betsMatches.length && !liveScoreMatches.length && !espnMatches.length) {
     throw new Error("live source unreachable");
   }
@@ -134,7 +149,7 @@ export async function loadAutoFootballBoard(options: {
     const snap = findMatchSnapshot(match);
     if (!snap) return blankFuturePrematch(match);
     const held = preserveMatchProgress(match, { ...snap, id: match.id, betsEventId: match.betsEventId || snap.betsEventId });
-    return restoreFutureKickoff(blankFuturePrematch({
+    return settleLiveMatch(restoreFutureKickoff(blankFuturePrematch({
       ...match,
       state: held.state,
       statusText: held.statusText,
@@ -146,9 +161,10 @@ export async function loadAutoFootballBoard(options: {
       home: { ...match.home, score: held.home.score },
       away: { ...match.away, score: held.away.score },
       events: held.events,
-    }));
+    })));
   });
-  const overlaid = attachBoardGoals(aligned, aligned.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
+  const dated = scopeFootballDateList(aligned, dateParam, today);
+  const overlaid = attachBoardGoals(dated, dated.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
   scheduleGoalSync(overlaid, betsToken);
   rememberMatchIds(overlaid);
@@ -195,10 +211,10 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
       espnMatches = [];
     }
   }
-  const merged = guardFootballBoard(
+  const merged = scopeFootballDateList(guardFootballBoard(
     collapseBetsFixtures((await mergeBoards(liveScoreMatches, espnMatches)).map((match) => localizeMatchNames({ ...match, sport: match.sport || "football" }))),
     date,
-  );
+  ), date);
   if (!merged.length) throw new Error("live source unreachable");
   return {
     ok: true,
