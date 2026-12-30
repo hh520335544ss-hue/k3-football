@@ -106,6 +106,22 @@ const TEAM_ALIAS: Record<string, string> = {
   rotherhamunited: "rotherham",
   罗瑟汉姆: "rotherham",
   罗瑟勒姆: "rotherham",
+  hatta: "hatta",
+  hattadubai: "hatta",
+  hattaclub: "hatta",
+  hattasc: "hatta",
+  哈塔: "hatta",
+  哈塔杜拜: "hatta",
+  哈特塔杜巴伊: "hatta",
+  alwahda: "alwahda",
+  alwahdaabudhabi: "alwahda",
+  alwahdasc: "alwahda",
+  阿尔瓦赫达: "alwahda",
+  阿尔瓦达: "alwahda",
+  阿尔瓦达阿布扎比: "alwahda",
+  瓦赫达: "alwahda",
+  瓦赫达阿布扎比: "alwahda",
+  瓦赫达阿布德哈比: "alwahda",
 };
 
 export function aliasTeamKey(name: string): string {
@@ -117,7 +133,26 @@ export function aliasTeamKey(name: string): string {
   return TEAM_ALIAS[raw] || raw;
 }
 
+function aliasWomen(value: string): boolean {
+  return /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(value || "");
+}
+
+function aliasYouth(value: string): string {
+  return ((value || "").match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
+}
+
+function aliasReserve(value: string): string {
+  const text = (value || "").trim();
+  if (!text) return "";
+  if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(text) || /(?:II|二)队$/i.test(text)) return "ii";
+  if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(text) || /B队$/i.test(text) || /布队$/.test(text)) return "b";
+  return "";
+}
+
 export function aliasTeamsMatch(left: string, right: string): boolean {
+  if (aliasWomen(left) !== aliasWomen(right)) return false;
+  if (aliasYouth(left) !== aliasYouth(right)) return false;
+  if (aliasReserve(left) !== aliasReserve(right)) return false;
   const a = aliasTeamKey(left);
   const b = aliasTeamKey(right);
   if (!a || !b || a.length < 2 || b.length < 2) return false;

@@ -22,7 +22,7 @@ import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { detailCacheKey, loadDetailSwr, withBudget } from "@/lib/detail-swr";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
-import { closeZombieMatch } from "@/lib/live-guard";
+import { blankFuturePrematch, closeZombieMatch } from "@/lib/live-guard";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { settleLiveMatch } from "@/lib/bets-football";
@@ -137,10 +137,13 @@ async function finishFootballDetail(
   } else if (expectHistory && !retrying && !analysisHasHistory(analysis)) {
     analysisPending = true;
   }
+  const realGoalMinutes = (events: MatchDetail["events"] | undefined) => (events || []).filter((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute)).length;
+  const filledReal = realGoalMinutes(filled.events);
+  const enrichedReal = realGoalMinutes(enriched.events);
   const merged = ensureGoalEvents(reconcileEventSides({
     ...filled,
     ...enriched,
-    events: filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
+    events: enrichedReal > filledReal ? enriched.events : filledReal > enrichedReal ? filled.events : filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
     stats: filled.stats || enriched.stats,
     lineups: filled.lineups,
     commentary: filled.commentary,
@@ -162,7 +165,7 @@ async function finishFootballDetail(
   const intel = await withBudget(loadMatchIntel(resolvedBase), 8000, { home: [], away: [], scorers: [], source: "" });
   const resolved = { ...resolvedBase, intel };
   rememberMatchIds([resolved]);
-  const aligned = alignDetailWithBoard(resolved);
+  const aligned = blankFuturePrematch(alignDetailWithBoard(resolved));
   rememberMatchSnapshots([aligned]);
   return aligned;
 }

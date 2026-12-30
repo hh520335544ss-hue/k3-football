@@ -7,7 +7,7 @@ import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { playerDisplayName } from "./player-zh";
 import { normalizeUnnamedEvent } from "./finish";
-import { fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
+import { fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
 import type { Match, MatchDetail, MatchEvent, MatchState, MatchStats, PeriodScore, SportId, TeamSide } from "./types";
 
@@ -1037,7 +1037,7 @@ function sideLabels(team: TeamSide): string[] {
 }
 
 function kickoffClose(a: Match, b: Match): boolean {
-  if (a.kickoff && b.kickoff && kickoffWithinHours(a.kickoff, b.kickoff, 6)) return true;
+  if (a.kickoff && b.kickoff && kickoffWithinMinutes(a.kickoff, b.kickoff, 30)) return true;
   if (a.kickoff && b.kickoff && Number.isFinite(Date.parse(a.kickoff)) && Number.isFinite(Date.parse(b.kickoff))) return false;
   return Boolean(a.singaporeDate && a.singaporeDate === b.singaporeDate);
 }
@@ -1086,6 +1086,7 @@ function preferLiveScore(live: Match, espn: Match): Match {
   const aligned = alignEspn(live, espn);
   const liveActive = live.state === "in" || live.state === "post";
   const state = liveActive || aligned.state === "pre" ? live.state : aligned.state;
+  const holdPrematch = live.state === "pre" && Number.isFinite(Date.parse(live.kickoff || "")) && Date.parse(live.kickoff) > Date.now();
   const basketball = live.sport === "basketball" || aligned.sport === "basketball";
   let statusText = live.state === "in"
     ? live.statusText
@@ -1123,7 +1124,7 @@ function preferLiveScore(live: Match, espn: Match): Match {
       ...live.home,
       nameZh: hasHan(live.home.nameZh) ? live.home.nameZh : aligned.home.nameZh || live.home.nameZh,
       logo: live.home.logo || aligned.home.logo,
-      score: live.home.score ?? aligned.home.score,
+      score: holdPrematch ? null : live.home.score ?? aligned.home.score,
       corners: live.home.corners ?? aligned.home.corners,
       yellow: live.home.yellow || aligned.home.yellow,
       red: live.home.red || aligned.home.red,
@@ -1133,14 +1134,14 @@ function preferLiveScore(live: Match, espn: Match): Match {
       ...live.away,
       nameZh: hasHan(live.away.nameZh) ? live.away.nameZh : aligned.away.nameZh || live.away.nameZh,
       logo: live.away.logo || aligned.away.logo,
-      score: live.away.score ?? aligned.away.score,
+      score: holdPrematch ? null : live.away.score ?? aligned.away.score,
       corners: live.away.corners ?? aligned.away.corners,
       yellow: live.away.yellow || aligned.away.yellow,
       red: live.away.red || aligned.away.red,
       rank: live.away.rank ?? aligned.away.rank ?? null,
     },
-    htHome: live.htHome ?? aligned.htHome,
-    htAway: live.htAway ?? aligned.htAway,
+    htHome: holdPrematch ? null : live.htHome ?? aligned.htHome,
+    htAway: holdPrematch ? null : live.htAway ?? aligned.htAway,
     finishKind: live.finishKind || aligned.finishKind,
     regularHome: live.regularHome ?? aligned.regularHome,
     regularAway: live.regularAway ?? aligned.regularAway,

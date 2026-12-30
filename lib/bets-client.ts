@@ -23,9 +23,9 @@ const KIND_RANK: Record<BetsKind, number> = {
   list: 1,
   detail: 2,
   history: 2,
-  odds: 3,
-  other: 3,
-  corner: 4,
+  corner: 3,
+  odds: 4,
+  other: 4,
 };
 
 interface SlotHold {
@@ -238,7 +238,7 @@ function minuteAllows(kind: BetsKind): boolean {
   const used = minuteCount();
   if (used >= MINUTE_CAP) return false;
   if (kind === "history") return historyMinuteCount() < HISTORY_MINUTE_CAP;
-  if (kind === "corner" && used >= 42) return false;
+  if (kind === "corner" && used >= 48) return false;
   if ((kind === "odds" || kind === "other") && used >= 46) return false;
   if (kind === "detail" && used >= 48) return false;
   return true;
@@ -306,6 +306,12 @@ export function setBetsBudgetForTest(next: { remaining: number | null; limit?: n
 
 export function setBetsFetchTimeoutForTest(ms: number): void {
   betsApiSingleton().fetchTimeoutMs = ms;
+}
+
+export function stopBetsTimersForTest(): void {
+  const state = betsApiSingleton();
+  if (state.hourTimer) clearInterval(state.hourTimer);
+  state.hourTimer = undefined;
 }
 
 export function resetBetsBudgetForTest(): void {

@@ -259,6 +259,15 @@ export function compareHotFirst(a: Match, b: Match): number {
   return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
 }
 
+/** 今日焦点快捷条：当天热门场次，未开和进行中的大赛排在完场之前，避免被滚球列表挤出首屏。 */
+export function todayFocusMatches(list: Match[], limit = 8, today = formatSingaporeDate()): Match[] {
+  const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
+  return list
+    .filter((match) => isHotMatch(match) && onTodaySlate(match, today))
+    .sort((a, b) => rank(a) - rank(b) || heatScore(b) - heatScore(a) || byKickoff(a, b))
+    .slice(0, limit);
+}
+
 export function pickFeaturedMatch(matches: Match[]): Match | null {
   if (!matches.length) return null;
   const hot = matches.filter(isHotMatch);

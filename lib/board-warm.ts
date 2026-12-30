@@ -193,6 +193,16 @@ export function warmTimerSnapshot(): { board: boolean; live: boolean } {
   };
 }
 
+export function stopFootballWarmupForTest(): void {
+  if (globalWarm.__k3FootballWarmBoard) clearInterval(globalWarm.__k3FootballWarmBoard);
+  if (globalWarm.__k3FootballWarmLive) clearInterval(globalWarm.__k3FootballWarmLive);
+  globalWarm.__k3FootballWarmBoard = undefined;
+  globalWarm.__k3FootballWarmLive = undefined;
+  globalWarm.__k3FootballWarmBoardJob = null;
+  globalWarm.__k3FootballWarmLiveJob = null;
+  globalWarm.__k3FootballWarmReady = null;
+}
+
 export async function waitForHostedSnapshot(ms = 2_500): Promise<boolean> {
   const key = hostedBoardKey(formatSingaporeDate());
   if (peekBoardBytes(key)) return true;

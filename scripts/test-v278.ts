@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { parseBetsHistory } from "../lib/bets-history";
 import { mergeBetsHistory } from "../lib/analysis";
 import { betsBudgetAllows, classifyBetsRequest, resetBetsBudgetForTest, setBetsBudgetForTest } from "../lib/bets-client";
@@ -155,3 +156,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.7.8 identity, names, stable history, and history quota");
+process.exit(0);

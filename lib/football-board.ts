@@ -4,7 +4,7 @@ import { betsCoolingDown } from "./bets-client";
 import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, overlayMatchedFreeScores, settleLiveMatch } from "./bets-football";
 import { loadScoreboard } from "./espn";
 import { getLiveFast, peekLiveFast } from "./live-fast";
-import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
+import { blankFuturePrematch, closeDroppedLiveMatches, guardFootballBoard, restoreFutureKickoff } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
@@ -131,10 +131,10 @@ export async function loadAutoFootballBoard(options: {
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withCachedBooks, betsToken) : withCachedBooks;
   const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
   const aligned = guarded.map((match) => {
-    const snap = peekMatchSnapshot(match.id) || (match.betsEventId ? peekMatchSnapshot(`bf-${match.betsEventId}`) : null) || findMatchSnapshot(match);
-    if (!snap) return match;
+    const snap = findMatchSnapshot(match);
+    if (!snap) return blankFuturePrematch(match);
     const held = preserveMatchProgress(match, { ...snap, id: match.id, betsEventId: match.betsEventId || snap.betsEventId });
-    return {
+    return restoreFutureKickoff(blankFuturePrematch({
       ...match,
       state: held.state,
       statusText: held.statusText,
@@ -146,14 +146,13 @@ export async function loadAutoFootballBoard(options: {
       home: { ...match.home, score: held.home.score },
       away: { ...match.away, score: held.away.score },
       events: held.events,
-    };
+    }));
   });
   const overlaid = attachBoardGoals(aligned, aligned.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
   scheduleGoalSync(overlaid, betsToken);
   rememberMatchIds(overlaid);
   rememberMatchIds(localized);
-  rememberMatchSnapshots(localized);
   rememberMatchSnapshots(overlaid);
   const warning = [
     betsStale ? "足球实时源暂时不可用，已保留上一份赛程，仅更新能对上的比分" : "",

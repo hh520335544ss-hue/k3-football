@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { betsApiSingleton, betsBudgetAllows, resetBetsBudgetForTest, setBetsBudgetForTest } from "../lib/bets-client";
 import { cacheSet, cacheGet, cacheSingleton } from "../lib/cache";
 import { localizeTeamName } from "../lib/zh-names";
@@ -31,8 +32,12 @@ async function main() {
 
   setBetsBudgetForTest({ remaining: 2000, limit: 3600, minuteCalls: 43 });
   check("near cap keeps live", betsBudgetAllows("live"));
-  check("near cap drops corner", !betsBudgetAllows("corner"));
+  check("near cap keeps corner", betsBudgetAllows("corner"));
   check("near cap keeps odds", betsBudgetAllows("odds"));
+  setBetsBudgetForTest({ remaining: 2000, limit: 3600, minuteCalls: 46 });
+  check("corner stays open while odds pause", betsBudgetAllows("corner") && !betsBudgetAllows("odds"));
+  setBetsBudgetForTest({ remaining: 2000, limit: 3600, minuteCalls: 48 });
+  check("corner stops before the minute cap", !betsBudgetAllows("corner"));
 
   setBetsBudgetForTest({ remaining: 2000, limit: 3600, minuteCalls: 47 });
   check("high minute keeps live", betsBudgetAllows("live"));
@@ -76,6 +81,7 @@ async function main() {
     process.exit(1);
   }
   console.log("ok v2.7.5 singleton, throttle, and names");
+  process.exit(0);
 }
 
 void main();

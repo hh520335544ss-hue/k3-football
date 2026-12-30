@@ -52,13 +52,7 @@ export function commentaryLine(match: Match, event: MatchEvent, homeScore: numbe
   const player = named ? playerDisplayName(event.player) : "";
   const unnamedGoal = unnamedEventAction(event.type === "own-goal" ? "own-goal" : event.type === "penalty" ? "penalty" : "goal");
   const minute = event.minute || "—";
-  const shownHome = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
-    ? (homeScore + awayScore > 0 ? homeScore : (match.home.score ?? 0))
-    : homeScore;
-  const shownAway = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal"
-    ? (homeScore + awayScore > 0 ? awayScore : (match.away.score ?? 0))
-    : awayScore;
-  const score = `${shownHome}-${shownAway}`;
+  const score = `${homeScore}-${awayScore}`;
   if (event.type === "goal") {
     const assist = event.assist ? `（助攻：${playerDisplayName(event.assist)}）` : "";
     if (event.unnamed && (/第.+分钟 进球/.test(event.text || "") || /时间未公布/.test(event.text || ""))) {
@@ -126,7 +120,7 @@ export function buildLiveCommentary(match: Match): string[] {
 }
 
 export function chronoMinute(raw: string): number {
-  const text = (raw || "").replace(/'/g, "").trim();
+  const text = (raw || "").replace(/约/g, "").replace(/'/g, "").trim();
   if (!text || text === "—") return 0;
   if (text === "HT" || text === "中场") return 45.95;
   if (text === "完" || text === "FT") return 90.99;
@@ -248,8 +242,8 @@ export function buildTimeline(match: Match, extraLines: string[] = [], deltaLine
       const kind = event.type === "penalty" ? "点球" : event.type === "own-goal" ? "乌龙" : "进球";
       const assist = event.assist ? playerDisplayName(event.assist) : "";
       const unnamed = unnamedEventAction(event.type === "penalty" ? "penalty" : event.type === "own-goal" ? "own-goal" : "goal");
-      const goalHome = home + away > 0 ? home : (match.home.score ?? 0);
-      const goalAway = home + away > 0 ? away : (match.away.score ?? 0);
+      const goalHome = home;
+      const goalAway = away;
       const goalTitle = event.unnamed && (/第.+分钟 进球/.test(event.text || "") || /时间未公布/.test(event.text || ""))
         ? event.text
         : event.type === "goal" && assist

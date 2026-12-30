@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { mapBetsFootball } from "../lib/bets-football";
 import { injuriesFromLiveScoreLineups } from "../lib/intel";
 import { guardFootballBoard, restoreFutureKickoff, settleOverduePre } from "../lib/live-guard";
@@ -194,3 +195,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.8.2 odds, pending fixtures, progress, and injuries");
+process.exit(0);

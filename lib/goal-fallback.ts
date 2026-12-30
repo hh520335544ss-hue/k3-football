@@ -1,4 +1,5 @@
 import { buildLiveCommentary } from "./commentary";
+import { eventSideOf, inferGoalSidesFromScore } from "./finish";
 import { minuteValue } from "./match-visual";
 import type { Match, MatchDetail, MatchEvent } from "./types";
 
@@ -12,11 +13,28 @@ function scoringEvents(events: MatchEvent[] | undefined): MatchEvent[] {
   return (events || []).filter((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
 }
 
+function isFillerGoal(event: MatchEvent): boolean {
+  if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return false;
+  if (/^约/.test(event.minute || "")) return true;
+  return !event.minute && /时间未公布/.test(event.text || "");
+}
+
+function realScoringEvents(events: MatchEvent[] | undefined): MatchEvent[] {
+  return scoringEvents(events).filter((event) => !isFillerGoal(event));
+}
+
 function liveMinute(match: Match): string {
   const raw = (match.minute || match.statusText || "").replace(/'/g, "").trim();
   if (/^\d/.test(raw)) return `${raw}'`;
   if (raw === "HT" || raw === "中场") return "45'";
   return "";
+}
+
+function creditedSide(match: Match, event: MatchEvent): "home" | "away" | "" {
+  const side = eventSideOf(event, match.home.id, match.away.id);
+  if (side === "unknown") return "";
+  if (event.type === "own-goal") return side === "home" ? "away" : "home";
+  return side;
 }
 
 function goalEvent(match: Match, side: "home" | "away", approximate: boolean, minuteOverride = ""): MatchEvent {
@@ -40,21 +58,100 @@ function inferredGoalMinute(match: Match, side: "home" | "away", goalIndex: numb
   return liveMinute(match);
 }
 
+function storedFillerMinutes(match: Match, side: "home" | "away"): string[] {
+  const stored = liveGoals.get(match.id)?.events || [];
+  return scoringEvents(stored)
+    .filter((event) => isFillerGoal(event) && creditedSide(match, event) === side && event.minute)
+    .map((event) => event.minute);
+}
+
+function minuteKey(minute: string | undefined): string {
+  return (minute || "").replace(/^约/, "").replace(/'/g, "");
+}
+
+export function dropApproxGoalDuplicates(events: MatchEvent[] | undefined): MatchEvent[] {
+  const rows = events || [];
+  const fillers = new Map<string, MatchEvent>();
+  for (const event of scoringEvents(rows)) {
+    if (!isFillerGoal(event)) continue;
+    const key = minuteKey(event.minute);
+    if (key && !fillers.has(key)) fillers.set(key, event);
+  }
+  const realMinutes = new Set(
+    scoringEvents(rows)
+      .filter((event) => !isFillerGoal(event) && minuteKey(event.minute))
+      .map((event) => minuteKey(event.minute)),
+  );
+  if (!realMinutes.size) return rows;
+  const kept: MatchEvent[] = [];
+  for (const event of rows) {
+    if (isFillerGoal(event) && realMinutes.has(minuteKey(event.minute))) continue;
+    const filler = !isFillerGoal(event) && (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")
+      ? fillers.get(minuteKey(event.minute))
+      : undefined;
+    if (filler?.teamId && !event.teamId) {
+      kept.push({
+        ...event,
+        teamId: filler.teamId,
+        player: event.player && !event.unnamed ? event.player : (filler.player || event.player),
+      });
+      continue;
+    }
+    kept.push(event);
+  }
+  const claimed = new Set<MatchEvent>();
+  for (const filler of scoringEvents(kept).filter(isFillerGoal)) {
+    if (!filler.teamId) continue;
+    const fillerMinute = Number(minuteKey(filler.minute));
+    if (!Number.isFinite(fillerMinute)) continue;
+    const candidates = kept.filter((event) => {
+      if (claimed.has(event) || isFillerGoal(event) || event.teamId) return false;
+      if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return false;
+      const minute = Number(minuteKey(event.minute));
+      return Number.isFinite(minute) && Math.abs(minute - fillerMinute) <= 2;
+    });
+    if (candidates.length !== 1) continue;
+    const target = candidates[0];
+    claimed.add(target);
+    const index = kept.indexOf(target);
+    if (index >= 0) {
+      kept[index] = {
+        ...target,
+        teamId: filler.teamId,
+        player: target.player && !target.unnamed ? target.player : (filler.player || target.player),
+      };
+    }
+  }
+  return kept;
+}
+
 function trimGoalsToScore(match: Match): MatchEvent[] {
   const home = match.home.score ?? 0;
   const away = match.away.score ?? 0;
-  const seen = { home: 0, away: 0 };
+  const total = home + away;
+  const real = realScoringEvents(match.events);
+  const fillers = scoringEvents(match.events).filter(isFillerGoal);
+  const keepFillers = Math.max(0, total - real.length);
+  const keptFillers = fillers.slice(0, keepFillers);
+  const keptScoring = new Set([...real, ...keptFillers]);
   const kept: MatchEvent[] = [];
+  const seen = { home: 0, away: 0 };
   for (const event of match.events || []) {
     const scoring = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal";
     if (!scoring) {
       kept.push(event);
       continue;
     }
-    const side: "home" | "away" = event.teamId && event.teamId === match.away.id ? "away" : "home";
-    const limit = side === "home" ? home : away;
-    if (seen[side] >= limit) continue;
-    seen[side] += 1;
+    if (!keptScoring.has(event) && !(real.includes(event) || keptFillers.includes(event))) continue;
+    if (isFillerGoal(event) && !keptFillers.includes(event)) continue;
+    if (!isFillerGoal(event) && real.length > total) {
+      const side = creditedSide(match, event);
+      if (side === "home" || side === "away") {
+        const limit = side === "home" ? home : away;
+        if (seen[side] >= limit) continue;
+        seen[side] += 1;
+      }
+    }
     kept.push(event);
   }
   return kept;
@@ -65,7 +162,8 @@ function repairApproximateGoals(match: Match): MatchEvent[] {
   const seen = { home: 0, away: 0 };
   return events.map((event) => {
     if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return event;
-    const side: "home" | "away" = event.teamId && event.teamId === match.away.id ? "away" : "home";
+    const side = creditedSide(match, event);
+    if (side !== "home" && side !== "away") return event;
     const index = seen[side];
     seen[side] += 1;
     if (!/^约/.test(event.minute || "")) return event;
@@ -75,33 +173,98 @@ function repairApproximateGoals(match: Match): MatchEvent[] {
   });
 }
 
+function rememberLiveGoals(match: Match): void {
+  if (match.state !== "in" || !match.id) return;
+  liveGoals.set(match.id, {
+    home: match.home.score ?? 0,
+    away: match.away.score ?? 0,
+    events: match.events || [],
+  });
+  if (liveGoals.size > 4_000) {
+    const oldest = liveGoals.keys().next().value;
+    if (oldest) liveGoals.delete(oldest);
+  }
+}
+
+function withCommentary<T extends Match>(match: T, previous: T): T {
+  const detail = match as T & Partial<MatchDetail>;
+  if ("commentary" in previous || detail.commentary) {
+    return { ...match, commentary: buildLiveCommentary(match) } as T;
+  }
+  return match;
+}
+
 export function ensureGoalEvents<T extends Match>(match: T): T {
   if (match.state === "pre") return match;
+  const deduped = dropApproxGoalDuplicates(match.events);
+  if (deduped.length !== (match.events || []).length || deduped.some((event, index) => event !== match.events[index])) {
+    match = { ...match, events: deduped };
+  }
+  const scoredHome = match.home.score ?? 0;
+  const scoredAway = match.away.score ?? 0;
+  if (scoredHome + scoredAway > 0 && realScoringEvents(match.events).length >= scoredHome + scoredAway) {
+    const withoutFillers = (match.events || []).filter((event) => !isFillerGoal(event));
+    if (withoutFillers.length !== (match.events || []).length) match = { ...match, events: withoutFillers };
+  }
+  const assigned = inferGoalSidesFromScore(match);
+  match = assigned;
   const repaired = repairApproximateGoals(match);
-  if (repaired !== match.events && repaired.some((event, index) => event !== match.events[index])) {
+  if (repaired.some((event, index) => event !== match.events[index])) {
     match = { ...match, events: repaired };
   }
   const home = match.home.score ?? 0;
   const away = match.away.score ?? 0;
-  if (home + away <= 0) return match;
-  const trimmed = trimGoalsToScore(match);
-  if (trimmed !== match.events) match = { ...match, events: trimmed };
-  const existing = scoringEvents(match.events);
-  const homeGoals = existing.filter((event) => event.teamId === match.home.id || event.teamId !== match.away.id).length;
-  const awayGoals = existing.filter((event) => event.teamId === match.away.id).length;
-  if (existing.length === home + away && existing.every((event) => event.minute || match.state !== "in")) return match;
-  const events = [...(match.events || [])];
-  const approximate = match.state === "in";
-  for (let i = homeGoals; i < home; i += 1) events.push(goalEvent(match, "home", approximate, approximate ? inferredGoalMinute(match, "home", i) : ""));
-  for (let i = awayGoals; i < away; i += 1) events.push(goalEvent(match, "away", approximate, approximate ? inferredGoalMinute(match, "away", i) : ""));
-  const capped = trimGoalsToScore({ ...match, events });
-  if (capped.length === (match.events || []).length && capped.every((event, index) => event === match.events[index])) return match;
-  const next = { ...match, events: capped };
-  const detail = next as T & Partial<MatchDetail>;
-  if ("commentary" in match || detail.commentary) {
-    return { ...next, commentary: buildLiveCommentary(next) } as T;
+  if (home + away <= 0) {
+    rememberLiveGoals(match);
+    return match;
   }
-  return next;
+  const trimmed = trimGoalsToScore(match);
+  if (trimmed.length !== (match.events || []).length || trimmed.some((event, index) => event !== match.events[index])) {
+    match = { ...match, events: trimmed };
+  }
+  const real = realScoringEvents(match.events);
+  const fillers = scoringEvents(match.events).filter(isFillerGoal);
+  const missing = Math.max(0, home + away - real.length);
+  if (missing === 0) {
+    const withoutFillers = (match.events || []).filter((event) => !isFillerGoal(event));
+    const next = withoutFillers.length === (match.events || []).length ? match : { ...match, events: withoutFillers };
+    rememberLiveGoals(next);
+    return next === match ? match : withCommentary(next, match);
+  }
+  const events = [...(match.events || [])];
+  const keptFillers = fillers.slice(0, missing);
+  if (keptFillers.length !== fillers.length) {
+    const drop = new Set(fillers.slice(missing));
+    match = { ...match, events: events.filter((event) => !drop.has(event)) };
+  }
+  const currentFillers = scoringEvents(match.events).filter(isFillerGoal);
+  const credited = { home: 0, away: 0 };
+  for (const event of scoringEvents(match.events)) {
+    const side = creditedSide(match, event);
+    if (side === "home" || side === "away") credited[side] += 1;
+  }
+  const approximate = match.state === "in";
+  const nextEvents = [...(match.events || [])];
+  const usedStored = { home: 0, away: 0 };
+  const addFiller = (side: "home" | "away", index: number) => {
+    const stored = storedFillerMinutes(match, side)[usedStored[side]];
+    usedStored[side] += 1;
+    const minute = stored || (approximate ? inferredGoalMinute(match, side, index) : "");
+    nextEvents.push(goalEvent(match, side, approximate, minute));
+  };
+  let fillerIndex = { home: credited.home, away: credited.away };
+  for (let i = currentFillers.length; i < missing; i += 1) {
+    const side: "home" | "away" = credited.home < home ? "home" : "away";
+    addFiller(side, fillerIndex[side]);
+    credited[side] += 1;
+    fillerIndex[side] += 1;
+  }
+  const capped = trimGoalsToScore({ ...match, events: nextEvents });
+  const changed = capped.length !== (match.events || []).length || capped.some((event, index) => event !== match.events[index]);
+  const next = changed ? { ...match, events: capped } : match;
+  rememberLiveGoals(next);
+  if (!changed) return next;
+  return withCommentary(next, match);
 }
 
 export function recordLiveGoals<T extends Match>(match: T): T {
@@ -112,18 +275,42 @@ export function recordLiveGoals<T extends Match>(match: T): T {
   let events = repairApproximateGoals({ ...match, events: match.events || [] });
   if (previous) {
     const added: MatchEvent[] = [];
-    for (let i = previous.home; i < home; i += 1) added.push(goalEvent(match, "home", true));
-    for (let i = previous.away; i < away; i += 1) added.push(goalEvent(match, "away", true));
+    const previousReal = realScoringEvents(previous.events).length;
+    const currentReal = realScoringEvents(events).length;
+    if (currentReal < home + away) {
+      const previousFillers = scoringEvents(previous.events).filter(isFillerGoal);
+      const currentFillers = scoringEvents(events).filter(isFillerGoal);
+      if (!currentFillers.length && previousFillers.length) {
+        events = [...events, ...previousFillers];
+      }
+      const credited = { home: 0, away: 0 };
+      for (const event of scoringEvents(events)) {
+        const side = creditedSide({ ...match, events }, event);
+        if (side === "home" || side === "away") credited[side] += 1;
+      }
+      for (let i = previous.home; i < home; i += 1) {
+        if (credited.home + credited.away >= home + away) break;
+        if (currentReal + scoringEvents(events).filter(isFillerGoal).length >= home + away) break;
+        added.push(goalEvent(match, "home", true));
+        credited.home += 1;
+      }
+      for (let i = previous.away; i < away; i += 1) {
+        if (credited.home + credited.away >= home + away) break;
+        if (realScoringEvents(events).length + scoringEvents(events).filter(isFillerGoal).length + added.length >= home + away) break;
+        added.push(goalEvent(match, "away", true));
+        credited.away += 1;
+      }
+    }
     const named = scoringEvents(events).some((event) => event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
     if (!named && added.length && scoringEvents(events).length < home + away) events = [...events, ...added];
-    else if (scoringEvents(events).length < scoringEvents(previous.events).length) events = previous.events;
+    else if (scoringEvents(events).length < scoringEvents(previous.events).length && previousReal <= realScoringEvents(events).length) {
+      events = previous.events;
+    }
+  } else if (realScoringEvents(events).length < home + away) {
+    // First sighting records the filler minute now; later renders reuse it.
   }
   const next = ensureGoalEvents({ ...match, events: trimGoalsToScore({ ...match, events: repairApproximateGoals({ ...match, events }) }) });
-  liveGoals.set(match.id, { home, away, events: next.events || [] });
-  if (liveGoals.size > 4_000) {
-    const oldest = liveGoals.keys().next().value;
-    if (oldest) liveGoals.delete(oldest);
-  }
+  rememberLiveGoals(next);
   return next;
 }
 
@@ -132,7 +319,8 @@ export function attachBoardGoals<T extends Match>(matches: T[], remembered: Arra
     const snap = remembered.find((item) => item && (item.id === match.id || (match.betsEventId && item.betsEventId === match.betsEventId)));
     const snapGoals = scoringEvents(snap?.events);
     const matchGoals = scoringEvents(match.events);
-    const snapBetter = Boolean(snap) && snapGoals.length >= matchGoals.length && snapGoals.some((event) => event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
+    const realMinutes = (events: MatchEvent[]) => events.filter((event) => event.minute && !/^约/.test(event.minute)).length;
+    const snapBetter = Boolean(snap) && realMinutes(snapGoals) > realMinutes(matchGoals);
     const richer = snap && snapBetter
       && (snap.home.score ?? null) === (match.home.score ?? null)
       && (snap.away.score ?? null) === (match.away.score ?? null)
@@ -147,7 +335,11 @@ export function lastGoalText(match: Match): string {
   const last = [...goals].sort((a, b) => minuteValue(a.minute) - minuteValue(b.minute) || Number(/^约/.test(a.minute)) - Number(/^约/.test(b.minute))).at(-1);
   if (!last) return "";
   const named = last.player && !/^(主队|客队|双方)/.test(last.player) && !last.unnamed ? last.player : "";
-  const side = last.teamId && last.teamId === match.away.id ? match.away.nameZh : match.home.nameZh;
-  const who = named || side || (last.teamId === match.away.id ? "客队" : "主队");
+  const side = creditedSide(match, last);
+  const who = named || (side === "away" ? match.away.nameZh : side === "home" ? match.home.nameZh : "") || (last.teamId === match.away.id ? "客队" : "主队");
   return `${who} ${last.minute}`.trim();
+}
+
+export function resetLiveGoalsForTest(): void {
+  liveGoals.clear();
 }

@@ -548,6 +548,14 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "ain scc b": "艾因B",
   "ras al khaimah": "哈伊马角",
   hatta: "哈塔",
+  "hatta dubai": "哈塔",
+  "hatta club": "哈塔",
+  "hatta sc": "哈塔",
+  "al wahda": "阿尔瓦赫达",
+  "al-wahda": "阿尔瓦赫达",
+  "al wahda abu dhabi": "阿尔瓦赫达",
+  "al wahda sc": "阿尔瓦赫达",
+  "al wahda fc": "阿尔瓦赫达",
   "as douanes": "海关",
   "js el biar": "比亚尔",
   "al萨法": "萨法",
@@ -631,6 +639,45 @@ const TEAM_ZH_RAW: Record<string, string> = {
   gendrim: "根德林",
   "asc snim": "斯尼姆",
   snim: "斯尼姆",
+  "ankara keciorengucu": "凯西奥伦古库",
+  keciorengucu: "凯西奥伦古库",
+  buyukcekmecegucu: "布克切克梅杰",
+  "buyukcekmece gucu": "布克切克梅杰",
+  "esenler erokspor": "厄洛克士邦",
+  erokspor: "厄洛克士邦",
+  "kartal bulvarspor": "布尔瓦尔体育",
+  bulvarspor: "布尔瓦尔体育",
+  "amanat baghdad": "巴格达阿曼纳",
+  maleyeit: "玛列亚特",
+  "maleyeit kafr el zayiat": "玛列亚特",
+  "kafr el zayiat": "玛列亚特",
+  "al zawraa": "扎瓦拉",
+  "al zawra a": "扎瓦拉",
+  zawraa: "扎瓦拉",
+  "al jazeera": "杰济拉",
+  "al jazeera amman": "杰济拉",
+  "el obour": "埃尔奥布尔",
+  "el obour sc": "埃尔奥布尔",
+  obour: "埃尔奥布尔",
+  "al saqer": "阿尔萨克尔",
+  "al saqer fc": "阿尔萨克尔",
+  saqer: "阿尔萨克尔",
+  "al qanater": "加纳特",
+  qanater: "加纳特",
+  "al baqaa": "巴卡",
+  "al baqa a": "巴卡",
+  baqaa: "巴卡",
+  "shabab al ordon": "约旦青年",
+  "shabab al ordun": "约旦青年",
+  "dubai united": "迪拜联",
+  "maccabi kishronot hadera": "哈德拉马卡比",
+  "kishronot hadera": "哈德拉马卡比",
+  "negeri sembilan": "森美兰",
+  "negeri sembilan ii": "森美兰II队",
+  "the elite ladies": "精英",
+  "elite ladies": "精英",
+  "the elite ladies fc": "精英",
+  "elite ladies fc": "精英",
 };
 
 const TEAM_ZH = new Map(Object.entries(TEAM_ZH_RAW).map(([key, value]) => [keyOf(key), value]));
@@ -794,6 +841,7 @@ function latinOnlyReserveMark(value: string): boolean {
 
 function usableChineseName(value: string): boolean {
   if (!value || !/[\u4e00-\u9fff]/.test(value)) return false;
+  if ((value.replace(/女足|女子|U-?(1[5-9]|2[0-3])|II队|B队/gi, "").match(/[\u4e00-\u9fff]/g) || []).length < 2) return false;
   if (!/[A-Za-z]/.test(value)) return true;
   if (latinOnlyReserveMark(value)) return true;
   const latin = value.match(/[A-Za-z]+/g) || [];
@@ -1066,12 +1114,17 @@ function englishTeamFallback(name: string): string {
 function garbledTeamSound(english: string, sounded: string): boolean {
   const bare = sounded.replace(/女足|U\d{2}/g, "");
   if (!bare) return true;
+  if ((bare.match(/[\u4e00-\u9fff]/g) || []).length === 1) return true;
   if (/^尔/.test(bare)) return true;
   if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔/.test(bare)) return true;
+  if (/塞克特齐阿内斯特齐翁阿|安卡拉凯西奥雷恩古库|布尤克塞克梅塞古库|埃塞恩莱尔埃罗克斯波尔|卡尔塔尔布尔瓦尔斯波尔|阿曼阿特巴格赫达德|马里耶特|卡弗尔阿尔萨伊阿特|扎夫拉阿|亚吉拉安曼|贾泽埃拉|埃尔奥伯|埃尔奥博乌尔|萨埃尔|安阿特尔|巴阿阿|沙巴布奥尔多恩|杜巴伊联|马卡比基斯赫罗诺特哈德洛|纳格瑞森美兰|内热里塞姆比兰|精英女足FC/.test(bare)) return true;
   const acronym = (english.match(/\b[A-Za-z]{2,5}\b/g) || []).some((token) => clubAcronym(token));
   const han = (bare.match(/[\u4e00-\u9fff]/g) || []).length;
   if (acronym && han >= 4) return true;
   if (han >= 12) return true;
+  const turkishOrArabic = /gucu|gücü|spor\b|cekmece|bulvar|erokspor|kecioren|baghdad|amman|zawra|ordon|qanater|obour|saqer|baqa|maleyeit|amanat|jazeera|tziona/i.test(english)
+    || /^(al|el)[\s'-]/i.test(english.trim());
+  if (turkishOrArabic && han >= 6) return true;
   const leftover = bare.match(/[A-Za-z]{3,}/g) || [];
   if (han > 0 && leftover.some((token) => !clubAcronym(token))) return true;
   return false;
@@ -1106,13 +1159,24 @@ function latinDisplayName(name: string): boolean {
   return /[A-Za-z]/.test(name) && !/[\u4e00-\u9fff]/.test(name);
 }
 
+function dedupeSquadSuffixes(name: string): string {
+  return name
+    .replace(/女足(?:\s*FC)?\s*女足/gi, "女足")
+    .replace(/女足FC$/i, "女足")
+    .replace(/(U\d{2})(?:\s*\1)+/gi, "$1")
+    .replace(/II队(?:\s*II队)+/g, "II队")
+    .replace(/II队队/g, "II队")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function withSquadMarks(name: string, marks: { women: boolean; youth: string }): string {
-  let next = name.trim();
+  let next = dedupeSquadSuffixes(name.trim());
   if (!next) return "";
   const spaced = latinDisplayName(next);
   if (marks.women && !next.includes("女")) next = spaced ? `${next} 女足` : `${next}女足`;
-  if (marks.youth && !next.toUpperCase().includes(marks.youth)) next = `${next} ${marks.youth}`;
-  return next.replace(/([A-Za-z0-9\u4e00-\u9fff])(U\d{2})\b/gi, "$1 $2");
+  if (marks.youth && !new RegExp(`${marks.youth}\\b`, "i").test(next)) next = `${next} ${marks.youth}`;
+  return dedupeSquadSuffixes(next.replace(/([A-Za-z0-9\u4e00-\u9fff])(U\d{2})\b/gi, "$1 $2"));
 }
 
 function bareChinese(value: string): string {
@@ -1121,11 +1185,13 @@ function bareChinese(value: string): string {
 
 function unreliableChinese(source: string, english: string): boolean {
   if (!source) return false;
+  if ((source.replace(/女足|U\d{2}|II队|B队/g, "").match(/[\u4e00-\u9fff]/g) || []).length === 1) return true;
   if (/\d/.test(source) && /\d/.test(english) && /[\u4e00-\u9fff]/.test(source)) return true;
   if (/homosha\s*shen[gk]a/i.test(english) || source.replace(/\s/g, "") === "霍莫沙申加") return true;
   if (/布队/.test(source) && /\bB\b/i.test(english)) return true;
   if (/^尔/.test(source.replace(/女足|U\d{2}/g, ""))) return true;
   if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔|波尔特特鲁斯/.test(source)) return true;
+  if (/塞克特齐阿内斯特齐翁阿|安卡拉凯西奥雷恩古库|布尤克塞克梅塞古库|埃塞恩莱尔埃罗克斯波尔|卡尔塔尔布尔瓦尔斯波尔|阿曼阿特巴格赫达德|马里耶特|卡弗尔阿尔萨伊阿特|扎夫拉阿|亚吉拉安曼|贾泽埃拉|埃尔奥伯|埃尔奥博乌尔|萨埃尔|安阿特尔|巴阿阿|沙巴布奥尔多恩|杜巴伊联|马卡比基斯赫罗诺特哈德洛|纳格瑞森美兰|内热里塞姆比兰|精英女足FC/.test(source)) return true;
   return false;
 }
 
@@ -1145,11 +1211,15 @@ export function localizeTeamName(english: string, chinese = "", context = ""): s
   if (cached && (usableChineseName(cached) || cached === "CFCI") && bareChinese(cached) && !unreliableChinese(cached, english || source)) {
     return withSquadMarks(keepReserveMarks(cached), marks);
   }
+  const mappedEarly = dictionaryName(english)
+    || dictionaryName(source)
+    || (marks.base ? dictionaryName(marks.base) : "");
+  if (mappedEarly) return withSquadMarks(withReserveMark(mappedEarly, english || source), marks);
   const mapped = dictionaryName(english)
     || dictionaryName(source)
     || (marks.base ? dictionaryName(marks.base) : "")
     || (marks.base ? countryTeamZh(marks.base) : "");
-  if (mapped) return withSquadMarks(mapped, marks);
+  if (mapped) return withSquadMarks(withReserveMark(mapped, english || source), marks);
   const dictionarySource = marks.base || english || source;
   const dictionary = [marks.base ? teamNameZh(marks.base) : "", teamNameZh(dictionarySource)]
     .find((name) => name && name !== dictionarySource && name !== marks.base && /[\u4e00-\u9fff]/.test(name) && !/[A-Za-z]{3,}/.test(name))
@@ -1173,10 +1243,19 @@ export function localizeTeamName(english: string, chinese = "", context = ""): s
   if (/[A-Za-z]/.test(latin) && !/[\u4e00-\u9fff]/.test(latin)) {
     if (/\bacademy\b/i.test(latin)) return withSquadMarks(englishTeamFallback(marks.base || latin), marks);
     const sounded = transliterateName(latin);
-    if (sounded && /[\u4e00-\u9fff]/.test(sounded)) return sounded;
+    if (sounded && /[\u4e00-\u9fff]/.test(sounded) && !unreliableChinese(sounded, latin)) {
+      return withSquadMarks(sounded.replace(/\s*U\d{2}\b/gi, "").replace(/女足/g, ""), marks);
+    }
+    if (/[A-Za-z]/.test(latin)) return withSquadMarks(englishTeamFallback(marks.base || latin), marks);
   }
   const original = (marks.base || english || source).trim();
   return withSquadMarks(original || source, marks).replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2").replace(/([A-Za-z0-9])女足/g, "$1 女足");
+}
+
+function withReserveMark(name: string, english: string): string {
+  if (/\bII\b/i.test(english) && !/II/.test(name)) return `${name}II队`;
+  if (/\bB\b/.test(english) && !/B队/.test(name) && !/\bB\b/.test(name)) return `${name}B队`;
+  return keepReserveMarks(name);
 }
 
 function dictionaryName(name: string): string {
@@ -1217,7 +1296,10 @@ function compactClubMarks(name: string): string {
 
 export function localizeMatchNames<T extends { leagueName: string; leagueNameZh: string; sport?: string; home: { id?: string; name: string; nameZh: string }; away: { id?: string; name: string; nameZh: string }; analysis?: MatchAnalysis | null }>(match: T): T {
   const womenFixture = /\b(women|ladies)\b|女足|女子/i.test(`${match.leagueName} ${match.leagueNameZh}`);
-  const markWomen = (name: string) => womenFixture && name && !name.includes("女") && /[\u4e00-\u9fff]/.test(name) ? `${name}女足` : name;
+  const markWomen = (name: string) => {
+    const tidy = dedupeSquadSuffixes(name);
+    return womenFixture && tidy && !tidy.includes("女") && /[\u4e00-\u9fff]/.test(tidy) ? `${tidy}女足` : tidy;
+  };
   const nameContext = `${match.leagueName} ${match.leagueNameZh}`;
   const sideName = (english: string, chinese: string) => {
     if (match.sport === "tennis") {
@@ -1242,8 +1324,8 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   const named = {
     ...match,
     leagueNameZh: womenLeague,
-    home: { ...match.home, nameZh: compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name)) },
-    away: { ...match.away, nameZh: compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name)) },
+    home: { ...match.home, nameZh: dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name))) },
+    away: { ...match.away, nameZh: dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name))) },
   };
   if (!named.analysis) return named;
   return { ...named, analysis: alignAnalysisNames(named) };

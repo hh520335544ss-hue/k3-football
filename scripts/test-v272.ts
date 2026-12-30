@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { commentaryLine, buildTimeline } from "../lib/commentary";
 import { unnamedEventAction } from "../lib/finish";
 import { ensureGoalEvents } from "../lib/goal-fallback";
@@ -93,3 +94,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.7.3 names and timeline");
+process.exit(0);

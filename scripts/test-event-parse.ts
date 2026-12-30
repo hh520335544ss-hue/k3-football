@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { playersFromEventText, usableEventPerson } from "../lib/bets-football";
 
 const delhiTeams = ["Northern United FC", "北方联FC", "Friends United", "友联"];
@@ -51,3 +52,4 @@ if (failed) {
   process.exit(1);
 }
 console.log(`ok ${cases.length} event lines`);
+process.exit(0);

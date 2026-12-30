@@ -115,8 +115,8 @@ export function demoteZombieMatch<T extends Match>(match: T, today = formatSinga
 }
 
 export function restoreFutureKickoff<T extends Match>(match: T, now = Date.now()): T {
-  if (match.state !== "other") return match;
-  if (/取消|延期|腰斩|中断|暂停|中止|已取消/.test(match.statusText || "")) return match;
+  if (match.state !== "other" && match.statusText !== "待定" && match.minute !== "待定") return match;
+  if (/取消|延期|腰斩|中断|暂停|中止|已取消/.test(match.statusText || "") && match.statusText !== "待定") return match;
   const kick = Date.parse(match.kickoff || "");
   if (!Number.isFinite(kick) || kick <= now) return match;
   return { ...match, state: "pre", statusText: "未开", minute: "" };
@@ -197,10 +197,29 @@ export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.
   });
 }
 
+export function futurePrematch(match: Pick<Match, "state" | "kickoff">, now = Date.now()): boolean {
+  if (match.state !== "pre") return false;
+  const kick = Date.parse(match.kickoff || "");
+  return Number.isFinite(kick) && kick > now;
+}
+
+export function blankFuturePrematch<T extends Match>(match: T, now = Date.now()): T {
+  if (!futurePrematch(match, now)) return match;
+  if (match.home.score == null && match.away.score == null && match.htHome == null && match.htAway == null && !(match.events || []).length) return match;
+  return {
+    ...match,
+    htHome: null,
+    htAway: null,
+    events: [],
+    home: { ...match.home, score: null },
+    away: { ...match.away, score: null },
+  };
+}
+
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now());
+    const guarded = blankFuturePrematch(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now()));
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;

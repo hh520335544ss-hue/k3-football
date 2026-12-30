@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { betsBudgetAllows, classifyBetsRequest, resetBetsBudgetForTest, setBetsBudgetForTest } from "../lib/bets-client";
 import { overlayMatchedFreeScores } from "../lib/bets-football";
 import { commitBoardSnapshot, peekBoardBytes, peekBoardPayload } from "../lib/board-swr";
@@ -157,3 +158,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.7.4 budget, snapshot, and names");
+process.exit(0);

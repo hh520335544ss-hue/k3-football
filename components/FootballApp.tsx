@@ -45,7 +45,7 @@ import {
 } from "@/lib/storage";
 import { playCornerChime, playGoalWhistle, playRedCardChime, playStrongRedAlert, unlockAlertAudio, type AlertMode } from "@/lib/alert-audio";
 import { loadWatchAlerts } from "@/lib/watch-alerts";
-import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, instantSection, isHotMatch, pinStarredFirst } from "@/lib/heat";
+import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, instantSection, isHotMatch, pinStarredFirst, todayFocusMatches } from "@/lib/heat";
 import { isPendingFixture } from "@/lib/live-guard";
 import { freshLiveTicks } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
@@ -1369,6 +1369,10 @@ export function FootballApp() {
   const listEpoch = `${date}|${sport}|${filter}|${gameFilter}|${query}|${sortMode}|${leagueNone ? "none" : leaguePick.join(",")}|${oddsOnly ? "odds" : "all"}|${moveOnly ? "move" : "all"}|${listView}|${groupMode ? "group" : "flat"}`;
   const { count: paintedCount, sentinelRef } = useProgressiveCount(listed.length, listEpoch, Math.max(40, pinnedFloor));
   const painted = listed.slice(0, paintedCount);
+  const focusStrip = useMemo(
+    () => (filter === "all" && sport === "football" && !query.trim() ? todayFocusMatches(listed) : []),
+    [filter, sport, query, listed],
+  );
   const followedStrip = useMemo(() => {
     const pool = new Map<string, Match>();
     for (const match of [...matches, ...boardMatches, ...homeMatches, ...scopeMatches]) pool.set(match.id, match);
@@ -2082,6 +2086,25 @@ export function FootballApp() {
             <strong>{date} {formatSingaporeWeekday(date)}</strong>
             <button onClick={() => setDate(shiftSingaporeDate(date, 1))} aria-label="后一天">›</button>
           </div>
+          {focusStrip.length ? (
+            <div className="today-focus-strip" aria-label="今日焦点">
+              <div className="today-focus-label">今日焦点</div>
+              <div className="today-focus-row">
+                {focusStrip.map((match) => {
+                  const live = match.state === "in";
+                  const score = match.state === "pre" ? "VS" : `${match.home.score ?? 0}-${match.away.score ?? 0}`;
+                  const clock = live ? (match.minute || match.statusText || "进行中") : match.state === "post" ? (match.statusText || "完") : match.kickoffTime;
+                  return (
+                    <button key={match.id} type="button" className="today-focus-chip" onClick={() => openMatchById(match.id)}>
+                      <span className="today-focus-league">{shortLeagueTag(match.leagueNameZh, match.leagueName)}</span>
+                      <span className="today-focus-teams">{match.home.nameZh} {score} {match.away.nameZh}</span>
+                      <span className={`today-focus-clock${live ? " live" : ""}`}>{clock}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           {loading && matches.length === 0 && <div className="empty">正在读取即时比分…</div>}
           {!loading && leagueFilterOn ? (
             <div className="filter-reset-bar">

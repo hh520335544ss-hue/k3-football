@@ -1,4 +1,6 @@
 import { mergeMatchEvents } from "./finish";
+import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
+import { blankFuturePrematch, restoreFutureKickoff } from "./live-guard";
 import { preserveMatchProgress } from "./live-progress";
 import type { Match, MatchDetail, MatchState } from "./types";
 
@@ -21,8 +23,10 @@ export function rememberMatchSnapshots(matches: Match[]): void {
   const now = Date.now();
   for (const match of matches) {
     if (!match?.id) continue;
-    const previous = snapshots.get(match.id)?.match || (match.betsEventId ? snapshots.get(`bf-${match.betsEventId}`)?.match : undefined);
-    const kept = previous ? preserveMatchProgress(previous, match) : match;
+    const byId = snapshots.get(match.id)?.match;
+    const byEvent = match.betsEventId ? snapshots.get(`bf-${match.betsEventId}`)?.match : undefined;
+    const previous = byId || (byEvent && snapshotSameFixture(match, byEvent) ? byEvent : undefined);
+    const kept = restoreFutureKickoff(blankFuturePrematch(previous ? preserveMatchProgress(previous, match) : match));
     snapshots.set(match.id, { match: kept, at: now });
     if (kept.betsEventId) snapshots.set(`bf-${kept.betsEventId}`, { match: kept, at: now });
   }
@@ -43,23 +47,33 @@ export function peekMatchSnapshot(id: string): Match | null {
   return hit.match;
 }
 
+function snapshotSameFixture(match: Pick<Match, "id" | "betsEventId" | "home" | "away" | "kickoff">, item: Match): boolean {
+  if (item.id === match.id) return true;
+  if (!kickoffWithinMinutes(match.kickoff || "", item.kickoff || "", 30)) return false;
+  const side = (left: Match["home"], right: Match["home"]) => [left.name, left.nameZh].some((name) => [right.name, right.nameZh].some((other) => name && other && squadMarksAgree(name, other) && (name === other || name.toLowerCase() === other.toLowerCase())));
+  const straight = side(match.home, item.home) && side(match.away, item.away);
+  const swapped = side(match.home, item.away) && side(match.away, item.home);
+  if (!straight && !swapped) {
+    const loose = (left: string, right: string) => left && right && squadMarksAgree(left, right) && left.toLowerCase() === right.toLowerCase();
+    const homeHit = [match.home.name, match.home.nameZh].some((name) => [item.home.name, item.home.nameZh, item.away.name, item.away.nameZh].some((other) => loose(name, other)));
+    const awayHit = [match.away.name, match.away.nameZh].some((name) => [item.home.name, item.home.nameZh, item.away.name, item.away.nameZh].some((other) => loose(name, other)));
+    if (!homeHit || !awayHit) return false;
+  }
+  if (match.betsEventId && item.betsEventId && match.betsEventId !== item.betsEventId) return false;
+  return true;
+}
+
 export function findMatchSnapshot(match: Pick<Match, "id" | "betsEventId" | "home" | "away" | "kickoff">): Match | null {
-  const direct = peekMatchSnapshot(match.id) || (match.betsEventId ? peekMatchSnapshot(`bf-${match.betsEventId}`) : null);
-  if (direct) return direct;
-  const kick = Date.parse(match.kickoff);
+  const direct = peekMatchSnapshot(match.id);
+  if (direct && snapshotSameFixture(match, direct)) return direct;
+  const byEvent = match.betsEventId ? peekMatchSnapshot(`bf-${match.betsEventId}`) : null;
+  if (byEvent && snapshotSameFixture(match, byEvent)) return byEvent;
   const home = (match.home.name || match.home.nameZh || "").toLowerCase();
   const away = (match.away.name || match.away.nameZh || "").toLowerCase();
   if (placeholderName(home) || placeholderName(away)) return null;
   for (const row of snapshots.values()) {
     if (Date.now() - row.at > SNAP_TTL_MS) continue;
-    const item = row.match;
-    const itemKick = Date.parse(item.kickoff);
-    if (Number.isFinite(kick) && Number.isFinite(itemKick) && Math.abs(kick - itemKick) > 3 * 60 * 60 * 1000) continue;
-    const names = [item.home.name, item.home.nameZh, item.away.name, item.away.nameZh].map((value) => value.toLowerCase());
-    if (names.some((name) => name && (name === home || home.includes(name) || name.includes(home)))
-      && names.some((name) => name && (name === away || away.includes(name) || name.includes(away)))) {
-      return item;
-    }
+    if (snapshotSameFixture(match, row.match)) return row.match;
   }
   return null;
 }
@@ -92,13 +106,14 @@ function cupScore(primary: Match, secondary: Match, side: "home" | "away"): numb
 }
 
 export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): MatchDetail {
-  if (!snap) return detail;
+  if (!snap) return blankFuturePrematch(detail);
+  if (!snapshotSameFixture(detail, snap)) return blankFuturePrematch(detail);
   const held = preserveMatchProgress(snap, detail);
   detail = { ...detail, ...held, commentary: detail.commentary, lineups: detail.lineups, analysis: detail.analysis };
   const detailStopped = isStoppedMatch(detail);
   const state = detailStopped ? detail.state : richerState(detail.state, snap.state);
   const useSnapClock = !detailStopped && state === snap.state && (STATE_RANK[snap.state] > STATE_RANK[detail.state] || !detail.minute);
-  return {
+  return blankFuturePrematch({
     ...detail,
     betsEventId: detail.betsEventId || snap.betsEventId,
     leagueName: detail.leagueName || snap.leagueName,
@@ -145,7 +160,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
     stats: detail.stats || snap.stats,
     market: detail.market || snap.market || null,
     referenceLine: detail.referenceLine || snap.referenceLine,
-  };
+  });
 }
 
 export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): MatchDetail {

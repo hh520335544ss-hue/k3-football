@@ -1,4 +1,6 @@
-import { betsApiSingleton, betsBudgetAllows, fetchBetsApi, resetBetsBudgetForTest, setBetsBudgetForTest, setBetsFetchTimeoutForTest } from "../lib/bets-client";
+import "./offline-fetch";
+import { betsApiSingleton, betsBudgetAllows, fetchBetsApi, resetBetsBudgetForTest, setBetsBudgetForTest, setBetsFetchTimeoutForTest, stopBetsTimersForTest } from "../lib/bets-client";
+import { stopFootballWarmupForTest } from "../lib/board-warm";
 import { resetLoopHealthForTest } from "../lib/loop-health";
 import { marketLockSnapshot } from "../lib/market";
 import { stopWatchdogForTest, tickWatchdog } from "../lib/watchdog";
@@ -102,12 +104,16 @@ async function main() {
   globalThis.fetch = originalFetch;
   resetBetsBudgetForTest();
   stopWatchdogForTest();
+  stopFootballWarmupForTest();
+  stopBetsTimersForTest();
+  delete process.env.BETSAPI_TOKEN;
 
   if (failed) {
     console.error(`${failed} failed`);
     process.exit(1);
   }
   console.log("ok v2.7.6 timeout, watchdog, and names");
+  process.exit(0);
 }
 
 void main();

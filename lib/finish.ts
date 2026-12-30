@@ -65,12 +65,94 @@ function cardCount(match: { yellowCards?: { home: number; away: number } | null;
   return [match.redCards?.home ?? match.home.red ?? 0, match.redCards?.away ?? match.away.red ?? 0];
 }
 
+function scoringEvent(event: MatchEvent): boolean {
+  return Boolean(event.scoring) || event.type === "goal" || event.type === "penalty" || event.type === "own-goal";
+}
+
+function goalMinuteNumber(minute: string): number {
+  const match = (minute || "").match(/(\d+)(?:\+(\d+))?/);
+  if (!match) return 0;
+  return Number(match[1]) + Number(match[2] || 0) / 100;
+}
+
+function creditSide(event: MatchEvent, homeId: string, awayId: string): "home" | "away" | "unknown" {
+  const side = eventSideOf(event, homeId, awayId);
+  if (side === "unknown") return "unknown";
+  if (event.type === "own-goal") return side === "home" ? "away" : "home";
+  return side;
+}
+
+function assignCredit(event: MatchEvent, side: "home" | "away", homeId: string, awayId: string): void {
+  if (event.type === "own-goal") event.teamId = side === "home" ? awayId : homeId;
+  else event.teamId = side === "away" ? awayId : homeId;
+}
+
+function inferGoalWindow(
+  goals: MatchEvent[],
+  targetHome: number,
+  targetAway: number,
+  homeId: string,
+  awayId: string,
+): void {
+  let home = 0;
+  let away = 0;
+  for (const event of goals) {
+    const credit = creditSide(event, homeId, awayId);
+    if (credit === "home") home += 1;
+    else if (credit === "away") away += 1;
+  }
+  const unknown = goals.filter((event) => event.type !== "own-goal" && creditSide(event, homeId, awayId) === "unknown");
+  if (!unknown.length) return;
+  const needHome = Math.max(0, targetHome - home);
+  const needAway = Math.max(0, targetAway - away);
+  if (unknown.length === needHome + needAway && (needHome === 0 || needAway === 0)) {
+    const side = needAway === 0 ? "home" : "away";
+    for (const event of unknown) assignCredit(event, side, homeId, awayId);
+    return;
+  }
+  if (unknown.length === needHome && unknown.length !== needAway && needHome > 0) {
+    for (const event of unknown) assignCredit(event, "home", homeId, awayId);
+    return;
+  }
+  if (unknown.length === needAway && unknown.length !== needHome && needAway > 0) {
+    for (const event of unknown) assignCredit(event, "away", homeId, awayId);
+  }
+}
+
+/** Fill in missing goal sides from the half-time and full-time score sequence. */
+export function inferGoalSidesFromScore<T extends {
+  home: { id: string; score?: number | null };
+  away: { id: string; score?: number | null };
+  events: MatchEvent[];
+  htHome?: number | null;
+  htAway?: number | null;
+}>(match: T): T {
+  const homeId = match.home.id;
+  const awayId = match.away.id;
+  const events = match.events.map((event) => ({ ...event }));
+  const goals = events.filter(scoringEvent).sort((a, b) => goalMinuteNumber(a.minute) - goalMinuteNumber(b.minute));
+  if (match.htHome != null && match.htAway != null) {
+    const firstHalf = goals.filter((event) => {
+      const minute = goalMinuteNumber(event.minute);
+      return minute > 0 && minute <= 45;
+    });
+    inferGoalWindow(firstHalf, match.htHome, match.htAway, homeId, awayId);
+  }
+  inferGoalWindow(goals, match.home.score ?? 0, match.away.score ?? 0, homeId, awayId);
+  return {
+    ...match,
+    events: events.map((event) => normalizeUnnamedEvent(event, homeId, awayId)),
+  };
+}
+
 export function reconcileEventSides<T extends {
   home: { id: string; score?: number | null; yellow?: number; red?: number };
   away: { id: string; score?: number | null; yellow?: number; red?: number };
   events: MatchEvent[];
   yellowCards?: { home: number; away: number } | null;
   redCards?: { home: number; away: number } | null;
+  htHome?: number | null;
+  htAway?: number | null;
 }>(match: T): T {
   const homeId = match.home.id;
   const awayId = match.away.id;
@@ -106,14 +188,14 @@ export function reconcileEventSides<T extends {
       }
     }
   }
-  return {
+  return inferGoalSidesFromScore({
     ...match,
     events: events.map((event) => normalizeUnnamedEvent(event, homeId, awayId)),
-  };
+  });
 }
 
 function eventKey(event: MatchEvent): string {
-  return `${event.type}:${(event.minute || "").replace(/'/g, "")}`;
+  return `${event.type}:${(event.minute || "").replace(/^约/, "").replace(/'/g, "")}`;
 }
 
 export function mergeMatchEvents(primary: MatchEvent[], secondary: MatchEvent[], homeId: string, awayId: string): MatchEvent[] {
@@ -131,7 +213,15 @@ export function mergeMatchEvents(primary: MatchEvent[], secondary: MatchEvent[],
     const key = eventKey(event);
     if (seen.has(key)) {
       const index = merged.findIndex((row) => eventKey(row) === key);
-      if (index >= 0 && !eventHasNamedPlayer(merged[index]) && eventHasNamedPlayer(event)) merged[index] = event;
+      if (index >= 0) {
+        const currentApprox = /^约/.test(merged[index].minute || "");
+        const nextApprox = /^约/.test(event.minute || "");
+        if (currentApprox && !nextApprox) {
+          merged[index] = !event.teamId && merged[index].teamId ? { ...event, teamId: merged[index].teamId, player: event.player || merged[index].player } : event;
+        } else if (!merged[index].teamId && event.teamId) {
+          merged[index] = { ...merged[index], teamId: event.teamId, player: merged[index].player || event.player };
+        } else if (!eventHasNamedPlayer(merged[index]) && eventHasNamedPlayer(event) && currentApprox === nextApprox) merged[index] = event;
+      }
       continue;
     }
     seen.add(key);
@@ -142,7 +232,18 @@ export function mergeMatchEvents(primary: MatchEvent[], secondary: MatchEvent[],
     if (eventHasNamedPlayer(event)) return true;
     return !named.some((row) => row.type === event.type && Math.abs(minuteValue(row.minute) - minuteValue(event.minute)) <= 2);
   });
-  return deduped.sort((a, b) => minuteValue(a.minute) - minuteValue(b.minute));
+  const realGoalMinutes = new Set(
+    deduped
+      .filter((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute))
+      .map((event) => (event.minute || "").replace(/'/g, "")),
+  );
+  return deduped
+    .filter((event) => {
+      const scoring = event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal";
+      if (!scoring || !/^约/.test(event.minute || "")) return true;
+      return !realGoalMinutes.has((event.minute || "").replace(/^约/, "").replace(/'/g, ""));
+    })
+    .sort((a, b) => minuteValue(a.minute) - minuteValue(b.minute));
 }
 
 function minuteValue(minute: string): number {

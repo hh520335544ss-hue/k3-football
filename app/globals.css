@@ -994,6 +994,61 @@ img { display: block; }
   background: var(--strip);
   color: var(--text);
 }
+.today-focus-strip {
+  padding: 6px 8px 8px;
+  background: var(--card);
+  border-bottom: 1px solid var(--strip);
+}
+.today-focus-label {
+  font-size: 12px;
+  font-weight: 800;
+  margin: 0 4px 6px;
+}
+.today-focus-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+.today-focus-chip {
+  flex: 0 0 auto;
+  width: 168px;
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--strip);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+.today-focus-league {
+  font-size: 11px;
+  font-weight: 750;
+  color: #b8860b;
+}
+.today-focus-teams {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.today-focus-clock {
+  font-size: 11px;
+  color: var(--muted, #667085);
+}
+.today-focus-clock.live {
+  color: #d92d20;
+  font-weight: 750;
+}
 .pending-group {
   margin-top: 8px;
   border-top: 1px solid var(--line);

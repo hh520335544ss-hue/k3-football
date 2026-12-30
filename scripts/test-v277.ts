@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { parseBetsHistory } from "../lib/bets-history";
 import { sameHistoryClub } from "../lib/analysis";
 import { betsLeagueZh } from "../lib/bets-football";
@@ -110,3 +111,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.7.7 history parse, chinese labels, and club match");
+process.exit(0);

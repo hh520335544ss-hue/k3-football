@@ -1,8 +1,8 @@
-import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
+import { betsBudgetAllows, betsBudgetSnapshot, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { markLoop } from "./loop-health";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { mapLimit } from "./limit";
-import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinHours, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { espnLeagueId, espnLeagueIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, squadMarksAgree, teamNamesMatch } from "./fixture-match";
 import { isHotMatch } from "./heat";
 import { leagueById } from "./leagues";
 import { patchBoardMarkets } from "./board-swr";
@@ -21,8 +21,8 @@ const PRE_LIST_ODDS_TTL_MS = 8 * 60_000;
 const PRE_LIST_ODDS_MISS_TTL_MS = 75_000;
 const CORNER_PRE_TTL_MS = 30 * 60_000;
 const CORNER_LIVE_TTL_MS = 20 * 60_000;
-const CORNER_ROUND_MIN = 12;
-const CORNER_ROUND_IDLE = 24;
+const CORNER_ROUND_MIN = 20;
+const CORNER_ROUND_IDLE = 28;
 const CORNER_MISS_TTL_MS = 8 * 60_000;
 const CORNER_ATTEMPT_CAP = 32;
 const LIVE_LIST_ODDS_BUDGET_MS = 3200;
@@ -221,12 +221,13 @@ function normName(value: string): string {
 }
 
 function namesClose(a: string, b: string): boolean {
+  if (!squadMarksAgree(a, b)) return false;
   if (teamNamesMatch(a, b)) return true;
   if (!gendersAgree([a], [b])) return false;
   const left = normName(a);
   const right = normName(b);
   if (!left || !right || left.length < 2 || right.length < 2) return false;
-  return left === right || (left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left)));
+  return left === right;
 }
 
 function espnGenderLabels(event: Json, home: string, away: string): string[] {
@@ -238,7 +239,7 @@ function espnGenderLabels(event: Json, home: string, away: string): string[] {
 }
 
 function kickoffClose(a: string, b: string): boolean {
-  return kickoffWithinHours(a, b, 6);
+  return kickoffWithinMinutes(a, b, 30);
 }
 
 async function fetchJson(url: string, headers: Record<string, string> = {}): Promise<Json> {
@@ -604,8 +605,17 @@ async function loadBetsEvents(sport: SportId, date: string, token: string): Prom
 function findBetsEvent(match: Match, events: Json[]): Json | null {
   if (match.betsEventId) {
     const directId = events.find((row) => str(row.id) === match.betsEventId);
-    if (directId) return directId;
-    return { id: match.betsEventId };
+    if (directId) {
+      const home = str(asRecord(directId.home).name);
+      const away = str(asRecord(directId.away).name);
+      const kickoffMs = (num(directId.time) || 0) * 1000;
+      const kickoff = kickoffMs ? new Date(kickoffMs).toISOString() : "";
+      const namesOk = (namesClose(match.home.name, home) || namesClose(match.home.nameZh, home)) && (namesClose(match.away.name, away) || namesClose(match.away.nameZh, away));
+      const swappedOk = (namesClose(match.home.name, away) || namesClose(match.home.nameZh, away)) && (namesClose(match.away.name, home) || namesClose(match.away.nameZh, home));
+      if ((!kickoff || !match.kickoff || kickoffClose(match.kickoff, kickoff)) && (namesOk || swappedOk || (!home && !away))) return directId;
+    } else {
+      return { id: match.betsEventId };
+    }
   }
   if (match.id.startsWith("bf-")) return { id: match.id.slice(3) };
   for (const row of events) {
@@ -980,12 +990,16 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
       : null;
     const usable = Boolean(book && (book.ahLive || book.ouLive || book.mlLive || book.ahOpen || book.ouOpen || book.mlOpen || book.cornerOpen || book.cornerLive));
     const previous = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book;
-    const merged = usable && book ? withRememberedCorners({
+    let merged = usable && book ? withRememberedCorners({
       ...book,
       cornerOpen: book.cornerOpen || previous?.cornerOpen || null,
       cornerLive: book.cornerLive || previous?.cornerLive || null,
       cornerKind: book.cornerKind || previous?.cornerKind,
     }, eventId, token) : null;
+    if (merged && !merged.cornerOpen && !merged.cornerLive && betsBudgetAllows("corner")) {
+      const lookup = await lookupCornerQuotes(merged, eventId, "bet365", token, "football");
+      if (lookup.status === "hit") merged = lookup.book;
+    }
     if (merged) rememberCornerQuote(eventId, token, live, merged);
     const ttl = merged ? (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS) : (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_MISS_TTL_MS);
     cacheSet(cacheKey, { book: merged }, ttl);
@@ -1072,8 +1086,9 @@ function hasPriceMarket(match: Match): boolean {
 
 function backfillRank(match: Match): number {
   if (match.state === "in") return 0;
-  if (match.betsEventId && match.id.startsWith("ls-")) return 1;
-  return isHotMatch(match) ? 2 : 3;
+  if (match.state === "pre") return 1;
+  if (match.betsEventId && match.id.startsWith("ls-")) return 2;
+  return isHotMatch(match) ? 3 : 4;
 }
 
 function rememberCornerBook(eventId: string, token: string, live: boolean, book: MarketBook): void {
@@ -1191,6 +1206,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         const match = targets[cursor];
         cursor += 1;
         if (!match) break;
+        if (betsBudgetSnapshot().minute >= 32 && matches.some((row) => hasPriceMarket(row) && !row.market?.cornerOpen && !row.market?.cornerLive)) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         try {
           const book = await loadBet365ListSummary(eventId, token, match.state === "in");

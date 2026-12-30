@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { arrangeInstantList, compareHomeFeed, dailyHotLabels } from "../lib/heat";
 import { standingsSlugForMatch } from "../lib/leagues";
 import { localizeTeamName } from "../lib/zh-names";
@@ -121,3 +122,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.8.0 names, hot order, and standings slug");
+process.exit(0);

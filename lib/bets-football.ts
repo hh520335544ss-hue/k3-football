@@ -12,7 +12,8 @@ import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { retainTrustedLive } from "./live-progress";
 import { advanceFootballClock, holdFootballClock } from "./football-clock";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinHours, matchGenderLabels, normalizeTeamName, reserveMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
+import { blankFuturePrematch, futurePrematch, restoreFutureKickoff } from "./live-guard";
 import { mergeMatchEvents, reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -148,7 +149,8 @@ export function mapBetsFootball(row: Json): Match | null {
   if (state === "in" && timeStatus === "2" && num(timer.tm) == null && kickoffMs && Date.now() - kickoffMs > 210 * 60_000) {
     state = hasScore ? "post" : "other";
   }
-  const [homeScore, awayScore] = state === "in" && !hasScore ? [0, 0] : parsedScore;
+  const futurePre = state === "pre" && kickoffMs > Date.now();
+  const [homeScore, awayScore] = futurePre ? [null, null] : state === "in" && !hasScore ? [0, 0] : parsedScore;
   const scores = asRecord(row.scores);
   const half = asRecord(scores["1"]);
   const stats = statsOf(row);
@@ -165,8 +167,8 @@ export function mapBetsFootball(row: Json): Match | null {
   const rawHtHome = num(half.home) ?? (state === "in" && halftime ? homeScore : null);
   const rawHtAway = num(half.away) ?? (state === "in" && halftime ? awayScore : null);
   const halfOk = !((rawHtHome != null && homeScore != null && rawHtHome > homeScore) || (rawHtAway != null && awayScore != null && rawHtAway > awayScore));
-  const htHome = halfOk ? rawHtHome : null;
-  const htAway = halfOk ? rawHtAway : null;
+  const htHome = futurePre ? null : halfOk ? rawHtHome : null;
+  const htAway = futurePre ? null : halfOk ? rawHtAway : null;
   const image = (team: Json) => {
     const imageId = str(team.image_id).trim();
     return imageId && !/^(null|undefined|none|0)$/i.test(imageId) ? `https://assets.b365api.com/images/team/m/${imageId}.png` : "";
@@ -218,7 +220,7 @@ export function mapBetsFootball(row: Json): Match | null {
     penaltyHome: num(asRecord(scores.pen || scores.penalty || scores.pso).home),
     penaltyAway: num(asRecord(scores.pen || scores.penalty || scores.pso).away),
     venue: "",
-    events: asArray(row.events).length ? eventsFromView(row, str(home.id), str(away.id), [str(home.name), str(home.zh_name)], [str(away.name), str(away.zh_name)]) : [],
+    events: futurePre ? [] : asArray(row.events).length ? eventsFromView(row, str(home.id), str(away.id), [str(home.name), str(home.zh_name)], [str(away.name), str(away.zh_name)]) : [],
     stats,
     corners: corners[0] != null && corners[1] != null ? { home: corners[0], away: corners[1] } : null,
     yellowCards: { home: yellow[0] ?? 0, away: yellow[1] ?? 0 },
@@ -227,7 +229,7 @@ export function mapBetsFootball(row: Json): Match | null {
     betsEventId: id,
     hasLiveOdds: Boolean(str(row.bet365_id) || row.odds),
   };
-  return closeZombieMatch(sanitizeHalfScore(mapped));
+  return blankFuturePrematch(closeZombieMatch(sanitizeHalfScore(mapped)));
 }
 
 const COUNTRY_BITS: Array<[RegExp, string]> = [
@@ -572,7 +574,7 @@ function namesClose(a: string, b: string): boolean {
 function namesCloseUncached(a: string, b: string): boolean {
   const squadA = squadSide(a);
   const squadB = squadSide(b);
-  if (squadA.youth !== squadB.youth) return false;
+  if (squadA.youth !== squadB.youth || squadA.women !== squadB.women) return false;
   if (!reserveMarksAgree(a, b)) return false;
   if (clubKindConflict(a, b)) return false;
   if (aliasTeamsMatch(a, b)) return true;
@@ -698,10 +700,34 @@ function pairAlias(match: Match): string {
   return [home, away].sort().join("|");
 }
 
+function fixtureKickoffAgrees(left: Match, right: Match): boolean {
+  const kickA = Date.parse(left.kickoff);
+  const kickB = Date.parse(right.kickoff);
+  if (!Number.isFinite(kickA) || !Number.isFinite(kickB)) return false;
+  return Math.abs(kickA - kickB) <= 30 * 60_000;
+}
+
+function fixtureSquadAgrees(left: Match, right: Match): boolean {
+  if (!genderCompatible(left, right)) return false;
+  if (fixtureYouthKey(left) !== fixtureYouthKey(right)) return false;
+  const straight = squadMarksAgree(left.home.name, right.home.name) && squadMarksAgree(left.away.name, right.away.name);
+  const swapped = squadMarksAgree(left.home.name, right.away.name) && squadMarksAgree(left.away.name, right.home.name);
+  return straight || swapped;
+}
+
+function dropCrossedBindings(matches: Match[]): Match[] {
+  return matches.map((match) => {
+    if (!match.betsEventId) return match;
+    const other = matches.find((item) => item.id !== match.id && (item.betsEventId === match.betsEventId || item.id === `bf-${match.betsEventId}`));
+    if (!other || maybeSameFixture(match, other)) return match;
+    return { ...match, betsEventId: undefined };
+  });
+}
+
 function maybeSameFixture(left: Match, right: Match): boolean {
   if (left.id === right.id) return true;
+  if (!fixtureKickoffAgrees(left, right) || !fixtureSquadAgrees(left, right)) return false;
   if (left.betsEventId && right.betsEventId && left.betsEventId === right.betsEventId) return true;
-  if (left.singaporeDate && right.singaporeDate && left.singaporeDate !== right.singaporeDate && !kickoffWithinHours(left.kickoff, right.kickoff, 6)) return false;
   const leftPair = pairAlias(left);
   const rightPair = pairAlias(right);
   if (leftPair && leftPair === rightPair && genderCompatible(left, right)) return true;
@@ -731,8 +757,14 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     const pair = pairAlias(match);
     const women = fixtureIsWomen(matchGenderLabels(match)) ? "w" : "m";
     let index = indexById.get(match.id);
-    if (index == null && match.betsEventId) index = indexById.get(`bf-${match.betsEventId}`);
-    if (index == null && pair) index = indexByPair.get(`${match.singaporeDate}|${women}|${pair}`);
+    if (index == null && match.betsEventId) {
+      const found = indexById.get(`bf-${match.betsEventId}`);
+      if (found != null && maybeSameFixture(out[found], match)) index = found;
+    }
+    if (index == null && pair) {
+      const found = indexByPair.get(`${match.singaporeDate}|${women}|${pair}`);
+      if (found != null && maybeSameFixture(out[found], match)) index = found;
+    }
     if (index == null) {
       const candidates = new Set<number>();
       for (const side of [sideAlias(match, "home"), sideAlias(match, "away")]) {
@@ -812,7 +844,7 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
   for (const live of inplay) {
     if (live.state !== "in") continue;
     const eventId = live.betsEventId || live.id.replace(/^bf-/, "");
-    const index = next.findIndex((item) => item.id === live.id || item.betsEventId === eventId || maybeSameFixture(item, live));
+    const index = next.findIndex((item) => item.id === live.id || ((item.betsEventId === eventId || maybeSameFixture(item, live)) && maybeSameFixture(item, live)));
     if (index < 0) {
       next.push(settleLiveMatch(live));
       continue;
@@ -1162,11 +1194,7 @@ function genderCompatible(left: Match, right: Match): boolean {
 }
 
 function kickoffMaybeClose(base: Match, bets: Match): boolean {
-  if (base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate) return true;
-  const kickA = Date.parse(base.kickoff);
-  const kickB = Date.parse(bets.kickoff);
-  if (Number.isFinite(kickA) && Number.isFinite(kickB)) return Math.abs(kickA - kickB) <= 6 * 60 * 60_000;
-  return !base.singaporeDate || !bets.singaporeDate || base.singaporeDate === bets.singaporeDate;
+  return fixtureKickoffAgrees(base, bets);
 }
 
 function sameBetsFixture(base: Match, bets: Match): boolean {
@@ -1174,9 +1202,9 @@ function sameBetsFixture(base: Match, bets: Match): boolean {
   if (!genderCompatible(base, bets)) return false;
   const kickA = Date.parse(base.kickoff);
   const kickB = Date.parse(bets.kickoff);
-  const sameDay = Boolean(base.singaporeDate && bets.singaporeDate && base.singaporeDate === bets.singaporeDate);
-  const closeKick = kickoffWithinHours(base.kickoff, bets.kickoff, 6);
-  if (Number.isFinite(kickA) && Number.isFinite(kickB) && !closeKick && !sameDay) return false;
+  const closeKick = kickoffWithinHalfHour(base.kickoff, bets.kickoff, 30);
+  if (!Number.isFinite(kickA) || !Number.isFinite(kickB) || !closeKick) return false;
+  if (!fixtureSquadAgrees(base, bets)) return false;
   if (oneSideCrossSource(base, bets)) return true;
   if (countryCrossSource(base, bets)) return true;
   return sideCloseLoose(base, bets.home.name, bets.away.name)
@@ -1205,7 +1233,7 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       const candidates = country
         ? bets.filter((item) => !used.has(item.id) && fixtureCountryKey(item) === country && countrySidesAgree(match, item))
         : [];
-      if (peers.length === 1 && candidates.length === 1 && crossSourceEvidence(match, candidates[0])) hit = candidates[0];
+      if (peers.length === 1 && candidates.length === 1 && fixtureKickoffAgrees(match, candidates[0]) && fixtureSquadAgrees(match, candidates[0]) && crossSourceEvidence(match, candidates[0])) hit = candidates[0];
     }
     if (!hit) {
       merged.push(match);
@@ -1302,7 +1330,7 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       referenceLine: liveSide.referenceLine || drop.referenceLine,
     };
   }
-  return collapseBetsFixtures(deduped).map(settleLiveMatch).sort((a, b) => {
+  return dropCrossedBindings(collapseBetsFixtures(deduped).map((match) => blankFuturePrematch(settleLiveMatch(match)))).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);
@@ -1678,14 +1706,15 @@ export function overlayMatchedFreeScores(bets: Match[], free: Match[]): Match[] 
   const used = new Set<string>();
   return bets.map((match) => {
     const hit = free.find((item) => !used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item));
-    if (!hit) return match;
+    if (!hit) return blankFuturePrematch(match);
     used.add(hit.id);
     const swapped = fixtureSwapped(match, hit);
     const homeScore = swapped ? hit.away.score : hit.home.score;
     const awayScore = swapped ? hit.home.score : hit.away.score;
     const live = hit.state === "in" && match.state !== "post";
     const finished = hit.state === "post" || match.state === "post";
-    return {
+    const holdPrematch = futurePrematch(match) && !live && !finished;
+    return blankFuturePrematch({
       ...match,
       state: live ? "in" : finished ? "post" : match.state,
       statusText: live ? hit.statusText || match.statusText : finished ? (match.state === "post" ? match.statusText : hit.statusText || match.statusText || "完场") : match.statusText,
@@ -1696,15 +1725,15 @@ export function overlayMatchedFreeScores(bets: Match[], free: Match[]): Match[] 
       period: live ? hit.period || match.period : match.period,
       home: {
         ...match.home,
-        score: homeScore ?? match.home.score,
+        score: holdPrematch ? null : homeScore ?? match.home.score,
         corners: match.home.corners ?? (swapped ? hit.away.corners : hit.home.corners),
       },
       away: {
         ...match.away,
-        score: awayScore ?? match.away.score,
+        score: holdPrematch ? null : awayScore ?? match.away.score,
         corners: match.away.corners ?? (swapped ? hit.home.corners : hit.away.corners),
       },
-    };
+    });
   });
 }
 
@@ -1748,7 +1777,7 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
     if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (date === today && match.state === "in")) merged.set(match.id, match);
   }
   const collapsed = collapseBetsFixtures([...merged.values()]).map(settleLiveMatch);
-  const board = retainTrustedLive(collapsed, previous).sort((a, b) => {
+  const board = retainTrustedLive(collapsed, previous).map((match) => restoreFutureKickoff(blankFuturePrematch(match))).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);
@@ -1802,10 +1831,41 @@ function shouldFetchLineup(row: Json, state: MatchState, kickoff: string): boole
   return state === "pre" && Number.isFinite(kick) && kick - Date.now() <= 2 * 60 * 60_000;
 }
 
+function foldTeamToken(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\bu-?\d{2}\b/g, "")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "")
+    .replace(/(fc|足球俱乐部)$/g, "");
+}
+
+function teamNameHits(label: string, names: string[]): boolean {
+  const needle = foldTeamToken(label);
+  if (needle.length < 2) return false;
+  return names.some((name) => {
+    const other = foldTeamToken(name);
+    if (other.length < 2) return false;
+    return needle === other || needle.includes(other) || other.includes(needle);
+  });
+}
+
+function parenTeamSide(text: string, homeNames: string[], awayNames: string[]): "home" | "away" | "" {
+  const labels = [...text.matchAll(/\(([^)]+)\)/g)].map((hit) => hit[1].trim()).filter(Boolean);
+  for (const label of labels) {
+    if (/^(home|主队)$/i.test(label)) return "home";
+    if (/^(away|客队)$/i.test(label)) return "away";
+    const home = teamNameHits(label, homeNames);
+    const away = teamNameHits(label, awayNames);
+    if (home && !away) return "home";
+    if (away && !home) return "away";
+  }
+  return "";
+}
+
 function eventMentions(text: string, names: string[]): boolean {
   const blob = text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   return names.some((name) => {
-    const needle = name.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "").replace(/(fc|足球俱乐部)$/g, "");
+    const needle = foldTeamToken(name);
     if (needle.length < 2) return false;
     if (blob.includes(needle)) return true;
     if (needle.length >= 4 && blob.includes(needle.slice(0, Math.max(4, needle.length - 2)))) return true;
@@ -1889,19 +1949,21 @@ export function eventsFromView(row: Json, homeId: string, awayId: string, homeNa
     else continue;
     const minuteNum = str(item.time_str || item.minute || text.match(/(\d+(?:\+\d+)?)/)?.[1] || "");
     const teamHint = str(item.team || item.home_away);
+    const parenSide = parenTeamSide(text, homeNames, awayNames);
     const mentionedHome = eventMentions(text, homeNames);
     const mentionedAway = eventMentions(text, awayNames);
     const hintedAway = teamHint === "away" || teamHint === "2" || num(item.team) === 2 || /\(away\)|\[away\]|客队/i.test(text);
     const hintedHome = teamHint === "home" || teamHint === "1" || num(item.team) === 1 || /\(home\)|\[home\]|主队/i.test(text);
-    const side: "home" | "away" | "" = mentionedAway && !mentionedHome
-      ? "away"
-      : mentionedHome && !mentionedAway
-        ? "home"
-        : hintedAway && !hintedHome
-          ? "away"
-          : hintedHome && !hintedAway
-            ? "home"
-            : "";
+    const side: "home" | "away" | "" = parenSide
+      || (mentionedAway && !mentionedHome
+        ? "away"
+        : mentionedHome && !mentionedAway
+          ? "home"
+          : hintedAway && !hintedHome
+            ? "away"
+            : hintedHome && !hintedAway
+              ? "home"
+              : "");
     const away = side === "away";
     const sideKnown = side !== "";
     const parsed = playersFromEventText(text, teamNames);
@@ -1986,7 +2048,7 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
     ? eventsFromView(englishRow, match.home.id, match.away.id, homeNames, awayNames)
     : [];
   let events = mergeMatchEvents(zhEvents, englishEvents, match.home.id, match.away.id);
-  if (!events.length) {
+  if (!events.length && !futurePrematch(match)) {
     const historyEvents = await eventsFromHistory(eventId, token, match.home.id, match.away.id, homeNames, awayNames);
     if (historyEvents.length) events = historyEvents;
   }
@@ -1995,7 +2057,7 @@ export async function loadBetsFootballDetail(id: string, token: string): Promise
     events: events.length ? events : match.events,
   });
   const detail: MatchDetail = {
-    ...reconciled,
+    ...blankFuturePrematch(reconciled),
     commentary: [],
     lineups,
   };

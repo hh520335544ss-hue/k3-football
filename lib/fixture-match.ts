@@ -373,6 +373,20 @@ export function kickoffWithinHours(a: string, b: string, hours = 6): boolean {
   return Math.abs(ta - tb) <= hours * 60 * 60 * 1000;
 }
 
+export function kickoffWithinMinutes(a: string, b: string, minutes = 30): boolean {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
+  return Math.abs(ta - tb) <= minutes * 60_000;
+}
+
+export function squadMarksAgree(left: string, right: string): boolean {
+  if (!reserveMarksAgree(left, right)) return false;
+  if (isWomenLabel(left) !== isWomenLabel(right)) return false;
+  const youth = (value: string) => (value.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
+  return youth(left) === youth(right);
+}
+
 export function fixtureSidesMatch(
   home: string[],
   away: string[],

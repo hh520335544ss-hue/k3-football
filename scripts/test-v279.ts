@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { mergeBetsIntoBoard } from "../lib/bets-football";
 import { advanceFootballClock, holdFootballClock } from "../lib/football-clock";
 import { aliasTeamsMatch } from "../lib/fixture-alias";
@@ -236,6 +237,7 @@ async function main() {
     process.exit(1);
   }
   console.log("ok v2.7.9 live hold, clock, aliases, ghosts, names, and goals");
+  process.exit(0);
 }
 
 void main();

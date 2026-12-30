@@ -1,5 +1,7 @@
 import { aliasTeamsMatch } from "./fixture-alias";
+import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
 import { parseFootballMinute } from "./football-clock";
+import { futurePrematch, restoreFutureKickoff } from "./live-guard";
 import type { Match, MatchState } from "./types";
 
 const LIVE_HOLD_MS = 150 * 60_000;
@@ -18,13 +20,19 @@ export function liveHoldActive(match: Pick<Match, "kickoff" | "state">, now = Da
   return now - kick <= LIVE_HOLD_MS;
 }
 
+function squadSideAgrees(left: Match, right: Match): boolean {
+  const straight = [left.home.name, left.home.nameZh].some((name) => [right.home.name, right.home.nameZh].some((other) => name && other && squadMarksAgree(name, other)))
+    && [left.away.name, left.away.nameZh].some((name) => [right.away.name, right.away.nameZh].some((other) => name && other && squadMarksAgree(name, other)));
+  const swapped = [left.home.name, left.home.nameZh].some((name) => [right.away.name, right.away.nameZh].some((other) => name && other && squadMarksAgree(name, other)))
+    && [left.away.name, left.away.nameZh].some((name) => [right.home.name, right.home.nameZh].some((other) => name && other && squadMarksAgree(name, other)));
+  return straight || swapped;
+}
+
 function sameHeldFixture(left: Match, right: Match): boolean {
   if (left.id && left.id === right.id) return true;
+  if (!kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 30) || !squadSideAgrees(left, right)) return false;
   if (left.betsEventId && (left.betsEventId === right.betsEventId || right.id === `bf-${left.betsEventId}`)) return true;
   if (right.betsEventId && left.id === `bf-${right.betsEventId}`) return true;
-  const kickA = Date.parse(left.kickoff || "");
-  const kickB = Date.parse(right.kickoff || "");
-  if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 20 * 60_000) return false;
   const names = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
   const sideHit = (a: Match, b: Match, side: "home" | "away") => names(a, side).some((name) => names(b, side).some((other) => aliasTeamsMatch(name, other) || name === other));
   return sideHit(left, right, "home") && sideHit(left, right, "away");
@@ -46,7 +54,19 @@ function keptEvents(previous: Match, incoming: Match): Match["events"] {
 }
 
 export function preserveMatchProgress<T extends Match>(previous: T | null | undefined, incoming: T): T {
-  if (!previous) return incoming;
+  if (!previous) return restoreFutureKickoff(incoming);
+  if (previous.id && incoming.id && previous.id !== incoming.id && !sameHeldFixture(previous, incoming)) return restoreFutureKickoff(incoming);
+  if (futurePrematch(incoming)) {
+    return {
+      ...incoming,
+      htHome: null,
+      htAway: null,
+      events: [],
+      home: { ...incoming.home, score: null },
+      away: { ...incoming.away, score: null },
+      betsEventId: incoming.betsEventId || (previous.betsEventId && kickoffWithinMinutes(previous.kickoff || "", incoming.kickoff || "", 30) && squadSideAgrees(previous, incoming) ? previous.betsEventId : undefined),
+    };
+  }
   const exit = isExplicitExit(incoming);
   const keepLive = previous.state === "in" && incoming.state !== "in" && incoming.state !== "post" && !exit && liveHoldActive(previous);
   const keepPost = previous.state === "post" && incoming.state !== "post" && !exit;
@@ -57,7 +77,7 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   };
   const rewindClock = previous.state === "in" && incoming.state === "in" && minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0;
   const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
-  return {
+  return restoreFutureKickoff({
     ...incoming,
     state,
     statusText: keepLive || rewindClock ? (previous.statusText || incoming.statusText) : incoming.statusText,
@@ -80,7 +100,7 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
     },
     events: keptEvents(previous, incoming),
     betsEventId: incoming.betsEventId || previous.betsEventId,
-  };
+  });
 }
 
 export function retainTrustedLive<T extends Match>(next: T[], previous: T[], now = Date.now()): T[] {

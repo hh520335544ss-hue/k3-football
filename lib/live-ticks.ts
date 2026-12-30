@@ -109,6 +109,8 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
   const next = matches.map((match) => {
     const tick = ticks.find((item) => tickMatches(match, item));
     if (!tick || match.state === "other" || match.state === "post") return match;
+    const kick = Date.parse(match.kickoff || "");
+    if (match.state === "pre" && Number.isFinite(kick) && kick > Date.now() && tick.id !== match.id) return match;
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (tick.state === "post" || /完场|FT|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`)) {
       changed = true;

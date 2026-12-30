@@ -2,6 +2,7 @@ import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { eventsFromView, mapBetsFootball } from "./bets-football";
 import { cacheGet } from "./cache";
 import { loadLiveScoreBoard, loadLiveScoreMatchFacts } from "./livescore";
+import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
 import { findMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import type { Match, MatchDetail, MatchEvent } from "./types";
 
@@ -29,7 +30,7 @@ function scoreKey(match: Match): string {
 }
 
 function realGoals(events: MatchEvent[] | undefined): boolean {
-  return (events || []).some((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute) && event.player && !event.unnamed);
+  return (events || []).some((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute));
 }
 
 function needsRealMinutes(match: Match): boolean {
@@ -50,25 +51,35 @@ function namesClose(left: string, right: string): boolean {
   return a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a)));
 }
 
+function squadClose(left: string, right: string): boolean {
+  return Boolean(left && right && squadMarksAgree(left, right) && namesClose(left, right));
+}
+
 function sameFixture(match: Match, item: Match): boolean {
   if (item.id === match.id) return true;
-  if (match.betsEventId && (item.betsEventId === match.betsEventId || item.id === `bf-${match.betsEventId}`)) return true;
+  if (!kickoffWithinMinutes(match.kickoff || "", item.kickoff || "", 30)) return false;
+  if (match.betsEventId && (item.betsEventId === match.betsEventId || item.id === `bf-${match.betsEventId}`)) {
+    const homeHit = [match.home.name, match.home.nameZh].some((name) => [item.home.name, item.home.nameZh].some((other) => squadClose(name, other)));
+    const awayHit = [match.away.name, match.away.nameZh].some((name) => [item.away.name, item.away.nameZh].some((other) => squadClose(name, other)));
+    return homeHit && awayHit;
+  }
   const home = [match.home.name, match.home.nameZh];
   const away = [match.away.name, match.away.nameZh];
-  return home.some((name) => [item.home.name, item.home.nameZh].some((other) => namesClose(name, other)))
-    && away.some((name) => [item.away.name, item.away.nameZh].some((other) => namesClose(name, other)));
+  return home.some((name) => [item.home.name, item.home.nameZh].some((other) => squadClose(name, other)))
+    && away.some((name) => [item.away.name, item.away.nameZh].some((other) => squadClose(name, other)));
 }
 
 function rememberEvents(match: Match, events: MatchEvent[], source?: Match | null): void {
   if (!realGoals(events)) return;
+  if (source && source.id !== match.id && !sameFixture(match, source)) return;
   rememberMatchSnapshots([{
     ...match,
     state: source?.state && source.state !== "pre" ? source.state : match.state,
     statusText: source?.state === "in" || source?.state === "post" ? (source.statusText || match.statusText) : match.statusText,
     minute: source?.minute || match.minute,
-    home: { ...match.home, score: source?.home.score ?? match.home.score },
-    away: { ...match.away, score: source?.away.score ?? match.away.score },
-    events,
+    home: { ...match.home, score: match.state === "pre" ? null : source?.home.score ?? match.home.score },
+    away: { ...match.away, score: match.state === "pre" ? null : source?.away.score ?? match.away.score },
+    events: match.state === "pre" ? [] : events,
   }]);
 }
 
@@ -102,7 +113,7 @@ async function syncFromBetsView(match: Match, token: string): Promise<boolean> {
     rememberEvents(match, cached.events, cached);
     return true;
   }
-  if (betsCoolingDown() || !betsBudgetAllows("detail")) return false;
+  if (betsCoolingDown() || !betsBudgetAllows("detail") || !betsBudgetAllows("corner")) return false;
   const payload = await fetchBetsApi(`/v1/event/view?event_id=${encodeURIComponent(eventId)}`, token);
   const row = asRecord(asArray(payload.results)[0] || payload.results);
   const mapped = mapBetsFootball(row);

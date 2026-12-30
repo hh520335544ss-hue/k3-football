@@ -3,7 +3,7 @@ import { canonicalLeagueLabel } from "./league-labels";
 import { colorForLeague } from "./leagues";
 import { getLiveFast, peekLiveFast, peekLiveMatches } from "./live-fast";
 import { freshLiveTicks } from "./live-fresh";
-import { closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
+import { blankFuturePrematch, closeDroppedLiveMatches, guardFootballBoard } from "./live-guard";
 import { applyLiveTicks, tickMatches } from "./live-ticks";
 import { formatSingaporeDate, formatSingaporeTime, singaporeDateOf } from "./time";
 import type { LiveTick, Match, ScoreboardPayload } from "./types";
@@ -115,6 +115,7 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
   if (changed && (matches.length !== payload.matches.length || liveBoardSignature(matches) !== before || missing.length > 0)) {
     matches = guardFootballBoard(collapseBetsFixtures(matches), date);
   }
+  matches = matches.map((match) => blankFuturePrematch(match));
   return {
     ...payload,
     matches,

@@ -1,3 +1,4 @@
+import "./offline-fetch";
 import { canonicalLeagueLabel } from "../lib/league-labels";
 import { isHotMatch } from "../lib/heat";
 import { progressCaption, progressMarks, progressNow } from "../lib/match-progress";
@@ -133,3 +134,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("ok v2.8.1 names, thai cup, and match progress");
+process.exit(0);

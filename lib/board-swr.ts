@@ -7,6 +7,7 @@ import { rememberMatchSnapshots } from "./match-snapshot";
 import { rememberMatchIds } from "./paid-access";
 import type { Match, ScoreboardPayload } from "./types";
 import { retainTrustedLive } from "./live-progress";
+import { blankFuturePrematch, restoreFutureKickoff } from "./live-guard";
 import { attachBoardGoals } from "./goal-fallback";
 import { peekMatchSnapshot } from "./match-snapshot";
 
@@ -88,7 +89,7 @@ function remember(key: string, value: ScoreboardPayload): void {
     ? retainTrustedLive(value.matches, previous.value.matches)
     : value.matches;
   const retained = retainedBase?.length
-    ? attachBoardGoals(retainedBase, retainedBase.map((match) => peekMatchSnapshot(match.id)))
+    ? attachBoardGoals(retainedBase, retainedBase.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match)))
     : retainedBase;
   const stamped = value.matches?.length
     ? { ...value, matches: retained, liveCount: retained.filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }
@@ -152,9 +153,11 @@ function hydrateDisk(): void {
       const current = store.get(key);
       if (current?.value?.matches?.length) continue;
       if (current?.value?.fetchedAt && stampAgeMs(current.value.fetchedAt) <= stampAgeMs(value.fetchedAt)) continue;
-      store.set(key, { value, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
-      rememberMatchIds(value.matches);
-      rememberMatchSnapshots(value.matches);
+      const matches = value.matches.map((match) => restoreFutureKickoff(blankFuturePrematch(match)));
+      const cleaned = { ...value, matches, liveCount: matches.filter((match) => match.state === "in").length };
+      store.set(key, { value: cleaned, freshUntil: 0, staleUntil: 0, inflight: current?.inflight, inflightAt: current?.inflightAt });
+      rememberMatchIds(matches);
+      rememberMatchSnapshots(matches);
     }
     const spent = Date.now() - started;
     if (spent >= 20) console.info(`[matches] disk-hydrate ${spent}ms slots=${rows.length}`);
