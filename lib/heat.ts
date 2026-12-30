@@ -1,5 +1,5 @@
 import { shortLeagueTag } from "./leagues";
-import { formatSingaporeDate, formatSingaporeWeekday, inFootballMatchday } from "./time";
+import { formatSingaporeDate, formatSingaporeWeekday, inFootballMatchday, shiftSingaporeDate } from "./time";
 import type { Match } from "./types";
 
 export type HeatTier = 1 | 2 | 3;
@@ -126,7 +126,8 @@ export type InstantSection = "star" | "focus" | "schedule";
 
 export function instantSection(match: Match, stars: string[], pinStars: boolean): InstantSection {
   if (pinStars && stars.includes(match.id)) return "star";
-  if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) return "focus";
+  if (match.state === "in") return "focus";
+  if (isHotMatch(match) && (match.state === "pre" || match.state === "post")) return "focus";
   return "schedule";
 }
 
@@ -147,45 +148,91 @@ function liveThenKickoff(a: Match, b: Match): number {
   return Number(b.state === "in") - Number(a.state === "in") || byKickoff(a, b);
 }
 
-/** 即时列表：关注置顶、今日焦点、再按开赛时间排列其余场次。 */
+function liveRank(match: Match): number {
+  if (match.state !== "in") return 1;
+  return isHotMatch(match) ? 0 : 1;
+}
+
+function upcomingHotRank(match: Match, today = formatSingaporeDate()): number {
+  if (!isHotMatch(match) || match.state !== "pre") return 2;
+  return onTodaySlate(match, today) ? 0 : 1;
+}
+
+/** 首页信息流：滚球优先，今日热门未开赛紧随其后，完场热门排在未开赛之后。 */
+export function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
+  const today = formatSingaporeDate();
+  const rank = (match: Match) => {
+    if (match.state === "in") return isHotMatch(match) ? 0 : 1;
+    if (isHotMatch(match) && match.state === "pre" && onTodaySlate(match, today)) return 2;
+    if (isHotMatch(match) && match.state === "pre") return 3;
+    if (isHotMatch(match) && match.state === "post" && onTodaySlate(match, today)) return 4;
+    if (isHotMatch(match) && match.state === "post") return 5;
+    return 6;
+  };
+  const rankA = rank(a);
+  const rankB = rank(b);
+  if (rankA !== rankB) return rankA - rankB;
+  if (rankA <= 5) {
+    if (!footballChannel) {
+      const todayA = a.singaporeDate === today ? 0 : 1;
+      const todayB = b.singaporeDate === today ? 0 : 1;
+      if (todayA !== todayB) return todayA - todayB;
+    }
+    const heat = heatScore(b) - heatScore(a);
+    if (heat) return heat;
+    return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
+  }
+  const day = Number(onTodaySlate(b, today)) - Number(onTodaySlate(a, today));
+  return day || (footballChannel ? compareInstant(a, b) : compareHotFirst(a, b));
+}
+
+/** 即时列表：关注置顶、滚球、今日热门未开赛，再按开赛时间排列其余场次。 */
 export function arrangeInstantList(list: Match[], stars: string[], pinStars: boolean): Match[] {
   const starredIds = new Set(pinStars ? stars : []);
   const starred: Match[] = [];
-  const focus: Match[] = [];
+  const live: Match[] = [];
+  const upcomingHot: Match[] = [];
   const rest: Match[] = [];
   for (const match of list) {
     if (starredIds.has(match.id)) starred.push(match);
-    else if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) focus.push(match);
+    else if (match.state === "in") live.push(match);
+    else if (isHotMatch(match) && match.state === "pre") upcomingHot.push(match);
     else rest.push(match);
   }
   starred.sort(liveThenKickoff);
   const today = formatSingaporeDate();
-  focus.sort((a, b) => slateRank(a, today) - slateRank(b, today) || Number(b.state === "in") - Number(a.state === "in") || heatScore(b) - heatScore(a) || stateRank(a) - stateRank(b) || liveThenKickoff(a, b));
-  rest.sort(byKickoff);
-  return [...starred, ...focus, ...rest];
+  live.sort((a, b) => liveRank(a) - liveRank(b) || byKickoff(a, b));
+  upcomingHot.sort((a, b) => upcomingHotRank(a, today) - upcomingHotRank(b, today) || heatScore(b) - heatScore(a) || byKickoff(a, b));
+  rest.sort((a, b) => {
+    const hotPost = Number(isHotMatch(b) && b.state === "post") - Number(isHotMatch(a) && a.state === "post");
+    if (hotPost) return hotPost;
+    return byKickoff(a, b);
+  });
+  return [...starred, ...live, ...upcomingHot, ...rest];
 }
 
-/** 即时：热门置顶，然后进行中，再按开球时间列出全部未开，完场放在最后。 */
+/** 即时：滚球优先，然后今日热门未开赛，再按开球时间列出其余场次。 */
 export function compareInstant(a: Match, b: Match): number {
+  const today = formatSingaporeDate();
   const bucket = (match: Match) => {
-    if (isHotMatch(match) && (match.state === "in" || match.state === "pre" || match.state === "post")) return 0;
-    if (match.state === "in") return 1;
-    if (match.state === "pre") return 2;
-    if (match.state === "post") return 3;
-    return 4;
+    if (match.state === "in") return 0;
+    if (isHotMatch(match) && match.state === "pre") return 1;
+    if (isHotMatch(match) && match.state === "post") return 2;
+    if (match.state === "pre") return 3;
+    if (match.state === "post") return 4;
+    return 5;
   };
   const group = bucket(a) - bucket(b);
   if (group) return group;
   if (bucket(a) === 0) {
-    const today = formatSingaporeDate();
-    const slate = slateRank(a, today) - slateRank(b, today);
-    if (slate) return slate;
-    const live = Number(b.state === "in") - Number(a.state === "in");
+    const live = liveRank(a) - liveRank(b);
     if (live) return live;
+  }
+  if (bucket(a) === 1) {
+    const slate = upcomingHotRank(a, today) - upcomingHotRank(b, today);
+    if (slate) return slate;
     const heat = heatScore(b) - heatScore(a);
     if (heat) return heat;
-    const state = stateRank(a) - stateRank(b);
-    if (state) return state;
   }
   return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
 }
@@ -227,13 +274,19 @@ export function pickFeaturedMatch(matches: Match[]): Match | null {
   })[0];
 }
 
+function hotLabelDate(match: Match): string {
+  if (match.kickoffTime && match.kickoffTime < "11:00" && match.singaporeDate) return shiftSingaporeDate(match.singaporeDate, -1);
+  return match.singaporeDate;
+}
+
 export function dailyHotLabels(matches: Match[]): Map<string, string> {
   const byDate = new Map<string, Match[]>();
   for (const match of matches) {
     if (!isHotMatch(match) || !match.singaporeDate) continue;
-    const list = byDate.get(match.singaporeDate) || [];
+    const date = hotLabelDate(match);
+    const list = byDate.get(date) || [];
     list.push(match);
-    byDate.set(match.singaporeDate, list);
+    byDate.set(date, list);
   }
   const labels = new Map<string, string>();
   for (const [date, list] of byDate) {

@@ -75,6 +75,19 @@ export function leagueBySlug(slug: string): LeagueMeta | undefined {
   return BY_SLUG.get(slug);
 }
 
+/** 详情积分榜只用已收录的联赛 slug。青年赛、友谊赛没有可靠积分榜时返回空。 */
+export function standingsSlugForMatch(match: { leagueSlug?: string; leagueId?: string; leagueNameZh?: string; leagueName?: string }): string {
+  const blob = `${match.leagueNameZh || ""} ${match.leagueName || ""}`;
+  if (/U-?\d{2}|青年|预备|后备|友谊|friendly/i.test(blob)) return "";
+  if (match.leagueSlug && BY_SLUG.has(match.leagueSlug)) return match.leagueSlug;
+  const byId = match.leagueId ? BY_ID.get(match.leagueId) : undefined;
+  if (byId?.slug) return byId.slug;
+  const zh = (match.leagueNameZh || "").trim();
+  if (!zh) return "";
+  const hit = LEAGUES.find((league) => league.nameZh === zh);
+  return hit?.slug || "";
+}
+
 export function listLeagues(): LeagueMeta[] {
   const seen = new Set<string>();
   return LEAGUES.filter((league) => {

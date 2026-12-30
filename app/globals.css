@@ -5415,3 +5415,32 @@ html[data-theme="light"] .goal-net-mesh { stroke: rgba(51, 65, 85, 0.72); }
   background: #ef4444;
   display: inline-block;
 }
+.standings-panel { padding: 10px 8px 16px; }
+.standings-panel h3 { margin: 0 0 8px; font-size: 15px; }
+.standings-table { display: grid; gap: 4px; }
+.standings-table-head,
+.standings-table-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 52px 52px 72px;
+  gap: 4px;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.standings-table-head { color: var(--muted); }
+.standings-table-row { border-radius: 8px; background: var(--strip); }
+.standings-table-row b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.standings-table-row em { font-style: normal; letter-spacing: 0.04em; }
+.standings-table-row.is-side {
+  background: color-mix(in srgb, var(--gold) 22%, var(--strip));
+  box-shadow: inset 3px 0 0 var(--gold);
+}
+.standings-table-head span:nth-child(n+3),
+.standings-table-row span:nth-child(n+3),
+.standings-table-row em { text-align: right; }

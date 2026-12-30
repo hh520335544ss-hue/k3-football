@@ -18,6 +18,7 @@ import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
 import { formatLineNumber, formatOdds } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
+import { StandingsPanel } from "@/components/StandingsPanel";
 import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
@@ -58,7 +59,7 @@ function saveWatchBarCollapsed(on: boolean): void {
   window.localStorage.setItem(WATCH_BAR_KEY, on ? "1" : "0");
 }
 
-type DetailTab = "live" | "intel" | "analysis" | "odds" | "chat" | "model" | "alerts";
+type DetailTab = "live" | "intel" | "analysis" | "table" | "odds" | "chat" | "model" | "alerts";
 type LivePill = "events" | "now" | "text" | "lineup" | "stats";
 
 
@@ -375,6 +376,7 @@ export function MatchDetailView({
           ["live", "直播"],
           ["intel", "情报"],
           ["analysis", "分析"],
+          ["table", "积分榜"],
           ["odds", "指数"],
           ["chat", "聊球"],
           ["model", "数据模型"],
@@ -410,6 +412,7 @@ export function MatchDetailView({
 
       {tab === "intel" && <IntelPanel match={detail} />}
       {tab === "analysis" && <AnalysisPanel match={match} analysis={detail.analysis} pending={Boolean(detail.analysisPending)} />}
+      {tab === "table" && <StandingsPanel match={match} />}
       {tab === "odds" && (
         <>
           <OddsBoard match={match} crown={crown} oddsFormat={oddsFormat} oddsBook={oddsBook} betsToken={betsToken} onBookChange={onBookChange} onSaveCrown={onSaveCrown} onLog={onLog} />

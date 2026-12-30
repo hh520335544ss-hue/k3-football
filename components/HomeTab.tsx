@@ -1,7 +1,7 @@
 "use client";
 
 import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
-import { compareHotFirst, compareInstant, dailyHotLabels, heatScore, isHotMatch, onTodaySlate, pinStarredFirst } from "@/lib/heat";
+import { compareHomeFeed, dailyHotLabels, isHotMatch, pinStarredFirst } from "@/lib/heat";
 import { isPendingFixture } from "@/lib/live-guard";
 import { listMarketText } from "@/components/OddsBoard";
 import { shortLeagueTag } from "@/lib/leagues";
@@ -22,36 +22,6 @@ function pickHomeFeatured(matches: Match[], footballChannel: boolean): Match | n
   const todayUpcoming = matches.filter((match) => isHotMatch(match) && match.singaporeDate === today && (match.state === "in" || match.state === "pre"));
   if (todayUpcoming.length) return pickFeaturedMatch(todayUpcoming);
   return pickFeaturedMatch(matches);
-}
-
-function compareHomeFeed(a: Match, b: Match, footballChannel: boolean): number {
-  const today = formatSingaporeDate();
-  const rank = (match: Match) => {
-    const hot = isHotMatch(match);
-    const slate = onTodaySlate(match, today);
-    if (hot && slate && match.state === "in") return 0;
-    if (hot && slate && (match.state === "pre" || match.state === "post")) return 1;
-    if (hot && match.state === "in") return 2;
-    if (hot && match.state === "pre") return 3;
-    if (hot && match.state === "post") return 4;
-    if (match.state === "in") return 5;
-    return 6;
-  };
-  const rankA = rank(a);
-  const rankB = rank(b);
-  if (rankA !== rankB) return rankA - rankB;
-  if (rankA <= 4) {
-    if (!footballChannel) {
-      const todayA = a.singaporeDate === today ? 0 : 1;
-      const todayB = b.singaporeDate === today ? 0 : 1;
-      if (todayA !== todayB) return todayA - todayB;
-    }
-    const heat = heatScore(b) - heatScore(a);
-    if (heat) return heat;
-    return a.kickoff.localeCompare(b.kickoff) || a.id.localeCompare(b.id);
-  }
-  const day = Number(onTodaySlate(b, today)) - Number(onTodaySlate(a, today));
-  return day || (footballChannel ? compareInstant(a, b) : compareHotFirst(a, b));
 }
 
 type FeedTab = "football" | "live" | "focus" | "over" | "btts";
