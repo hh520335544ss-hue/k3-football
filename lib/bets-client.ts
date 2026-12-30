@@ -23,8 +23,8 @@ const KIND_RANK: Record<BetsKind, number> = {
   list: 1,
   detail: 2,
   history: 2,
-  corner: 3,
-  odds: 4,
+  corner: 4,
+  odds: 3,
   other: 4,
 };
 

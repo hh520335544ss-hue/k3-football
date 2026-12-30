@@ -13,7 +13,7 @@ import { retainTrustedLive } from "./live-progress";
 import { advanceFootballClock, holdFootballClock } from "./football-clock";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
 import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
-import { blankFuturePrematch, futurePrematch, restoreFutureKickoff } from "./live-guard";
+import { blankFuturePrematch, futurePrematch, holdPrematureLive, restoreFutureKickoff } from "./live-guard";
 import { mergeMatchEvents, reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
 
@@ -148,6 +148,9 @@ export function mapBetsFootball(row: Json): Match | null {
   if (!stopText && state === "other" && kickoffMs && kickoffMs > Date.now()) state = "pre";
   if (state === "in" && timeStatus === "2" && num(timer.tm) == null && kickoffMs && Date.now() - kickoffMs > 210 * 60_000) {
     state = hasScore ? "post" : "other";
+  }
+  if (state === "in" && kickoffMs && Date.now() < kickoffMs - 60_000 && !((parsedScore[0] ?? 0) + (parsedScore[1] ?? 0) > 0)) {
+    state = "pre";
   }
   const futurePre = state === "pre" && kickoffMs > Date.now();
   const [homeScore, awayScore] = futurePre ? [null, null] : state === "in" && !hasScore ? [0, 0] : parsedScore;
@@ -823,6 +826,7 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
 }
 
 export function settleLiveMatch(match: Match): Match {
+  match = holdPrematureLive(match);
   if (match.state !== "in") return match;
   match = advanceFootballClock(holdFootballClock(match));
   const halftime = match.minute === "HT" || match.minute === "中场" || match.statusText === "中场" || match.statusText === "HT";
@@ -851,6 +855,8 @@ export function ensureInplayMatches(board: Match[], inplay: Match[]): Match[] {
     }
     const current = next[index];
     if (current.state === "post") continue;
+    const heldLive = holdPrematureLive({ ...live, kickoff: live.kickoff || current.kickoff, events: live.events?.length ? live.events : current.events });
+    if (heldLive.state !== "in") continue;
     const keepLiveScore = current.id.startsWith("ls-");
     next[index] = settleLiveMatch({
       ...current,

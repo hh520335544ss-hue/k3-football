@@ -47,6 +47,33 @@ export function demoteFutureLive<T extends Match>(match: T, now = Date.now()): T
   return { ...match, state: "pre", statusText: "未开", minute: "", timerRunning: false, clockSeconds: null };
 }
 
+export function prematureLive<T extends Pick<Match, "state" | "kickoff" | "home" | "away" | "events">>(match: T, now = Date.now()): boolean {
+  if (match.state !== "in") return false;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick) || now >= kick - 60_000) return false;
+  const scored = (match.home.score ?? 0) + (match.away.score ?? 0) > 0;
+  const hasEvent = (match.events || []).some((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal" || Boolean(event.minute));
+  return !scored && !hasEvent;
+}
+
+export function holdPrematureLive<T extends Match>(match: T, now = Date.now()): T {
+  if (!prematureLive(match, now)) return match;
+  return {
+    ...match,
+    state: "pre",
+    statusText: "未开",
+    minute: "",
+    timerRunning: false,
+    clockSeconds: null,
+    clockSyncedAt: null,
+    period: 0,
+    htHome: null,
+    htAway: null,
+    home: { ...match.home, score: null },
+    away: { ...match.away, score: null },
+  };
+}
+
 export function finishWindowReached(match: Pick<Match, "kickoff" | "minute" | "statusText" | "period">, now = Date.now()): boolean {
   const kick = Date.parse(match.kickoff || "");
   const age = Number.isFinite(kick) ? now - kick : 0;
@@ -219,7 +246,7 @@ export function blankFuturePrematch<T extends Match>(match: T, now = Date.now())
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = blankFuturePrematch(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now()));
+    const guarded = blankFuturePrematch(holdPrematureLive(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now())));
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;

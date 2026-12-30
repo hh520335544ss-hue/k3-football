@@ -125,6 +125,63 @@ export function dropApproxGoalDuplicates(events: MatchEvent[] | undefined): Matc
   return kept;
 }
 
+function genericGoal(event: MatchEvent): boolean {
+  const player = (event.player || "").trim();
+  return Boolean(event.unnamed) || /^(主队|客队|双方)进球$/.test(player) || /^(点球|头球|乌龙)$/.test(player) || isFillerGoal(event);
+}
+
+function playerKey(event: MatchEvent): string {
+  return (event.player || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+}
+
+function sameGoalSide(match: Match, left: MatchEvent, right: MatchEvent): boolean {
+  if (left.teamId && right.teamId && left.teamId === right.teamId) return true;
+  const leftSide = creditedSide(match, left);
+  const rightSide = creditedSide(match, right);
+  return Boolean(leftSide && rightSide && leftSide === rightSide);
+}
+
+function foreignTeam(match: Match, event: MatchEvent): boolean {
+  return Boolean(event.teamId) && event.teamId !== match.home.id && event.teamId !== match.away.id;
+}
+
+function sameRecordedGoal(match: Match, left: MatchEvent, right: MatchEvent): boolean {
+  const gap = Math.abs(minuteValue(left.minute) - minuteValue(right.minute));
+  if (!Number.isFinite(gap) || gap > 2) return false;
+  const leftKey = playerKey(left);
+  const rightKey = playerKey(right);
+  if (leftKey && leftKey === rightKey && !genericGoal(left) && !genericGoal(right)) return true;
+  if (sameGoalSide(match, left, right) && (genericGoal(left) || genericGoal(right))) return true;
+  if ((foreignTeam(match, left) || foreignTeam(match, right) || genericGoal(left) || genericGoal(right)) && gap <= 2) return true;
+  return false;
+}
+
+function preferGoal(left: MatchEvent, right: MatchEvent): MatchEvent {
+  const leftApprox = /^约/.test(left.minute || "");
+  const rightApprox = /^约/.test(right.minute || "");
+  if (leftApprox !== rightApprox) return leftApprox ? right : left;
+  if (genericGoal(left) !== genericGoal(right)) return genericGoal(left) ? right : left;
+  return left;
+}
+
+export function dedupeRecordedGoals(match: Match): MatchEvent[] {
+  const events = [...(match.events || [])];
+  const drop = new Set<MatchEvent>();
+  const goals = scoringEvents(events);
+  for (let i = 0; i < goals.length; i += 1) {
+    const left = goals[i];
+    if (drop.has(left)) continue;
+    for (let j = i + 1; j < goals.length; j += 1) {
+      const right = goals[j];
+      if (drop.has(right) || !sameRecordedGoal(match, left, right)) continue;
+      const kept = preferGoal(left, right);
+      drop.add(kept === left ? right : left);
+      if (kept !== left) break;
+    }
+  }
+  return drop.size ? events.filter((event) => !drop.has(event)) : events;
+}
+
 function trimGoalsToScore(match: Match): MatchEvent[] {
   const home = match.home.score ?? 0;
   const away = match.away.score ?? 0;
@@ -133,7 +190,6 @@ function trimGoalsToScore(match: Match): MatchEvent[] {
   const fillers = scoringEvents(match.events).filter(isFillerGoal);
   const keepFillers = Math.max(0, total - real.length);
   const keptFillers = fillers.slice(0, keepFillers);
-  const keptScoring = new Set([...real, ...keptFillers]);
   const kept: MatchEvent[] = [];
   const seen = { home: 0, away: 0 };
   for (const event of match.events || []) {
@@ -142,15 +198,15 @@ function trimGoalsToScore(match: Match): MatchEvent[] {
       kept.push(event);
       continue;
     }
-    if (!keptScoring.has(event) && !(real.includes(event) || keptFillers.includes(event))) continue;
     if (isFillerGoal(event) && !keptFillers.includes(event)) continue;
-    if (!isFillerGoal(event) && real.length > total) {
-      const side = creditedSide(match, event);
-      if (side === "home" || side === "away") {
-        const limit = side === "home" ? home : away;
-        if (seen[side] >= limit) continue;
-        seen[side] += 1;
-      }
+    if (!isFillerGoal(event) && !real.includes(event)) continue;
+    const side = creditedSide(match, event);
+    if (side === "home" || side === "away") {
+      const limit = side === "home" ? home : away;
+      if (seen[side] >= limit) continue;
+      seen[side] += 1;
+    } else if (seen.home + seen.away >= total) {
+      continue;
     }
     kept.push(event);
   }
@@ -196,7 +252,7 @@ function withCommentary<T extends Match>(match: T, previous: T): T {
 
 export function ensureGoalEvents<T extends Match>(match: T): T {
   if (match.state === "pre") return match;
-  const deduped = dropApproxGoalDuplicates(match.events);
+  const deduped = dedupeRecordedGoals({ ...match, events: dropApproxGoalDuplicates(match.events) });
   if (deduped.length !== (match.events || []).length || deduped.some((event, index) => event !== match.events[index])) {
     match = { ...match, events: deduped };
   }

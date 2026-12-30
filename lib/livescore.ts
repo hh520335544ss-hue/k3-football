@@ -8,6 +8,7 @@ import { localizeEventLines } from "./event-zh";
 import { playerDisplayName } from "./player-zh";
 import { normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
+import { holdPrematureLive } from "./live-guard";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
 import type { Match, MatchDetail, MatchEvent, MatchState, MatchStats, PeriodScore, SportId, TeamSide } from "./types";
 
@@ -792,7 +793,7 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
   const liveMinute = liveMinuteNumber(eps) + Number((String(eps).match(/\+(\d+)/) || [])[1] || 0);
   const zh = leagueNameZh(country, league, sport);
   const leagueId = `ls:${country}:${league}`;
-  return {
+  return holdPrematureLive({
     id: sport === "basketball" ? `lsb-${eid}` : sport === "tennis" ? `lst-${eid}` : `ls-${eid}`,
     sport,
     leagueId,
@@ -830,7 +831,7 @@ function mapEvent(stage: Json, event: Json, sport: SportId, kickoffMode: "list" 
     compId: str(stage.CompId) || undefined,
     stageCcd: str(stage.Ccd) || undefined,
     stageScd: str(stage.Scd) || undefined,
-  };
+  });
 }
 
 function flattenStages(payload: Json, sport: SportId): Match[] {

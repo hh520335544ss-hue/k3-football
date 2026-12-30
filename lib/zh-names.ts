@@ -1009,7 +1009,7 @@ function tidyChinese(value: string): string {
     .replace(/\s+/g, " ")
     .trim();
   if (!/[\u4e00-\u9fff]/.test(next)) {
-    return next.replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2");
+    return value.replace(/\s+/g, " ").trim().replace(/([A-Za-z0-9])(U\d{2})\b/gi, "$1 $2");
   }
   return next
     .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
@@ -1122,9 +1122,6 @@ function garbledTeamSound(english: string, sounded: string): boolean {
   const han = (bare.match(/[\u4e00-\u9fff]/g) || []).length;
   if (acronym && han >= 4) return true;
   if (han >= 12) return true;
-  const turkishOrArabic = /gucu|gücü|spor\b|cekmece|bulvar|erokspor|kecioren|baghdad|amman|zawra|ordon|qanater|obour|saqer|baqa|maleyeit|amanat|jazeera|tziona/i.test(english)
-    || /^(al|el)[\s'-]/i.test(english.trim());
-  if (turkishOrArabic && han >= 6) return true;
   const leftover = bare.match(/[A-Za-z]{3,}/g) || [];
   if (han > 0 && leftover.some((token) => !clubAcronym(token))) return true;
   return false;
@@ -1186,7 +1183,9 @@ function bareChinese(value: string): string {
 function unreliableChinese(source: string, english: string): boolean {
   if (!source) return false;
   if ((source.replace(/女足|U\d{2}|II队|B队/g, "").match(/[\u4e00-\u9fff]/g) || []).length === 1) return true;
-  if (/\d/.test(source) && /\d/.test(english) && /[\u4e00-\u9fff]/.test(source)) return true;
+  const sourceDigits = source.replace(/U-?(1[5-9]|2[0-3])/gi, "").replace(/\b(?:19|20)\d{2}\b/g, "");
+  const englishDigits = english.replace(/U-?(1[5-9]|2[0-3])/gi, "").replace(/\b(?:19|20)\d{2}\b/g, "");
+  if (/\d/.test(sourceDigits) && /\d/.test(englishDigits) && /[\u4e00-\u9fff]/.test(source)) return true;
   if (/homosha\s*shen[gk]a/i.test(english) || source.replace(/\s/g, "") === "霍莫沙申加") return true;
   if (/布队/.test(source) && /\bB\b/i.test(english)) return true;
   if (/^尔/.test(source.replace(/女足|U\d{2}/g, ""))) return true;
@@ -1288,6 +1287,14 @@ export function isEnglandPremier(blob: string): boolean {
   return /england|english|英格兰|\bcc:en\b|\bcc:gb\b/i.test(blob);
 }
 
+function keepLatinClubName(shown: string, english: string): string {
+  const original = (english || "").replace(/\s+/g, " ").trim();
+  if (!original || /[\u4e00-\u9fff]/.test(shown)) return shown;
+  const bare = shown.replace(/\s+/g, " ").trim();
+  if (!bare || bare.length <= 2 || (/\bFC\b/i.test(original) && !/\bFC\b/i.test(bare))) return original;
+  return bare;
+}
+
 function compactClubMarks(name: string): string {
   return name
     .replace(/([A-Za-z0-9])\s+女足/g, "$1女足")
@@ -1324,8 +1331,8 @@ export function localizeMatchNames<T extends { leagueName: string; leagueNameZh:
   const named = {
     ...match,
     leagueNameZh: womenLeague,
-    home: { ...match.home, nameZh: dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name))) },
-    away: { ...match.away, nameZh: dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name))) },
+    home: { ...match.home, nameZh: keepLatinClubName(dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((homeZh || match.home.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(homeZh || match.home.nameZh))), match.home.name))), match.home.name) },
+    away: { ...match.away, nameZh: keepLatinClubName(dedupeSquadSuffixes(compactClubMarks(keepRequestedClubSuffix(stripClubSuffix(toSimplifiedZh(teamNameZh(tidyChinese((awayZh || match.away.nameZh).replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1"))) || tidyChinese(awayZh || match.away.nameZh))), match.away.name))), match.away.name) },
   };
   if (!named.analysis) return named;
   return { ...named, analysis: alignAnalysisNames(named) };

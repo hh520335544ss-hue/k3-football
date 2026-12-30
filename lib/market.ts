@@ -7,6 +7,7 @@ import { isHotMatch } from "./heat";
 import { leagueById } from "./leagues";
 import { patchBoardMarkets } from "./board-swr";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
+import { readStoredBook, rememberStoredBook } from "./market-store";
 import { normalizeMarketBook } from "./quote-price";
 import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
 
@@ -970,6 +971,11 @@ function cachedListBook(eventId: string, token: string, live: boolean): MarketBo
     const legacy = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c6:${eventId}:${token.slice(-4)}`);
     if (legacy) return legacy.book;
   }
+  const stored = readStoredBook(eventId);
+  if (stored) {
+    cacheSet(listOddsCacheKey(eventId, token, live), { book: stored }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
+    return stored;
+  }
   return undefined;
 }
 
@@ -996,11 +1002,8 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
       cornerLive: book.cornerLive || previous?.cornerLive || null,
       cornerKind: book.cornerKind || previous?.cornerKind,
     }, eventId, token) : null;
-    if (merged && !merged.cornerOpen && !merged.cornerLive && betsBudgetAllows("corner")) {
-      const lookup = await lookupCornerQuotes(merged, eventId, "bet365", token, "football");
-      if (lookup.status === "hit") merged = lookup.book;
-    }
     if (merged) rememberCornerQuote(eventId, token, live, merged);
+    if (merged) rememberStoredBook(eventId, merged);
     const ttl = merged ? (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS) : (live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_MISS_TTL_MS);
     cacheSet(cacheKey, { book: merged }, ttl);
     return merged;
@@ -1097,14 +1100,14 @@ function rememberCornerBook(eventId: string, token: string, live: boolean, book:
   const cached = cacheGet<{ book: MarketBook | null }>(cacheKey) || cacheGetStale<{ book: MarketBook | null }>(cacheKey);
   const base = cached?.book && bookHasPrice(cached.book) ? cached.book : bookHasPrice(book) ? book : null;
   if (!base) return;
-  cacheSet(cacheKey, {
-    book: {
-      ...base,
-      cornerOpen: book.cornerOpen ?? base.cornerOpen ?? null,
-      cornerLive: book.cornerLive ?? base.cornerLive ?? null,
-      cornerKind: book.cornerKind || base.cornerKind,
-    },
-  }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
+  const merged = {
+    ...base,
+    cornerOpen: book.cornerOpen ?? base.cornerOpen ?? null,
+    cornerLive: book.cornerLive ?? base.cornerLive ?? null,
+    cornerKind: book.cornerKind || base.cornerKind,
+  };
+  cacheSet(cacheKey, { book: merged }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
+  rememberStoredBook(eventId, merged);
 }
 
 function scheduleCornerBackfill(matches: Match[], token: string): void {
@@ -1176,7 +1179,8 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
     markLoop("corners");
     return;
   }
-  scheduleCornerBackfill(matches, token);
+  const missingPrices = matches.filter((match) => !hasPriceMarket(match) && (match.betsEventId || match.id.startsWith("bf-")) && (match.state === "in" || match.state === "pre" || match.state === "post")).length;
+  if (missingPrices <= 12) scheduleCornerBackfill(matches, token);
   if (marketLockHeld("backfill")) return;
   if (!betsBudgetAllows("odds")) {
     markLoop("odds");
@@ -1189,7 +1193,7 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
     .filter((match) => betsBudgetAllows("odds", match.singaporeDate))
     .sort((a, b) => backfillRank(a) - backfillRank(b) || a.kickoff.localeCompare(b.kickoff))
     .filter((match) => match.state === "in" || match.state === "post" || Date.parse(match.kickoff) - now < 36 * 60 * 60_000)
-    .slice(0, 48);
+    .slice(0, 80);
   if (!targets.length) {
     markLoop("odds");
     return;
@@ -1206,7 +1210,9 @@ export function scheduleMarketBackfill(matches: Match[], token: string): void {
         const match = targets[cursor];
         cursor += 1;
         if (!match) break;
-        if (betsBudgetSnapshot().minute >= 32 && matches.some((row) => hasPriceMarket(row) && !row.market?.cornerOpen && !row.market?.cornerLive)) break;
+        const minute = betsBudgetSnapshot().minute;
+        const cornersWaiting = matches.some((row) => hasPriceMarket(row) && !row.market?.cornerOpen && !row.market?.cornerLive);
+        if (minute >= 42 && cornersWaiting && betsBudgetAllows("corner")) break;
         const eventId = match.betsEventId || match.id.replace(/^bf-/, "");
         try {
           const book = await loadBet365ListSummary(eventId, token, match.state === "in");

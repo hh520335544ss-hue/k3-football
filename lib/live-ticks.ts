@@ -1,5 +1,6 @@
 import { aliasTeamsMatch } from "./fixture-alias";
 import { gendersAgree, matchGenderLabels, teamNamesMatch } from "./fixture-match";
+import { holdPrematureLive } from "./live-guard";
 import type { LiveTick, Match } from "./types";
 
 const TICK_ALIAS: Record<string, string> = {
@@ -111,6 +112,10 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     if (!tick || match.state === "other" || match.state === "post") return match;
     const kick = Date.parse(match.kickoff || "");
     if (match.state === "pre" && Number.isFinite(kick) && kick > Date.now() && tick.id !== match.id) return match;
+    if (match.state === "pre" && tick.state === "in" && Number.isFinite(kick) && Date.now() < kick - 60_000) {
+      const scored = (tick.homeScore ?? 0) + (tick.awayScore ?? 0) > 0;
+      if (!scored) return match;
+    }
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (tick.state === "post" || /完场|FT|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`)) {
       changed = true;
@@ -165,7 +170,8 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
       period: tick.period || match.period,
     };
   });
-  return changed ? next : matches;
+  const held = (changed ? next : matches).map((match) => holdPrematureLive(match));
+  return held.some((match, index) => match !== (changed ? next : matches)[index]) ? held : (changed ? next : matches);
 }
 
 export function mergeTickBatch(current: LiveTick[], incoming: LiveTick[]): LiveTick[] {

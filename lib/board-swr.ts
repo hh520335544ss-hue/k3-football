@@ -88,9 +88,16 @@ function remember(key: string, value: ScoreboardPayload): void {
   const retainedBase = value.matches?.length && previous?.value?.matches?.length && key.startsWith("football|")
     ? retainTrustedLive(value.matches, previous.value.matches)
     : value.matches;
-  const retained = retainedBase?.length
-    ? attachBoardGoals(retainedBase, retainedBase.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match)))
-    : retainedBase;
+  const previousById = new Map((previous?.value?.matches || []).map((match) => [match.id, match]));
+  const retainedMarkets = retainedBase?.map((match) => {
+    if (match.market) return match;
+    const kept = previousById.get(match.id);
+    if (!kept?.market) return match;
+    return { ...match, market: kept.market, referenceLine: match.referenceLine || kept.referenceLine, hasLiveOdds: match.hasLiveOdds || kept.hasLiveOdds };
+  });
+  const retained = retainedMarkets?.length
+    ? attachBoardGoals(retainedMarkets, retainedMarkets.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match)))
+    : retainedMarkets;
   const stamped = value.matches?.length
     ? { ...value, matches: retained, liveCount: retained.filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }
     : value;
