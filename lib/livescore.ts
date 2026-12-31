@@ -1537,9 +1537,23 @@ export async function loadLiveScoreMatchFacts(
   needEvents = false,
 ): Promise<LiveScoreFacts | null> {
   const ttl = live ? 3_500 : 20 * 60_000;
-  const cacheKey = `ls:facts:v7:${LOCALE}:${eid}:${live ? "in" : "post"}:${needEvents ? "full" : "list"}`;
+  const cacheKey = `ls:facts:v8:${LOCALE}:${eid}:${live ? "in" : "post"}:${needEvents ? "full" : "list"}`;
   const cached = cacheGet<LiveScoreFacts>(cacheKey);
-  if (cached && (!needEvents || cached.events.length)) return cached;
+  const staleFacts = (): LiveScoreFacts | null => {
+    const keys = [
+      cacheKey,
+      `ls:facts:v8:${LOCALE}:${eid}:in:full`,
+      `ls:facts:v8:${LOCALE}:${eid}:in:list`,
+      `ls:facts:v8:${LOCALE}:${eid}:post:full`,
+      `ls:facts:v8:${LOCALE}:${eid}:post:list`,
+    ];
+    for (const key of keys) {
+      const hit = cacheGetStale<LiveScoreFacts>(key);
+      if (hit?.stats) return hit;
+    }
+    return cached;
+  };
+  if (cached?.stats && (!needEvents || cached.events.length)) return cached;
 
   const [statsPayload, incidentPayload] = await Promise.all([
     fetchJsonTimeout(`${HOST}/statistics/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800).catch(() => null),
@@ -1560,11 +1574,15 @@ export async function loadLiveScoreMatchFacts(
       incidents = null;
     }
   }
-  if (!statsPayload && !incidents) return cached;
+  const kept = staleFacts();
+  if (!statsPayload && !incidents) return kept;
   const parsed = incidents ? parseIncidents(incidents, homeId, awayId) : null;
+  const keptStats = stats ?? kept?.stats ?? null;
   const facts: LiveScoreFacts = {
-    stats,
-    corners,
+    stats: keptStats,
+    corners: keptStats && keptStats.corners[0] != null && keptStats.corners[1] != null
+      ? { home: keptStats.corners[0], away: keptStats.corners[1] }
+      : corners ?? kept?.corners ?? null,
     yellowCards: statCards?.yellow ?? (parsed ? { home: parsed.yellow[0], away: parsed.yellow[1] } : cached?.yellowCards ?? null),
     redCards: statCards?.red ?? (parsed ? { home: parsed.red[0], away: parsed.red[1] } : cached?.redCards ?? null),
     events: parsed?.events ?? cached?.events ?? [],
@@ -1573,7 +1591,7 @@ export async function loadLiveScoreMatchFacts(
     penaltyKicks: parsed?.penaltyKicks ?? cached?.penaltyKicks ?? null,
   };
   cacheSet(cacheKey, facts, ttl);
-  if (!needEvents) cacheSet(`ls:facts:v7:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
+  if (!needEvents) cacheSet(`ls:facts:v8:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
   return facts;
 }
 

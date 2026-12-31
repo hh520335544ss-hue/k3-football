@@ -1,3 +1,4 @@
+import { mergeMatchStats } from "./stats-store";
 import { aliasTeamsMatch } from "./fixture-alias";
 import { fixtureSidesMatch, kickoffWithinMinutes, matchGenderLabels, squadMarksAgree } from "./fixture-match";
 import { kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
@@ -121,6 +122,7 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
       logo: incoming.away.logo || previous.away.logo,
     },
     events: keptEvents(previous, incoming),
+    stats: mergeMatchStats(incoming.stats, previous.stats),
     betsEventId: incoming.betsEventId || previous.betsEventId,
   });
 }

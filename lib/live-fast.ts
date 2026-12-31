@@ -544,8 +544,21 @@ export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoard
   });
 }
 
+/** Board matches that are still live must each have a tick, even if the in-play feed dropped them. */
+export function fillBoardLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoardMatches()): LiveTick[] {
+  const next = [...ticks];
+  for (const match of matches) {
+    if (match.state !== "in" || isZombieLive(match)) continue;
+    if (next.some((tick) => tick.id === match.id || boardMatchForTick(tick, [match])?.id === match.id)) continue;
+    next.push(tickFromMatch(match));
+  }
+  return next;
+}
+
 function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot {
-  const ticks = alignLiveTicks(freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now), hostedBoardMatches(), now);
+  const board = hostedBoardMatches();
+  const aligned = alignLiveTicks(freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now), board, now);
+  const ticks = fillBoardLiveTicks(aligned, board);
   return { ...snapshot, ticks, stale: now - snapshot.at > LIVE_MAX_AGE_MS };
 }
 

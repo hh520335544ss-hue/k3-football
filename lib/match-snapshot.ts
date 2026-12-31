@@ -1,4 +1,5 @@
 import { mergeMatchEvents } from "./finish";
+import { mergeMatchStats } from "./stats-store";
 import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
 import { capDetailGoals } from "./goal-fallback";
 import { blankFuturePrematch, restoreFutureKickoff } from "./live-guard";
@@ -164,7 +165,7 @@ export function overlayBoardSnapshot(detail: MatchDetail, snap: Match | null): M
       score: snap.away.score ?? (detailStopped ? detail.away.score : isCupFinishMatch(detail) || isCupFinishMatch(snap) ? cupScore(detail, snap, "away") : detail.away.score),
     },
     events: mergeMatchEvents(detail.events, snap.events, detail.home.id || snap.home.id, detail.away.id || snap.away.id),
-    stats: detail.stats || snap.stats,
+    stats: mergeMatchStats(detail.stats, snap.stats),
     market: detail.market || snap.market || null,
     referenceLine: detail.referenceLine || snap.referenceLine,
   });
@@ -220,7 +221,7 @@ export function mergeLiveSources(primary: MatchDetail, live: MatchDetail): Match
       corners: primary.away.corners ?? live.away.corners,
     },
     events: mergeMatchEvents(primary.events, live.events, primary.home.id || live.home.id, primary.away.id || live.away.id),
-    stats: primary.stats || live.stats,
+    stats: mergeMatchStats(primary.stats, live.stats),
     lineups: primary.lineups || live.lineups,
     commentary: (primary.commentary && primary.commentary.length >= (live.commentary || []).length) ? primary.commentary : (live.commentary || primary.commentary),
     market: primary.market || live.market || null,

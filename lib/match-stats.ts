@@ -1,6 +1,9 @@
 import { cacheGet, cacheSet } from "./cache";
 import { applyLiveScoreFacts, loadLiveScoreMatchFacts } from "./livescore";
+import { mergeMatchStats, restoreMatchStats, statsHaveValues } from "./stats-store";
 import type { Match } from "./types";
+
+export { mergeMatchStats, statsHaveValues };
 
 const UA = "Mozilla/5.0 (compatible; LvyinDingpan/1.0)";
 const ENRICH_BUDGET_MS = 1500;
@@ -69,15 +72,19 @@ export function sanitizeMatchStats(stats: Match["stats"]): Match["stats"] {
 }
 
 export function stampMatchStats(match: Match): Match {
-  const homeCorners = match.home.corners;
-  const awayCorners = match.away.corners;
-  const corners = homeCorners != null && awayCorners != null ? { home: homeCorners, away: awayCorners } : null;
-  return {
+  const restored = restoreMatchStats({
     ...match,
     stats: sanitizeMatchStats(match.stats),
+  });
+  const homeCorners = restored.home.corners;
+  const awayCorners = restored.away.corners;
+  const corners = homeCorners != null && awayCorners != null ? { home: homeCorners, away: awayCorners } : null;
+  return {
+    ...restored,
+    stats: sanitizeMatchStats(restored.stats),
     corners,
-    yellowCards: { home: match.home.yellow, away: match.away.yellow },
-    redCards: { home: match.home.red, away: match.away.red },
+    yellowCards: { home: restored.home.yellow, away: restored.away.yellow },
+    redCards: { home: restored.home.red, away: restored.away.red },
   };
 }
 

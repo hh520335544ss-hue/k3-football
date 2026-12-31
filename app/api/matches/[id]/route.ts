@@ -26,7 +26,7 @@ import { blankFuturePrematch, closeZombieMatch, settleStaleSingleSource } from "
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { capDetailGoals, ensureGoalEvents } from "@/lib/goal-fallback";
 import { eventHasNamedPlayer } from "@/lib/finish";
-import { sanitizeMatchStats } from "@/lib/match-stats";
+import { mergeMatchStats, sanitizeMatchStats, stampMatchStats } from "@/lib/match-stats";
 import { settleLiveMatch } from "@/lib/bets-football";
 
 export const dynamic = "force-dynamic";
@@ -147,7 +147,7 @@ async function finishFootballDetail(
     ...filled,
     ...enriched,
     events: enrichedNamed > filledNamed ? enriched.events : filledNamed > enrichedNamed ? filled.events : filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
-    stats: sanitizeMatchStats(filled.stats || enriched.stats),
+    stats: sanitizeMatchStats(mergeMatchStats(filled.stats, enriched.stats)),
     lineups: filled.lineups,
     commentary: filled.commentary,
   }) as MatchDetail);
@@ -168,7 +168,7 @@ async function finishFootballDetail(
   const intel = await withBudget(loadMatchIntel(resolvedBase), 8000, { home: [], away: [], scorers: [], source: "" });
   const resolved = { ...resolvedBase, intel };
   rememberMatchIds([resolved]);
-  const aligned = capDetailGoals(blankFuturePrematch(alignDetailWithBoard(resolved)), findMatchSnapshot(resolved));
+  const aligned = stampMatchStats(capDetailGoals(blankFuturePrematch(alignDetailWithBoard(resolved)), findMatchSnapshot(resolved))) as MatchDetail;
   rememberMatchSnapshots([aligned]);
   return aligned;
 }
