@@ -33,8 +33,8 @@ function tickNameHit(left: string, right: string): boolean {
 
 export function tickMatches(match: Match, tick: LiveTick): boolean {
   if (tick.id === match.id) return true;
-  if (match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`)) return true;
-  if (!tick.homeName && !tick.awayName && !tick.homeNameZh && !tick.awayNameZh) return false;
+  const tickNamed = Boolean(tick.homeName || tick.awayName || tick.homeNameZh || tick.awayNameZh);
+  if (!tickNamed) return Boolean(match.betsEventId && (tick.id === match.betsEventId || tick.id === `bf-${match.betsEventId}`));
   const tickLabels = [tick.homeName, tick.awayName, tick.homeNameZh, tick.awayNameZh];
   if (!gendersAgree(matchGenderLabels(match), tickLabels)) {
     const espnOrphan = /^\d{6,}$/.test(tick.id) || (/^bf-\d{6,}$/.test(tick.id) && !match.betsEventId);

@@ -31,8 +31,6 @@ function squadSideAgrees(left: Match, right: Match): boolean {
 function sameHeldFixture(left: Match, right: Match): boolean {
   if (left.id && left.id === right.id) return true;
   if (!kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 30) || !squadSideAgrees(left, right)) return false;
-  if (left.betsEventId && (left.betsEventId === right.betsEventId || right.id === `bf-${left.betsEventId}`)) return true;
-  if (right.betsEventId && left.id === `bf-${right.betsEventId}`) return true;
   const labels = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
   if (fixtureSidesMatch(labels(left, "home"), labels(left, "away"), labels(right, "home"), labels(right, "away"), matchGenderLabels(left), matchGenderLabels(right))) return true;
   const names = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);

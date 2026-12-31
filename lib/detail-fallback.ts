@@ -42,7 +42,6 @@ function namesClose(a: string, b: string): boolean {
 
 function sameFixture(detail: Match, item: Match): boolean {
   if (item.id === detail.id) return true;
-  if (detail.betsEventId && (item.betsEventId === detail.betsEventId || item.id === `bf-${detail.betsEventId}`)) return true;
   const kickA = Date.parse(detail.kickoff);
   const kickB = Date.parse(item.kickoff);
   if (Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) > 3 * 60 * 60 * 1000) return false;

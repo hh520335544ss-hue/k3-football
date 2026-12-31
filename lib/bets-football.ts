@@ -11,7 +11,7 @@ import { betsDisplayClock, pickElapsedMinute, settleFootballClock } from "./foot
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { retainTrustedLive } from "./live-progress";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { clubSuffixAlign, fixtureIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, sideNamesMatch, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
 import { blankFuturePrematch, futurePrematch, holdPrematureLive, restoreFutureKickoff } from "./live-guard";
 import { mergeMatchEvents, reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
@@ -717,19 +717,100 @@ function fixtureSquadAgrees(left: Match, right: Match): boolean {
   return straight || swapped;
 }
 
+function fixtureNameLabels(match: Match, side: "home" | "away"): string[] {
+  return [match[side].name, match[side].nameZh].filter(Boolean);
+}
+
+function bothTeamNamesMatch(left: Match, right: Match): boolean {
+  if (!fixtureKickoffAgrees(left, right) || !fixtureSquadAgrees(left, right)) return false;
+  return Boolean(fixtureSidesMatch(
+    fixtureNameLabels(left, "home"),
+    fixtureNameLabels(left, "away"),
+    fixtureNameLabels(right, "home"),
+    fixtureNameLabels(right, "away"),
+    matchGenderLabels(left),
+    matchGenderLabels(right),
+  ));
+}
+
+const betsBoardNames = new Map<string, { home: string; away: string; kickoff: string }>();
+
+function rememberBetsBoardNames(rows: Match[]): void {
+  for (const row of rows) {
+    if (!row.id.startsWith("bf-") || !row.home.name || !row.away.name) continue;
+    betsBoardNames.set(row.id.slice(3), { home: row.home.name, away: row.away.name, kickoff: row.kickoff });
+  }
+  if (betsBoardNames.size > 8_000) {
+    const oldest = betsBoardNames.keys().next().value;
+    if (oldest) betsBoardNames.delete(oldest);
+  }
+}
+
+function betsReferenceNames(eventId: string, rows: Match[]): { home: string[]; away: string[]; kickoff: string } | null {
+  const owned = rows.find((row) => row.id === `bf-${eventId}`);
+  if (owned) return { home: fixtureNameLabels(owned, "home"), away: fixtureNameLabels(owned, "away"), kickoff: owned.kickoff };
+  const boarded = betsBoardNames.get(eventId);
+  if (boarded) return { home: [boarded.home], away: [boarded.away], kickoff: boarded.kickoff };
+  const saved = englishNames.get(eventId);
+  if (!saved) return null;
+  return { home: [saved.home], away: [saved.away], kickoff: rows.find((row) => row.betsEventId === eventId)?.kickoff || "" };
+}
+
+function betsNameScore(match: Match, ref: { home: string[]; away: string[]; kickoff: string }): number {
+  if (ref.kickoff && match.kickoff && !kickoffWithinHalfHour(match.kickoff, ref.kickoff, 30)) return 0;
+  const home = fixtureNameLabels(match, "home");
+  const away = fixtureNameLabels(match, "away");
+  const direct = sideNamesMatch(home, ref.home, true) && sideNamesMatch(away, ref.away, true);
+  const swapped = sideNamesMatch(home, ref.away, true) && sideNamesMatch(away, ref.home, true);
+  if (direct || swapped) return 2;
+  if (sideNamesMatch(home, ref.home, true) || sideNamesMatch(away, ref.away, true) || sideNamesMatch(home, ref.away, true) || sideNamesMatch(away, ref.home, true)) return 1;
+  return 0;
+}
+
+function unbindBetsEvent(match: Match): Match {
+  return { ...match, betsEventId: undefined, market: null, referenceLine: null, hasLiveOdds: false };
+}
+
+function resolveBetsBindings(matches: Match[]): Match[] {
+  rememberBetsBoardNames(matches);
+  const groups = new Map<string, Match[]>();
+  for (const match of matches) {
+    const eventId = match.betsEventId || (match.id.startsWith("bf-") ? match.id.slice(3) : "");
+    if (!eventId) continue;
+    const list = groups.get(eventId) || [];
+    list.push(match);
+    groups.set(eventId, list);
+  }
+  const drop = new Set<string>();
+  for (const [eventId, rows] of groups) {
+    if (rows.length < 2) continue;
+    const ref = betsReferenceNames(eventId, matches);
+    if (!ref || !ref.home.length || !ref.away.length) {
+      for (const row of rows) {
+        if (row.id === `bf-${eventId}`) continue;
+        if (rows.some((other) => other.id !== row.id && bothTeamNamesMatch(row, other))) continue;
+        drop.add(row.id);
+      }
+      continue;
+    }
+    const scored = rows.map((row) => ({ row, score: row.id === `bf-${eventId}` ? 2 : betsNameScore(row, ref) }));
+    const best = Math.max(...scored.map((item) => item.score));
+    for (const item of scored) {
+      if (item.row.id === `bf-${eventId}`) continue;
+      if (item.score < 2 || item.score < best) drop.add(item.row.id);
+    }
+  }
+  if (!drop.size) return matches;
+  return matches.map((match) => (drop.has(match.id) ? unbindBetsEvent(match) : match));
+}
+
 function dropCrossedBindings(matches: Match[]): Match[] {
-  return matches.map((match) => {
-    if (!match.betsEventId) return match;
-    const other = matches.find((item) => item.id !== match.id && (item.betsEventId === match.betsEventId || item.id === `bf-${match.betsEventId}`));
-    if (!other || maybeSameFixture(match, other)) return match;
-    return { ...match, betsEventId: undefined };
-  });
+  return resolveBetsBindings(matches);
 }
 
 function maybeSameFixture(left: Match, right: Match): boolean {
   if (left.id === right.id) return true;
   if (!fixtureKickoffAgrees(left, right) || !fixtureSquadAgrees(left, right)) return false;
-  if (left.betsEventId && right.betsEventId && left.betsEventId === right.betsEventId) return true;
   const leftPair = pairAlias(left);
   const rightPair = pairAlias(right);
   if (leftPair && leftPair === rightPair && genderCompatible(left, right)) return true;
@@ -740,6 +821,7 @@ function maybeSameFixture(left: Match, right: Match): boolean {
 }
 
 export function collapseBetsFixtures(matches: Match[]): Match[] {
+  rememberBetsBoardNames(matches);
   const out: Match[] = [];
   const indexById = new Map<string, number>();
   const indexByPair = new Map<string, number>();
@@ -762,6 +844,8 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     const pair = pairAlias(match);
     const women = fixtureIsWomen(matchGenderLabels(match)) ? "w" : "m";
     let index = indexById.get(match.id);
+    // A shared betsEventId is stored under bf-<id>. That key is not the same fixture unless both team names match.
+    if (index != null && out[index]?.id !== match.id && !maybeSameFixture(out[index], match)) index = undefined;
     if (index == null && match.betsEventId) {
       const found = indexById.get(`bf-${match.betsEventId}`);
       if (found != null && maybeSameFixture(out[found], match)) index = found;
@@ -836,7 +920,7 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     remember(out[index], index);
     remember(match, index);
   }
-  return out;
+  return resolveBetsBindings(out);
 }
 
 export function settleLiveMatch(match: Match): Match {
@@ -1181,8 +1265,6 @@ function countryCrossSource(base: Match, bets: Match): boolean {
 }
 
 function crossSourceEvidence(base: Match, bets: Match): boolean {
-  if (base.betsEventId && (base.betsEventId === bets.betsEventId || bets.id === `bf-${base.betsEventId}`)) return true;
-  if (bets.betsEventId && base.id === `bf-${bets.betsEventId}`) return true;
   const basePair = pairAlias(base);
   const betsPair = pairAlias(bets);
   if (basePair && basePair === betsPair) return true;

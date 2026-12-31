@@ -387,7 +387,7 @@ export function recordLiveGoals<T extends Match>(match: T): T {
 
 export function attachBoardGoals<T extends Match>(matches: T[], remembered: Array<Match | null | undefined> = []): T[] {
   return matches.map((match) => {
-    const snap = remembered.find((item) => item && (item.id === match.id || (match.betsEventId && item.betsEventId === match.betsEventId)));
+    const snap = remembered.find((item) => item && item.id === match.id);
     const snapGoals = scoringEvents(snap?.events);
     const matchGoals = scoringEvents(match.events);
     const realMinutes = (events: MatchEvent[]) => events.filter((event) => event.minute && !/^约/.test(event.minute)).length;
