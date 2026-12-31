@@ -4,7 +4,7 @@ import { betsCoolingDown } from "./bets-client";
 import { collapseBetsFixtures, ensureInplayMatches, lastBetsFootballBoard, loadBetsFootballBoard, mergeBetsIntoBoard, overlayMatchedFreeScores, settleLiveMatch } from "./bets-football";
 import { loadScoreboard } from "./espn";
 import { getLiveFast, peekLiveFast } from "./live-fast";
-import { blankFuturePrematch, closeDroppedLiveMatches, guardFootballBoard, restoreFutureKickoff } from "./live-guard";
+import { blankFuturePrematch, closeDroppedLiveMatches, guardFootballBoard, restoreFutureKickoff, settleStaleSingleSource } from "./live-guard";
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
@@ -149,11 +149,13 @@ export async function loadAutoFootballBoard(options: {
     const snap = findMatchSnapshot(match);
     if (!snap) return blankFuturePrematch(match);
     const held = preserveMatchProgress(match, { ...snap, id: match.id, betsEventId: match.betsEventId || snap.betsEventId });
-    return settleLiveMatch(restoreFutureKickoff(blankFuturePrematch({
+    const snapStillPrematch = held.state === "pre" && held.home.score == null && held.away.score == null;
+    const guardedSettled = match.state === "other" && (match.statusText === "待定" || match.statusText === "延期/待确认");
+    return settleStaleSingleSource(settleLiveMatch(restoreFutureKickoff(blankFuturePrematch({
       ...match,
-      state: held.state,
-      statusText: held.statusText,
-      minute: held.minute,
+      state: guardedSettled && snapStillPrematch ? match.state : held.state,
+      statusText: guardedSettled && snapStillPrematch ? match.statusText : held.statusText,
+      minute: guardedSettled && snapStillPrematch ? match.minute : held.minute,
       clockSeconds: held.clockSeconds,
       clockSyncedAt: held.clockSyncedAt,
       timerRunning: held.timerRunning,
@@ -161,7 +163,7 @@ export async function loadAutoFootballBoard(options: {
       home: { ...match.home, score: held.home.score },
       away: { ...match.away, score: held.away.score },
       events: held.events,
-    })));
+    }))));
   });
   const dated = scopeFootballDateList(aligned, dateParam, today);
   const overlaid = attachBoardGoals(dated, dated.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));

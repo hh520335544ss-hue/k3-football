@@ -149,6 +149,27 @@ export function restoreFutureKickoff<T extends Match>(match: T, now = Date.now()
   return { ...match, state: "pre", statusText: "未开", minute: "" };
 }
 
+function singleSourceFixture(match: Pick<Match, "id" | "betsEventId">): boolean {
+  if (match.betsEventId) return false;
+  if (match.id.startsWith("bf-")) return false;
+  return true;
+}
+
+/** ESPN-only or LiveScore-only rows can stay STATUS_SCHEDULED long after kickoff. */
+export function settleStaleSingleSource<T extends Match>(match: T, now = Date.now()): T {
+  if (!singleSourceFixture(match)) return match;
+  if (match.state === "in" || match.state === "post") return match;
+  if (match.home.score != null || match.away.score != null) return match;
+  if (match.minute && /^\d/.test(match.minute)) return match;
+  const kick = Date.parse(match.kickoff || "");
+  if (!Number.isFinite(kick) || now - kick <= 60 * 60_000) return match;
+  if (match.state !== "pre" && match.state !== "other") return match;
+  if (/取消|延期|腰斩|中断|暂停|中止|已取消/.test(match.statusText || "") && match.statusText !== "待定" && match.statusText !== "延期/待确认" && match.statusText !== "未开") {
+    return match;
+  }
+  return { ...match, state: "other", statusText: "待定", minute: "" };
+}
+
 export function settleOverduePre<T extends Match>(match: T, now = Date.now()): T {
   if (match.state === "in" || match.state === "post") return match;
   if (match.home.score != null || match.away.score != null) return match;
@@ -246,7 +267,7 @@ export function blankFuturePrematch<T extends Match>(match: T, now = Date.now())
 export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = blankFuturePrematch(holdPrematureLive(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now())));
+    const guarded = blankFuturePrematch(settleStaleSingleSource(holdPrematureLive(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now()))));
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
     if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;

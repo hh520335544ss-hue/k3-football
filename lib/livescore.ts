@@ -930,7 +930,7 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
       }
       if (nextResult.status === "fulfilled" && nextResult.value) {
         for (const match of flattenStages(nextResult.value, sportId)) {
-          if (match.state === "pre" && inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !mergedQuick.has(match.id)) {
+          if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !mergedQuick.has(match.id)) {
             mergedQuick.set(match.id, match);
           }
         }
@@ -958,7 +958,7 @@ export async function loadLiveScoreBoard(sport: LiveSport, date: string, include
   }
   if (sport === "soccer" && nextResult.status === "fulfilled" && nextResult.value) {
     for (const match of flattenStages(nextResult.value, sportId)) {
-      if (match.state === "pre" && inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !merged.has(match.id)) {
+      if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) && !merged.has(match.id)) {
         merged.set(match.id, match);
       }
     }
@@ -1083,6 +1083,50 @@ function alignEspn(live: Match, espn: Match): Match {
   };
 }
 
+function fixtureHasOdds(match: Match): boolean {
+  return Boolean(match.market || match.referenceLine || match.hasLiveOdds);
+}
+
+function hanLabel(value: string | undefined): boolean {
+  return Boolean(value && /[\u4e00-\u9fff]/.test(value));
+}
+
+function unifyMergedFixture(kept: Match, live: Match, espn: Match): Match {
+  const aligned = alignEspn(live, espn);
+  const liveOdds = fixtureHasOdds(live);
+  const espnOdds = fixtureHasOdds(aligned);
+  const oddsSide = liveOdds && !espnOdds ? live : espnOdds && !liveOdds ? aligned : kept;
+  const leagueNameZh = [live.leagueNameZh, aligned.leagueNameZh, kept.leagueNameZh]
+    .filter((label) => hanLabel(label))
+    .sort((left, right) => right.length - left.length)[0] || kept.leagueNameZh;
+  const sideName = (side: "home" | "away") => {
+    const preferred = oddsSide[side].nameZh;
+    if (hanLabel(preferred)) return preferred;
+    if (hanLabel(kept[side].nameZh)) return kept[side].nameZh;
+    return kept[side].nameZh || preferred;
+  };
+  return {
+    ...kept,
+    id: liveOdds !== espnOdds ? oddsSide.id : kept.id,
+    leagueName: oddsSide.leagueName || kept.leagueName,
+    leagueNameZh,
+    betsEventId: kept.betsEventId || live.betsEventId || aligned.betsEventId,
+    home: {
+      ...kept.home,
+      name: oddsSide.home.name || kept.home.name,
+      nameZh: sideName("home"),
+    },
+    away: {
+      ...kept.away,
+      name: oddsSide.away.name || kept.away.name,
+      nameZh: sideName("away"),
+    },
+    market: kept.market || live.market || aligned.market || null,
+    referenceLine: kept.referenceLine || live.referenceLine || aligned.referenceLine,
+    hasLiveOdds: Boolean(kept.hasLiveOdds || live.hasLiveOdds || aligned.hasLiveOdds || kept.market || live.market || aligned.market),
+  };
+}
+
 function preferLiveScore(live: Match, espn: Match): Match {
   const aligned = alignEspn(live, espn);
   const liveActive = live.state === "in" || live.state === "post";
@@ -1166,7 +1210,7 @@ export async function mergeBoards(primary: Match[], secondary: Match[]): Promise
     const espn = secondary.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
     if (espn) {
       used.add(espn.id);
-      merged.push(preferLiveScore(live, espn));
+      merged.push(unifyMergedFixture(preferLiveScore(live, espn), live, espn));
     } else {
       merged.push(live);
     }

@@ -54,6 +54,7 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
   [/uae\s*u-?21\s*cup|uaeu21cup|阿联酋杯u21|阿联酋u21杯/i, "阿联酋U21杯"],
   [/uganda\s*premier\s*league|ugandapremierleague|乌干达超/i, "乌干达超"],
+  [/costa\s*rica|costarican|哥斯达黎加|哥斯甲/i, "哥斯达黎加甲"],
   [/indonesia(?:n)?\s*(?:liga\s*1|super league)|印尼超/i, "印尼超"],
   [/egypt(?:ian)?\s*premier(?:\s*league)?(?!\s*women)|埃及超级联赛|埃及超(?!女)/i, "埃及超"],
   [/botola\s*pro|morocco(?:can)?\s*premier|摩洛哥超/i, "摩洛哥超"],

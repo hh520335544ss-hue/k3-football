@@ -22,7 +22,7 @@ import { hostedPaidKey, rememberMatchIds } from "@/lib/paid-access";
 import { detailCacheKey, loadDetailSwr, withBudget } from "@/lib/detail-swr";
 import { getLiveFast } from "@/lib/live-fast";
 import { applyLiveTicks } from "@/lib/live-ticks";
-import { blankFuturePrematch, closeZombieMatch } from "@/lib/live-guard";
+import { blankFuturePrematch, closeZombieMatch, settleStaleSingleSource } from "@/lib/live-guard";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { capDetailGoals, ensureGoalEvents } from "@/lib/goal-fallback";
 import { settleLiveMatch } from "@/lib/bets-football";
@@ -77,7 +77,7 @@ function betsTokenOf(request: Request, hostedBets: string): string {
 function alignDetailWithBoard(match: MatchDetail): MatchDetail {
   const snap = findMatchSnapshot(match);
   const aligned = overlayBoardSnapshot(match, snap);
-  const settled = aligned.sport && aligned.sport !== "football" ? aligned : { ...aligned, ...settleLiveMatch(aligned) };
+  const settled = aligned.sport && aligned.sport !== "football" ? aligned : settleStaleSingleSource({ ...aligned, ...settleLiveMatch(aligned) });
   rememberMatchSnapshots([settled]);
   return settled;
 }

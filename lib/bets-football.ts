@@ -789,9 +789,11 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     const finished = [current, match].find((row) => row.state === "post");
     const preferred = betsActivityRank(match) > betsActivityRank(current) ? match : current;
     const other = preferred === match ? current : match;
+    const rowHasOdds = (row: Match) => Boolean(row.market || row.referenceLine || row.hasLiveOdds);
+    const oddsOnly = rowHasOdds(current) !== rowHasOdds(match) ? (rowHasOdds(current) ? current : match) : null;
     const keepLiveScore = preferred.id.startsWith("ls-") || current.id.startsWith("ls-") || match.id.startsWith("ls-");
     const liveScore = [preferred, current, match].find((row) => row.id.startsWith("ls-"));
-    const primary = keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : (finished || preferred));
+    const primary = oddsOnly || (keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : (finished || preferred)));
     const settled = inplay ? inplay : (finished || primary);
     out[index] = {
       ...primary,
@@ -805,15 +807,19 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
       home: {
         ...primary.home,
         logo: preferCrest(primary.home.logo, other.home.logo),
-        nameZh: primary.home.nameZh || other.home.nameZh,
+        nameZh: (oddsOnly ? oddsOnly.home.nameZh : primary.home.nameZh) || other.home.nameZh,
         score: (inplay ? inplay.home.score : settled.home.score) ?? primary.home.score ?? other.home.score,
       },
       away: {
         ...primary.away,
         logo: preferCrest(primary.away.logo, other.away.logo),
-        nameZh: primary.away.nameZh || other.away.nameZh,
+        nameZh: (oddsOnly ? oddsOnly.away.nameZh : primary.away.nameZh) || other.away.nameZh,
         score: (inplay ? inplay.away.score : settled.away.score) ?? primary.away.score ?? other.away.score,
       },
+      leagueName: oddsOnly?.leagueName || primary.leagueName,
+      leagueNameZh: [oddsOnly?.leagueNameZh, primary.leagueNameZh, other.leagueNameZh]
+        .filter((label): label is string => Boolean(label && /[\u4e00-\u9fff]/.test(label)))
+        .sort((left, right) => right.length - left.length)[0] || primary.leagueNameZh,
       market: preferMarket(primary.market, other.market),
       referenceLine: primary.referenceLine || other.referenceLine,
       hasLiveOdds: Boolean(primary.hasLiveOdds || other.hasLiveOdds || primary.market || other.market),
@@ -1149,10 +1155,20 @@ function countrySidesAgree(base: Match, bets: Match): boolean {
 
 function countryCrossSource(base: Match, bets: Match): boolean {
   if (!countrySidesAgree(base, bets)) return false;
-  return englishSideMatch(base.home, bets.home)
-    || englishSideMatch(base.away, bets.away)
-    || englishSideMatch(base.home, bets.away)
-    || englishSideMatch(base.away, bets.home);
+  const straightHome = englishSideMatch(base.home, bets.home);
+  const straightAway = englishSideMatch(base.away, bets.away);
+  const swapHome = englishSideMatch(base.home, bets.away);
+  const swapAway = englishSideMatch(base.away, bets.home);
+  if (straightHome && straightAway) return true;
+  if (swapHome && swapAway) return true;
+  // One shared club is not enough when the other side is clearly a different team.
+  // Dundee United and Dundee both play in the same Scottish round, so a prefix hit
+  // must not collapse Dundee United v Celtic into Rangers v Dundee.
+  if (straightHome && !straightAway && !sideClearlyDifferent(base.away, bets.away)) return true;
+  if (straightAway && !straightHome && !sideClearlyDifferent(base.home, bets.home)) return true;
+  if (swapHome && !swapAway && !sideClearlyDifferent(base.away, bets.home)) return true;
+  if (swapAway && !swapHome && !sideClearlyDifferent(base.home, bets.away)) return true;
+  return false;
 }
 
 function crossSourceEvidence(base: Match, bets: Match): boolean {
@@ -1250,6 +1266,11 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     }
     for (const item of hits.length ? hits : [hit]) used.add(item.id);
     const swapped = fixtureSwapped(match, hit);
+    const baseOdds = Boolean(match.market || match.referenceLine || match.hasLiveOdds);
+    const hitOdds = Boolean(hit.market || hit.referenceLine || hit.hasLiveOdds);
+    const oddsHome = swapped ? hit.away : hit.home;
+    const oddsAway = swapped ? hit.home : hit.away;
+    const preferHitNames = hitOdds && !baseOdds;
     const liveHit = hit.state === "in" || match.state === "in";
     const finished = match.state === "post" || hit.state === "post";
     const live = liveHit && !(finished && !liveStillTrusted(hit.state === "in" ? hit : match, match.kickoff || hit.kickoff));
@@ -1285,16 +1306,16 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       home: {
         ...match.home,
         score: keepBaseLive || keepCupScore || keepStopped ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,
-        nameZh: match.home.nameZh || hit.home.nameZh,
+        nameZh: preferHitNames ? (oddsHome.nameZh || match.home.nameZh) : (match.home.nameZh || hit.home.nameZh),
         logo: preferCrest(match.home.logo, swapped ? hit.away.logo : hit.home.logo),
       },
       away: {
         ...match.away,
         score: keepBaseLive || keepCupScore || keepStopped ? match.away.score : hit.state === "in" || hit.state === "post" ? awayScore ?? match.away.score : match.away.score,
-        nameZh: match.away.nameZh || hit.away.nameZh,
+        nameZh: preferHitNames ? (oddsAway.nameZh || match.away.nameZh) : (match.away.nameZh || hit.away.nameZh),
         logo: preferCrest(match.away.logo, swapped ? hit.home.logo : hit.away.logo),
       },
-      leagueNameZh: /[\u4e00-\u9fff]/.test(match.leagueNameZh) ? match.leagueNameZh : hit.leagueNameZh || match.leagueNameZh,
+      leagueNameZh: preferHitNames && /[\u4e00-\u9fff]/.test(hit.leagueNameZh) ? hit.leagueNameZh : (/[\u4e00-\u9fff]/.test(match.leagueNameZh) ? match.leagueNameZh : hit.leagueNameZh || match.leagueNameZh),
       stats: keepBaseLive ? match.stats || hit.stats : match.stats || hit.stats,
       hasLiveOdds: Boolean(match.hasLiveOdds || hit.hasLiveOdds || match.market || match.referenceLine),
       market: preferMarket(match.market, hit.market),
@@ -1314,24 +1335,26 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       continue;
     }
     const current = deduped[index];
+    const rowHasOdds = (row: Match) => Boolean(row.market || row.referenceLine || row.hasLiveOdds);
     const richness = (row: Match) => (row.state === "in" ? 20 : row.statusText === "待定" || row.state === "other" ? -10 : 0)
       + (row.id.startsWith("ls-") ? 4 : 0)
       + (row.home.logo ? 1 : 0)
       + (row.away.logo ? 1 : 0)
-      + (row.market || row.referenceLine || row.hasLiveOdds ? 3 : 0);
+      + (rowHasOdds(row) ? 12 : 0);
     const keep = richness(match) > richness(current) ? match : current;
     const drop = keep === match ? current : match;
     const inplay = pickActiveInplay([keep, drop]);
     const betsSide = keep.id.startsWith("bf-") ? keep : drop.id.startsWith("bf-") ? drop : null;
-    const liveSide = keep.id.startsWith("ls-") ? keep : inplay && inplay.id.startsWith("bf-") ? inplay : keep.id.startsWith("bf-") ? drop : keep;
-    const primary = liveSide.id.startsWith("ls-") ? liveSide : (inplay && inplay.id.startsWith("bf-") ? inplay : liveSide);
+    const oddsSide = rowHasOdds(keep) && !rowHasOdds(drop) ? keep : rowHasOdds(drop) && !rowHasOdds(keep) ? drop : null;
+    const liveSide = oddsSide || (keep.id.startsWith("ls-") ? keep : inplay && inplay.id.startsWith("bf-") ? inplay : keep.id.startsWith("bf-") ? drop : keep);
+    const primary = oddsSide || (liveSide.id.startsWith("ls-") ? liveSide : (inplay && inplay.id.startsWith("bf-") ? inplay : liveSide));
     deduped[index] = {
       ...primary,
       id: primary.id,
       betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || betsSide?.betsEventId),
-      state: inplay ? "in" : primary.state,
-      minute: inplay?.minute || primary.minute,
-      statusText: inplay?.statusText || primary.statusText,
+      state: inplay ? "in" : primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.state : primary.state,
+      minute: inplay?.minute || (primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.minute : primary.minute),
+      statusText: inplay?.statusText || (primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.statusText : primary.statusText),
       home: {
         ...liveSide.home,
         nameZh: liveSide.home.nameZh || drop.home.nameZh,

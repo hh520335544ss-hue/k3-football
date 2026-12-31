@@ -9,6 +9,12 @@ const SUFFIX_ONLY = new Set([
   "sad", "futebol", "clube",
 ]);
 
+/** Club prefixes and suffixes that do not distinguish two sides of the same fixture. */
+const CLUB_AFFIX = new Set([
+  ...SUFFIX_ONLY,
+  "cs", "deportivo", "deportiva", "dep",
+]);
+
 const CLUB_KIND = new Set(["city", "fa", "united", "town", "athletic", "wanderers", "rovers", "county"]);
 
 const CLUB_TAIL = new Set([
@@ -190,20 +196,43 @@ export function reserveMarksAgree(left: string, right: string): boolean {
   return reserveSquadMark(left) === reserveSquadMark(right);
 }
 
+function collapseInitials(value: string): string {
+  const tokens = value.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.length === 1 && /^[a-z]$/.test(token)) {
+      let joined = token;
+      let next = index + 1;
+      while (next < tokens.length && tokens[next].length === 1 && /^[a-z]$/.test(tokens[next])) {
+        joined += tokens[next];
+        next += 1;
+      }
+      if (joined.length >= 2 && joined.length <= 4) {
+        out.push(joined);
+        index = next - 1;
+        continue;
+      }
+    }
+    out.push(token);
+  }
+  return out.join(" ");
+}
+
 function rawTeamName(value: string): string {
-  return stripGenderMarks(value)
+  return collapseInitials(stripGenderMarks(value)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/&/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
-    .trim();
+    .trim());
 }
 
 function stripClubSuffixes(value: string): string {
   const tokens = value.split(/\s+/).filter(Boolean);
-  while (tokens.length > 1 && SUFFIX_ONLY.has(tokens[tokens.length - 1])) tokens.pop();
-  while (tokens.length > 1 && SUFFIX_ONLY.has(tokens[0]) && tokens[0] !== "sporting") tokens.shift();
+  while (tokens.length > 1 && CLUB_AFFIX.has(tokens[tokens.length - 1])) tokens.pop();
+  while (tokens.length > 1 && CLUB_AFFIX.has(tokens[0]) && tokens[0] !== "sporting") tokens.shift();
   return tokens.join(" ");
 }
 
