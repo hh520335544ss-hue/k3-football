@@ -57,8 +57,10 @@ function sameHeldFixture(left: Match, right: Match): boolean {
   return sideHit(left, right, "home") && sideHit(left, right, "away");
 }
 
-function keptScore(next: number | null | undefined, previous: number | null | undefined): number | null {
-  return next ?? previous ?? null;
+function keptScore(next: number | null | undefined, previous: number | null | undefined, live = false): number | null {
+  if (next == null) return previous ?? null;
+  if (previous == null) return next;
+  return live ? Math.max(next, previous) : next;
 }
 
 function realGoalEvents(events: Match["events"] | undefined): boolean {
@@ -96,29 +98,34 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   };
   const previousIllegal = minuteExceedsKickoff(previous.minute || previous.statusText, previous.kickoff || incoming.kickoff, previous.period || 1);
   const incomingConfirm = /^(补时|待确认)$/.test(incoming.minute || incoming.statusText || "");
+  const previousHalftime = previous.minute === "HT" || previous.minute === "中场" || previous.statusText === "中场" || previous.statusText === "HT";
   const incomingHalftime = incoming.minute === "HT" || incoming.minute === "中场" || incoming.statusText === "中场" || incoming.statusText === "HT";
   const staleHalftime = previous.state === "in" && incoming.state === "in" && incomingHalftime && minuteRank(previous) >= 4600 && kickoffAgeMs(previous.kickoff || incoming.kickoff || "") > 70 * 60_000;
-  const rewindClock = previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && ((minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0) || staleHalftime);
+  const keepHalftimeOverFirstHalf = previous.state === "in" && incoming.state === "in" && previousHalftime && !incomingHalftime && minuteRank(incoming) >= 0 && minuteRank(incoming) < 4600;
+  const acceptIncomingHalftime = incoming.state === "in" && incomingHalftime && !staleHalftime;
+  const rewindClock = !acceptIncomingHalftime && previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && (keepHalftimeOverFirstHalf || (minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0) || staleHalftime);
   const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
+  const finalHalftime = acceptIncomingHalftime || keepHalftimeOverFirstHalf;
+  const liveNow = state === "in";
   return restoreFutureKickoff({
     ...incoming,
     state,
-    statusText: keepLive || rewindClock ? (previous.statusText || incoming.statusText) : incoming.statusText,
-    minute: keepLive || usePreviousClock ? (previous.minute || incoming.minute) : incoming.minute,
-    clockSeconds: keepLive || rewindClock ? (previous.clockSeconds ?? incoming.clockSeconds) : incoming.clockSeconds,
+    statusText: finalHalftime ? "中场" : (keepLive || rewindClock ? (previous.statusText || incoming.statusText) : incoming.statusText),
+    minute: finalHalftime ? "HT" : (keepLive || usePreviousClock ? (previous.minute || incoming.minute) : incoming.minute),
+    clockSeconds: finalHalftime ? null : (keepLive || rewindClock ? (previous.clockSeconds ?? incoming.clockSeconds) : incoming.clockSeconds),
     clockSyncedAt: keepLive || rewindClock ? (previous.clockSyncedAt ?? incoming.clockSyncedAt) : incoming.clockSyncedAt,
-    timerRunning: keepLive || rewindClock ? (previous.timerRunning ?? incoming.timerRunning) : incoming.timerRunning,
-    period: keepLive || rewindClock ? (previous.period || incoming.period) : incoming.period,
+    timerRunning: finalHalftime ? false : (keepLive || rewindClock ? (previous.timerRunning ?? incoming.timerRunning) : incoming.timerRunning),
+    period: finalHalftime ? 1 : (keepLive || rewindClock ? (previous.period || incoming.period) : incoming.period),
     htHome: incoming.htHome ?? previous.htHome,
     htAway: incoming.htAway ?? previous.htAway,
     home: {
       ...incoming.home,
-      score: keptScore(incoming.home.score, previous.home.score),
+      score: keptScore(incoming.home.score, previous.home.score, liveNow),
       logo: incoming.home.logo || previous.home.logo,
     },
     away: {
       ...incoming.away,
-      score: keptScore(incoming.away.score, previous.away.score),
+      score: keptScore(incoming.away.score, previous.away.score, liveNow),
       logo: incoming.away.logo || previous.away.logo,
     },
     events: keptEvents(previous, incoming),

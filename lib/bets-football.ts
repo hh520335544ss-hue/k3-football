@@ -1061,23 +1061,41 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
       stats: statsSource?.stats ?? primary.stats,
       events: eventSource.events?.length ? eventSource.events : primary.events,
       betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || other.betsEventId || finished?.betsEventId),
-      state: inplay ? "in" : settled.state,
-      minute: inplay?.minute || settled.minute,
-      statusText: inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || settled.statusText),
-      htHome: settled.htHome ?? primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
-      htAway: settled.htAway ?? primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
-      home: {
-        ...primary.home,
-        logo: preferCrest(primary.home.logo, other.home.logo),
-        nameZh: (oddsOnly ? oddsOnly.home.nameZh : primary.home.nameZh) || other.home.nameZh,
-        score: (inplay ? inplay.home.score : settled.home.score) ?? primary.home.score ?? other.home.score,
-      },
-      away: {
-        ...primary.away,
-        logo: preferCrest(primary.away.logo, other.away.logo),
-        nameZh: (oddsOnly ? oddsOnly.away.nameZh : primary.away.nameZh) || other.away.nameZh,
-        score: (inplay ? inplay.away.score : settled.away.score) ?? primary.away.score ?? other.away.score,
-      },
+      ...(() => {
+        const isHt = (row: Match | undefined) => Boolean(row && (row.minute === "HT" || row.minute === "中场" || row.statusText === "中场" || row.statusText === "HT"));
+        const mNum = (row: Match | undefined) => {
+          const m = (row?.minute || row?.statusText || "").match(/^(\d+)/);
+          return m ? Number(m[1]) : 0;
+        };
+        const mergedLive = Boolean(inplay || settled.state === "in");
+        const htWins = mergedLive && (isHt(current) || isHt(match)) && Math.max(mNum(current), mNum(match)) < 46;
+        const maxSide = (side: "home" | "away") => {
+          const vals = [inplay?.[side].score, settled[side].score, primary[side].score, other[side].score].filter((v): v is number => v != null);
+          return vals.length ? (mergedLive ? Math.max(...vals) : vals[0]) : null;
+        };
+        return {
+          state: inplay ? "in" : settled.state,
+          minute: htWins ? "HT" : (inplay?.minute || settled.minute),
+          statusText: htWins ? "中场" : (inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || settled.statusText)),
+          timerRunning: htWins ? false : (inplay?.timerRunning ?? settled.timerRunning),
+          clockSeconds: htWins ? null : (inplay?.clockSeconds ?? settled.clockSeconds),
+          period: htWins ? 1 : (inplay?.period || settled.period),
+          htHome: settled.htHome ?? primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
+          htAway: settled.htAway ?? primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
+          home: {
+            ...primary.home,
+            logo: preferCrest(primary.home.logo, other.home.logo),
+            nameZh: (oddsOnly ? oddsOnly.home.nameZh : primary.home.nameZh) || other.home.nameZh,
+            score: maxSide("home"),
+          },
+          away: {
+            ...primary.away,
+            logo: preferCrest(primary.away.logo, other.away.logo),
+            nameZh: (oddsOnly ? oddsOnly.away.nameZh : primary.away.nameZh) || other.away.nameZh,
+            score: maxSide("away"),
+          },
+        };
+      })(),
       leagueName: oddsOnly?.leagueName || primary.leagueName,
       leagueNameZh: [oddsOnly?.leagueNameZh, primary.leagueNameZh, other.leagueNameZh]
         .filter((label): label is string => Boolean(label && /[\u4e00-\u9fff]/.test(label)))

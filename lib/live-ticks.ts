@@ -73,13 +73,27 @@ function staleHalftimeTick(match: Match, tick: LiveTick): boolean {
   return Number.isFinite(kick) && Date.now() - kick > 70 * 60_000;
 }
 
+function maxLiveScore(left: number | null | undefined, right: number | null | undefined): number | null {
+  if (left == null) return right ?? null;
+  if (right == null) return left;
+  return Math.max(left, right);
+}
+
 function fresherMinute(match: Match, tick: LiveTick): string {
   const next = tick.minute || match.minute;
   if (!next) return match.minute;
   if (match.state === "post") return match.minute;
   if (tick.state !== "in" || match.state !== "in") return next;
   if (staleHalftimeTick(match, tick)) return match.minute;
-  if (/中场|HT|中断|腰斩|暂停|完场|补时|待确认/.test(next) || /中场|HT/.test(match.minute || "")) return next;
+  const tickHt = tick.minute === "HT" || tick.minute === "中场" || tick.statusText === "中场" || tick.statusText === "HT";
+  if (tickHt) return "HT";
+  const matchHt = match.minute === "HT" || match.minute === "中场" || match.statusText === "中场" || match.statusText === "HT";
+  if (matchHt) {
+    // Do not revert from half-time back to first-half stoppage (e.g. 45+10').
+    if (minuteRank(next) > 0 && minuteRank(next) < 4600) return "HT";
+    return next;
+  }
+  if (/中断|腰斩|暂停|完场|补时|待确认/.test(next)) return next;
   return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
 }
 
@@ -88,8 +102,8 @@ function sameTickView(match: Match, tick: LiveTick): boolean {
   const nextState = tick.state === "in" || match.state === "in" ? "in" : tick.state;
   const nextMinute = fresherMinute(match, tick);
   const nextStatus = extra ? match.statusText : unifiedStatus(nextMinute, tick.statusText || match.statusText);
-  const nextHomeScore = tick.homeScore ?? match.home.score;
-  const nextAwayScore = tick.awayScore ?? match.away.score;
+  const nextHomeScore = nextState === "in" ? maxLiveScore(tick.homeScore, match.home.score) : (tick.homeScore ?? match.home.score);
+  const nextAwayScore = nextState === "in" ? maxLiveScore(tick.awayScore, match.away.score) : (tick.awayScore ?? match.away.score);
   const nextHomeCorners = tick.homeCorners ?? match.home.corners;
   const nextAwayCorners = tick.awayCorners ?? match.away.corners;
   const nextCorners = tick.homeCorners != null && tick.awayCorners != null
@@ -147,8 +161,8 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     const minute = fresherMinute(match, tick);
     const statusText = extra ? match.statusText : unifiedStatus(minute, tick.statusText || match.statusText);
     const halftime = minute === "HT" || statusText === "中场" || statusText === "HT";
-    const homeScore = tick.homeScore ?? match.home.score;
-    const awayScore = tick.awayScore ?? match.away.score;
+    const homeScore = nextState === "in" ? maxLiveScore(tick.homeScore, match.home.score) : (tick.homeScore ?? match.home.score);
+    const awayScore = nextState === "in" ? maxLiveScore(tick.awayScore, match.away.score) : (tick.awayScore ?? match.away.score);
     return {
       ...match,
       betsEventId: match.betsEventId || (tick.id.startsWith("bf-") ? tick.id.replace(/^bf-/, "") : match.betsEventId),
@@ -174,12 +188,12 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
       corners: tick.homeCorners != null && tick.awayCorners != null ? { home: tick.homeCorners, away: tick.awayCorners } : match.corners,
       yellowCards: { home: tick.homeYellow, away: tick.awayYellow },
       redCards: { home: tick.homeRed, away: tick.awayRed },
-      clockSeconds: tick.clockSeconds ?? match.clockSeconds,
+      clockSeconds: halftime ? null : (tick.clockSeconds ?? match.clockSeconds),
       clockSyncedAt: (tick.minute || tick.statusText) === (match.minute || match.statusText) && match.clockSyncedAt
         ? match.clockSyncedAt
         : (tick.clockSyncedAt ?? match.clockSyncedAt ?? Date.now()),
-      timerRunning: /^(补时|待确认)$/.test(minute) ? false : (tick.timerRunning ?? match.timerRunning),
-      period: tick.period || match.period,
+      timerRunning: halftime || /^(补时|待确认)$/.test(minute) ? false : (tick.timerRunning ?? match.timerRunning),
+      period: halftime ? 1 : (tick.period || match.period),
     };
   });
   const held = (changed ? next : matches).map((match) => holdPrematureLive(match));

@@ -215,7 +215,14 @@ function markWomenTick(tick: LiveTick, women: boolean): LiveTick {
   };
 }
 
-function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
+function maxLiveScore(left: number | null | undefined, right: number | null | undefined): number | null {
+  if (left == null && right == null) return null;
+  if (left == null) return right ?? null;
+  if (right == null) return left;
+  return Math.max(left, right);
+}
+
+export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const scoreA = (a.homeScore ?? 0) + (a.awayScore ?? 0);
   const scoreB = (b.homeScore ?? 0) + (b.awayScore ?? 0);
   const winner = scoreB > scoreA || (scoreB === scoreA && minuteValue(b.minute) > minuteValue(a.minute)) ? b : a;
@@ -223,6 +230,8 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const named = tickIsWomen(a) && !tickIsWomen(b) ? a : tickIsWomen(b) && !tickIsWomen(a) ? b : winner;
   const id = a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id;
   const kickoff = a.kickoff || b.kickoff;
+  const bestHome = maxLiveScore(a.homeScore, b.homeScore);
+  const bestAway = maxLiveScore(a.awayScore, b.awayScore);
   if (tickFinished(a) || tickFinished(b)) {
     const done = tickFinished(a) ? a : b;
     return {
@@ -235,19 +244,61 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
       state: "post",
       minute: "",
       statusText: "完场",
-      homeScore: done.homeScore ?? winner.homeScore,
-      awayScore: done.awayScore ?? winner.awayScore,
+      homeScore: done.homeScore ?? bestHome,
+      awayScore: done.awayScore ?? bestAway,
       clockSeconds: null,
       clockSyncedAt: Date.now(),
       timerRunning: false,
       kickoff,
     };
   }
+  const aHt = halftimeTick(a);
+  const bHt = halftimeTick(b);
+  const rankA = minuteRank(a.minute || a.statusText);
+  const rankB = minuteRank(b.minute || b.statusText);
+  const ageMs = kickoff ? kickoffAgeMs(kickoff) : 0;
+  // Half-time from any source beats first-half stoppage (e.g. LS "HT" beats BetsAPI "45+15'") unless second half has clearly started.
+  if ((aHt || bHt) && Math.max(rankA, rankB) < 4600 && (!kickoff || ageMs <= 75 * 60_000)) {
+    return {
+      ...winner,
+      homeName: named.homeName || winner.homeName,
+      awayName: named.awayName || winner.awayName,
+      homeNameZh: named.homeNameZh || winner.homeNameZh,
+      awayNameZh: named.awayNameZh || winner.awayNameZh,
+      id,
+      homeScore: bestHome,
+      awayScore: bestAway,
+      minute: "HT",
+      statusText: "中场",
+      homeYellow: Math.max(a.homeYellow, b.homeYellow),
+      awayYellow: Math.max(a.awayYellow, b.awayYellow),
+      homeRed: Math.max(a.homeRed, b.homeRed),
+      awayRed: Math.max(a.awayRed, b.awayRed),
+      homeCorners: winner.homeCorners ?? other.homeCorners ?? a.homeCorners ?? b.homeCorners,
+      awayCorners: winner.awayCorners ?? other.awayCorners ?? a.awayCorners ?? b.awayCorners,
+      clockSeconds: null,
+      clockSyncedAt: Date.now(),
+      timerRunning: false,
+      period: 1,
+      kickoff,
+    };
+  }
   const period = Math.max(a.period || 1, b.period || 1);
-  const picked = kickoff
-    ? pickElapsedMinute(a.minute || a.statusText, b.minute || b.statusText, kickoff, period)
-    : (a.clockSeconds != null ? a.minute : b.clockSeconds != null ? b.minute : winner.minute);
+  // In the second half, prefer LiveScore's real second-half clock over an inflated BetsAPI/kickoff estimate (2-10 min ahead).
+  let picked: string;
+  const lsTick = a.id.startsWith("ls-") ? a : b.id.startsWith("ls-") ? b : null;
+  const otherTick = lsTick === a ? b : lsTick === b ? a : null;
+  const lsRank = lsTick ? minuteRank(lsTick.minute || lsTick.statusText) : -1;
+  const otherRank = otherTick ? minuteRank(otherTick.minute || otherTick.statusText) : -1;
+  if (lsTick && otherTick && lsRank >= 4600 && otherRank >= 4600 && otherRank - lsRank >= 100 && otherRank - lsRank <= 1000) {
+    picked = lsTick.minute || lsTick.statusText;
+  } else {
+    picked = kickoff
+      ? pickElapsedMinute(a.minute || a.statusText, b.minute || b.statusText, kickoff, period)
+      : (a.clockSeconds != null ? a.minute : b.clockSeconds != null ? b.minute : winner.minute);
+  }
   const clocked = picked === (b.minute || b.statusText) ? b : picked === (a.minute || a.statusText) ? a : (a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner);
+  const pickedHt = picked === "HT" || picked === "中场";
   return {
     ...winner,
     homeName: named.homeName || winner.homeName,
@@ -255,18 +306,20 @@ function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
     homeNameZh: named.homeNameZh || winner.homeNameZh,
     awayNameZh: named.awayNameZh || winner.awayNameZh,
     id,
-    minute: picked || clocked.minute || winner.minute,
-    statusText: picked || clocked.statusText || winner.statusText,
+    homeScore: bestHome,
+    awayScore: bestAway,
+    minute: pickedHt ? "HT" : (picked || clocked.minute || winner.minute),
+    statusText: pickedHt ? "中场" : (picked || clocked.statusText || winner.statusText),
     homeYellow: Math.max(a.homeYellow, b.homeYellow),
     awayYellow: Math.max(a.awayYellow, b.awayYellow),
     homeRed: Math.max(a.homeRed, b.homeRed),
     awayRed: Math.max(a.awayRed, b.awayRed),
     homeCorners: winner.homeCorners ?? other.homeCorners ?? a.homeCorners ?? b.homeCorners,
     awayCorners: winner.awayCorners ?? other.awayCorners ?? a.awayCorners ?? b.awayCorners,
-    clockSeconds: clocked.clockSeconds ?? winner.clockSeconds,
+    clockSeconds: pickedHt ? null : (clocked.clockSeconds ?? winner.clockSeconds),
     clockSyncedAt: clocked.clockSyncedAt ?? winner.clockSyncedAt,
-    timerRunning: clocked.timerRunning ?? winner.timerRunning,
-    period: clocked.period ?? winner.period,
+    timerRunning: pickedHt ? false : (clocked.timerRunning ?? winner.timerRunning),
+    period: pickedHt ? 1 : (clocked.period ?? winner.period),
     kickoff,
   };
 }
