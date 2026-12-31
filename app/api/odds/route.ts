@@ -1,5 +1,6 @@
 import { loadMatchDetail } from "@/lib/espn";
 import { loadLiveScoreDetail } from "@/lib/livescore";
+import { chooseOddsTrend, hasOddsTrendHistory } from "@/lib/crown-odds-trend";
 import { loadBookOddsHistory, loadBookmakerBooks, loadSelectedBook, resolveBetsEventId } from "@/lib/market";
 import { normalizeMarketBook } from "@/lib/quote-price";
 import { peekBetsFootballMatch } from "@/lib/bets-football";
@@ -104,6 +105,25 @@ export async function GET(request: Request) {
           : "bet365";
       const historyBook = books.find((item) => item.source === source) || market;
       const finished = match?.state === "post" || peekBetsFootballMatch(id, token)?.state === "post";
+      if (url.searchParams.get("trend") === "1") {
+        const crownBook = books.find((item) => item.source === "crown") || null;
+        const crownHistory = await loadBookOddsHistory(eventId, token, "crown", match?.kickoff || "", "football", crownBook, finished);
+        const bet365History = hasOddsTrendHistory(crownHistory)
+          ? []
+          : await loadBookOddsHistory(eventId, token, "bet365", match?.kickoff || "", "football", books.find((item) => item.source === "bet365") || market, finished);
+        const chosen = chooseOddsTrend(crownHistory, bet365History);
+        return Response.json({
+          ok: true,
+          book: market,
+          books,
+          requested: book,
+          history: chosen.history,
+          opening: chosen.history[0] || null,
+          closing: chosen.history.length ? chosen.history[chosen.history.length - 1] : null,
+          historyNote: "",
+          source: chosen.source,
+        }, { headers: LIVE_HEADERS });
+      }
       const strictCrown = url.searchParams.get("strict") === "1";
       let history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook, finished);
       let historyNote = history.length ? "" : (strictCrown ? "暂无变化" : "暂无变盘记录");

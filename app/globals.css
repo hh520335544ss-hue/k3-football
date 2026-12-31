@@ -4712,6 +4712,15 @@ html:not([data-theme="light"]) .depth-tilt::after {
 }
 .crown-odds-trend-head b { font-size: 14px; }
 .crown-odds-trend-head span { color: var(--muted); font-size: 12px; }
+.odds-trend-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.odds-trend-summary b { font-weight: 750; }
 .crown-odds-market { display: grid; gap: 6px; }
 .crown-odds-market > em { font-style: normal; color: var(--gold); font-size: 12px; font-weight: 750; }
 .crown-odds-list {

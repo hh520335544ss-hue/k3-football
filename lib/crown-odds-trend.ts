@@ -82,3 +82,97 @@ export function crownTrendVisible(source: string | null | undefined, points: Odd
   if (!isCrownHistorySource(source) || !points?.length) return false;
   return crownMarketChanged(points, "ah") || crownMarketChanged(points, "ou");
 }
+
+export type OddsTrendSource = "crown" | "bet365" | "";
+
+export interface OddsTrendSummary {
+  openMinute: string;
+  liveMinute: string;
+  openLine: string;
+  liveLine: string;
+  lineArrow: string;
+  openLeft: string;
+  liveLeft: string;
+  leftArrow: string;
+  openRight: string;
+  liveRight: string;
+  rightArrow: string;
+}
+
+const CHANGE_LIST_LIMIT = 6;
+
+export function oddsTrendSourceLabel(source: string | null | undefined): string {
+  const value = (source || "").trim().toLowerCase();
+  if (value === "crown" || value === "singbet") return "皇冠";
+  if (value === "bet365") return "Bet365";
+  return "";
+}
+
+export function hasOddsTrendHistory(points: OddsHistoryPoint[] | null | undefined): boolean {
+  if (!points?.length) return false;
+  return points.some((point) => pointHasMarket(point, "ah") || pointHasMarket(point, "ou"));
+}
+
+/** Prefer real Crown snapshots. Bet365 is used only when Crown history is absent. */
+export function chooseOddsTrend(crown: OddsHistoryPoint[] | null | undefined, bet365: OddsHistoryPoint[] | null | undefined): { source: OddsTrendSource; history: OddsHistoryPoint[] } {
+  if (hasOddsTrendHistory(crown)) return { source: "crown", history: crown || [] };
+  if (hasOddsTrendHistory(bet365)) return { source: "bet365", history: bet365 || [] };
+  return { source: "", history: [] };
+}
+
+export function oddsTrendVisible(source: string | null | undefined, points: OddsHistoryPoint[] | null | undefined): boolean {
+  return Boolean(oddsTrendSourceLabel(source)) && hasOddsTrendHistory(points);
+}
+
+function formatMarketLine(line: number | null, kind: CrownTrendKind): string {
+  if (line == null) return "—";
+  return kind === "ah" ? signedAh(line) : formatLineNumber(line);
+}
+
+function formatMarketWater(value: number | null, format: OddsFormat): string {
+  return value == null ? "—" : formatOdds(value, format);
+}
+
+export function oddsTrendSummary(points: OddsHistoryPoint[], kind: CrownTrendKind, format: OddsFormat): OddsTrendSummary | null {
+  const rows = crownMarketPoints(points, kind);
+  if (!rows.length) return null;
+  const open = rows[0];
+  const live = rows[rows.length - 1];
+  const [openLine, openLeft, openRight] = marketValues(open, kind);
+  const [liveLine, liveLeft, liveRight] = marketValues(live, kind);
+  return {
+    openMinute: open.minute || "初盘",
+    liveMinute: live.minute || "即时",
+    openLine: formatMarketLine(openLine, kind),
+    liveLine: formatMarketLine(liveLine, kind),
+    lineArrow: rows.length > 1 ? arrow(openLine, liveLine) : "",
+    openLeft: formatMarketWater(openLeft, format),
+    liveLeft: formatMarketWater(liveLeft, format),
+    leftArrow: rows.length > 1 ? arrow(openLeft, liveLeft) : "",
+    openRight: formatMarketWater(openRight, format),
+    liveRight: formatMarketWater(liveRight, format),
+    rightArrow: rows.length > 1 ? arrow(openRight, liveRight) : "",
+  };
+}
+
+export function oddsTrendChanges(points: OddsHistoryPoint[], kind: CrownTrendKind, format: OddsFormat, limit = CHANGE_LIST_LIMIT): CrownTrendRow[] {
+  const rows = crownMarketPoints(points, kind);
+  const changes: CrownTrendRow[] = [];
+  for (let index = 1; index < rows.length; index += 1) {
+    const prev = marketValues(rows[index - 1], kind);
+    const next = marketValues(rows[index], kind);
+    if (!prev.some((value, slot) => value != null && next[slot] != null && value !== next[slot])) continue;
+    const point = rows[index];
+    changes.push({
+      key: `${point.at}-${point.minute}-${index}`,
+      minute: point.minute || "—",
+      line: formatMarketLine(next[0], kind),
+      lineArrow: arrow(prev[0], next[0]),
+      left: formatMarketWater(next[1], format),
+      leftArrow: arrow(prev[1], next[1]),
+      right: formatMarketWater(next[2], format),
+      rightArrow: arrow(prev[2], next[2]),
+    });
+  }
+  return changes.length > limit ? changes.slice(-limit) : changes;
+}

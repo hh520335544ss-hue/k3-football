@@ -15,7 +15,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
-import { CROWN_TREND_EMPTY, crownTrendRows, crownTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
+import { oddsTrendChanges, oddsTrendSourceLabel, oddsTrendSummary, oddsTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
 import { moneyQuotePriced, preferPricedMoney, preferPricedSide, sideQuotePriced } from "@/lib/quote-price";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
@@ -103,63 +103,77 @@ function OddsTrendChart({ points, kind }: { points: OddsHistoryPoint[]; kind: Mo
   );
 }
 
-function CrownOddsTrend({
+function arrowClass(mark: string): string {
+  return mark === "↑" ? "water-up" : mark === "↓" ? "water-down" : "";
+}
+
+function OddsTrendBoard({
   history,
   source,
-  note,
   format,
   liveLabel,
 }: {
   history: OddsHistoryPoint[];
   source: string;
-  note: string;
   format: OddsFormat;
   liveLabel: string;
 }) {
-  const visible = crownTrendVisible(source, history);
+  const label = oddsTrendSourceLabel(source);
+  if (!oddsTrendVisible(source, history) || !label) return null;
   return (
-    <section className="crown-odds-trend" aria-label="皇冠走势">
+    <section className="crown-odds-trend" aria-label="盘口走势">
       <div className="crown-odds-trend-head">
-        <b>皇冠走势</b>
-        <span>初盘 → {liveLabel}</span>
+        <b>盘口走势</b>
+        <span>{label} · 初盘 → {liveLabel}</span>
       </div>
-      {!visible ? <p className="odds-note">{note || CROWN_TREND_EMPTY}</p> : (
-        <>
-          <CrownTrendMarket title="亚盘" kind="ah" history={history} format={format} />
-          <CrownTrendMarket title="大小球" kind="ou" history={history} format={format} />
-        </>
-      )}
+      <OddsTrendMarket title="亚盘" kind="ah" history={history} format={format} liveLabel={liveLabel} />
+      <OddsTrendMarket title="大小球" kind="ou" history={history} format={format} liveLabel={liveLabel} />
     </section>
   );
 }
 
-function CrownTrendMarket({
+function OddsTrendMarket({
   title,
   kind,
   history,
   format,
+  liveLabel,
 }: {
   title: string;
   kind: CrownTrendKind;
   history: OddsHistoryPoint[];
   format: OddsFormat;
+  liveLabel: string;
 }) {
-  const rows = crownTrendRows(history, kind, format);
+  const summary = oddsTrendSummary(history, kind, format);
+  if (!summary) return null;
+  const changes = oddsTrendChanges(history, kind, format);
   return (
     <div className="crown-odds-market">
       <em>{title}</em>
-      {rows.length ? (
+      <p className="odds-trend-summary">
+        <span>{summary.openMinute} {summary.openLine} {summary.openLeft}/{summary.openRight}</span>
+        <span>→</span>
+        <span>
+          {summary.liveMinute || liveLabel}{" "}
+          <b className={arrowClass(summary.lineArrow)}>{summary.liveLine}{summary.lineArrow}</b>{" "}
+          <b className={arrowClass(summary.leftArrow)}>{summary.liveLeft}{summary.leftArrow}</b>
+          /
+          <b className={arrowClass(summary.rightArrow)}>{summary.liveRight}{summary.rightArrow}</b>
+        </span>
+      </p>
+      {changes.length ? (
         <ol className="crown-odds-list">
-          {rows.map((row) => (
+          {changes.map((row) => (
             <li key={`${kind}-${row.key}`}>
               <span>{row.minute}</span>
-              <b>{row.line}{row.lineArrow}</b>
-              <span className={row.leftArrow === "↑" ? "water-up" : row.leftArrow === "↓" ? "water-down" : ""}>{row.left}{row.leftArrow}</span>
-              <span className={row.rightArrow === "↑" ? "water-up" : row.rightArrow === "↓" ? "water-down" : ""}>{row.right}{row.rightArrow}</span>
+              <b className={arrowClass(row.lineArrow)}>{row.line}{row.lineArrow}</b>
+              <span className={arrowClass(row.leftArrow)}>{row.left}{row.leftArrow}</span>
+              <span className={arrowClass(row.rightArrow)}>{row.right}{row.rightArrow}</span>
             </li>
           ))}
         </ol>
-      ) : <p className="odds-note">{CROWN_TREND_EMPTY}</p>}
+      ) : null}
     </div>
   );
 }
@@ -373,9 +387,8 @@ export function OddsBoard({
   const [moveKind, setMoveKind] = useState<MoveKind>("ah");
   const [moveHistory, setMoveHistory] = useState<OddsHistoryPoint[]>([]);
   const [moveNote, setMoveNote] = useState("");
-  const [crownHistory, setCrownHistory] = useState<OddsHistoryPoint[]>([]);
-  const [crownSource, setCrownSource] = useState("");
-  const [crownNote, setCrownNote] = useState("正在读取皇冠走势…");
+  const [trendHistory, setTrendHistory] = useState<OddsHistoryPoint[]>([]);
+  const [trendSource, setTrendSource] = useState("");
   const book = picked || match.market || null;
   const rows = books.length ? books : book ? [book] : [];
 
@@ -444,27 +457,24 @@ export function OddsBoard({
     let cancelled = false;
     const headers: Record<string, string> = {};
     if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
-    setCrownHistory([]);
-    setCrownSource("");
-    setCrownNote("正在读取皇冠走势…");
-    safeFetchJson<{ history?: OddsHistoryPoint[]; historyNote?: string; source?: string }>(
-      `/api/odds?id=${encodeURIComponent(match.id)}&book=crown-bet365&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=crown&strict=1`,
+    setTrendHistory([]);
+    setTrendSource("");
+    safeFetchJson<{ history?: OddsHistoryPoint[]; source?: string }>(
+      `/api/odds?id=${encodeURIComponent(match.id)}&book=crown-bet365&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&trend=1`,
       { cache: "no-store", headers },
-      "皇冠走势暂时无法读取",
+      "盘口走势暂时无法读取",
     )
       .then((json) => {
         if (cancelled) return;
         const source = typeof json.source === "string" ? json.source : "";
         const rows = Array.isArray(json.history) ? json.history : [];
-        setCrownSource(source);
-        setCrownHistory(rows);
-        setCrownNote(crownTrendVisible(source, rows) ? "" : CROWN_TREND_EMPTY);
+        setTrendSource(source);
+        setTrendHistory(rows);
       })
       .catch(() => {
         if (!cancelled) {
-          setCrownHistory([]);
-          setCrownSource("");
-          setCrownNote("皇冠走势暂时无法读取");
+          setTrendHistory([]);
+          setTrendSource("");
         }
       });
     return () => {
@@ -608,7 +618,7 @@ export function OddsBoard({
         </section>
       ) : null}
 
-      <CrownOddsTrend history={crownHistory} source={crownSource} note={crownNote} format={format} liveLabel={match.state === "post" ? "终盘" : "即时"} />
+      <OddsTrendBoard history={trendHistory} source={trendSource} format={format} liveLabel={match.state === "post" ? "终盘" : "即时"} />
 
       {oddsView === "board" ? (
       <>
