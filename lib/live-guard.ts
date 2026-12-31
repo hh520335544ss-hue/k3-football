@@ -264,17 +264,17 @@ export function blankFuturePrematch<T extends Match>(match: T, now = Date.now())
   };
 }
 
-export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate()): T[] {
+export function guardFootballBoard<T extends Match>(matches: T[], date: string, today = formatSingaporeDate(), now = Date.now()): T[] {
   const next: T[] = [];
   for (const match of matches) {
-    const guarded = blankFuturePrematch(settleStaleSingleSource(holdPrematureLive(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match)), Date.now()))));
+    const guarded = blankFuturePrematch(settleStaleSingleSource(holdPrematureLive(settleOverduePre(restoreFutureKickoff(demoteFutureLive(demoteZombieMatch(match, today) || match, now), now), now), now), now), now);
     if (!guarded) continue;
     if (date === today && guarded.singaporeDate && guarded.singaporeDate < today && guarded.state !== "in") continue;
-    if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded)) continue;
+    if (date === today && isPendingFixture(guarded) && kickoffAlreadyPassed(guarded, now)) continue;
     if (!belongsOnFootballDate(guarded, date, today)) continue;
     next.push(guarded);
   }
-  return hideConflictingGhosts(next);
+  return hideConflictingGhosts(next, now);
 }
 
 export function isZombieTick(tick: Pick<LiveTick, "state" | "minute" | "statusText">): boolean {

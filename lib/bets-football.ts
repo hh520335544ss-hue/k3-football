@@ -733,6 +733,77 @@ function bothTeamNamesMatch(left: Match, right: Match): boolean {
   ));
 }
 
+const SIDE_TOKEN_DROP = new Set(["al", "el", "fc", "sc", "cf", "club", "the", "riyadh"]);
+
+function sideTokens(value: string): string[] {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length >= 4 && !SIDE_TOKEN_DROP.has(token));
+}
+
+function tokenOverlap(left: string, right: string): boolean {
+  const a = sideTokens(left);
+  const b = sideTokens(right);
+  if (!a.length || !b.length || a.length !== b.length) return false;
+  return a.every((token) => b.includes(token)) && b.every((token) => a.includes(token));
+}
+
+function sideLooseMatch(left: Match, right: Match, leftSide: "home" | "away", rightSide: "home" | "away"): boolean {
+  const a = fixtureNameLabels(left, leftSide);
+  const b = fixtureNameLabels(right, rightSide);
+  return a.some((name) => b.some((other) => (
+    aliasTeamsMatch(name, other)
+    || teamNamesMatch(name, other, true)
+    || tokenOverlap(name, other)
+    || name === other
+  )));
+}
+
+function bothSidesLooseMatch(left: Match, right: Match): boolean {
+  const direct = sideLooseMatch(left, right, "home", "home") && sideLooseMatch(left, right, "away", "away");
+  const swapped = sideLooseMatch(left, right, "home", "away") && sideLooseMatch(left, right, "away", "home");
+  return direct || swapped;
+}
+
+function oneSideLooseMatch(left: Match, right: Match): boolean {
+  return sideLooseMatch(left, right, "home", "home")
+    || sideLooseMatch(left, right, "away", "away")
+    || sideLooseMatch(left, right, "home", "away")
+    || sideLooseMatch(left, right, "away", "home");
+}
+
+function kickoffEqual(left: Match, right: Match): boolean {
+  const kickA = Date.parse(left.kickoff);
+  const kickB = Date.parse(right.kickoff);
+  return Number.isFinite(kickA) && Number.isFinite(kickB) && kickA === kickB;
+}
+
+function scoreStateConsistent(left: Match, right: Match): boolean {
+  const leftScored = left.home.score != null && left.away.score != null;
+  const rightScored = right.home.score != null && right.away.score != null;
+  if (leftScored && rightScored && (left.home.score !== right.home.score || left.away.score !== right.away.score)) return false;
+  if (left.state === "post" && right.state === "pre") return false;
+  if (right.state === "post" && left.state === "pre") return false;
+  return true;
+}
+
+function sharedBetsEventId(left: Match, right: Match): string {
+  const leftId = left.betsEventId || (left.id.startsWith("bf-") ? left.id.slice(3) : "");
+  const rightId = right.betsEventId || (right.id.startsWith("bf-") ? right.id.slice(3) : "");
+  return leftId && leftId === rightId ? leftId : "";
+}
+
+function kickoffWithinHours(left: Match, right: Match, hours: number): boolean {
+  const kickA = Date.parse(left.kickoff);
+  const kickB = Date.parse(right.kickoff);
+  return Number.isFinite(kickA) && Number.isFinite(kickB) && Math.abs(kickA - kickB) <= hours * 60 * 60_000;
+}
+
 const betsBoardNames = new Map<string, { home: string; away: string; kickoff: string }>();
 
 function rememberBetsBoardNames(rows: Match[]): void {
@@ -756,15 +827,45 @@ function betsReferenceNames(eventId: string, rows: Match[]): { home: string[]; a
   return { home: [saved.home], away: [saved.away], kickoff: rows.find((row) => row.betsEventId === eventId)?.kickoff || "" };
 }
 
+function refSideMatch(names: string[], ref: string[]): boolean {
+  return names.some((name) => ref.some((other) => aliasTeamsMatch(name, other) || teamNamesMatch(name, other, true) || tokenOverlap(name, other) || name === other));
+}
+
 function betsNameScore(match: Match, ref: { home: string[]; away: string[]; kickoff: string }): number {
-  if (ref.kickoff && match.kickoff && !kickoffWithinHalfHour(match.kickoff, ref.kickoff, 30)) return 0;
+  if (ref.kickoff && match.kickoff && !kickoffWithinHours(match, { kickoff: ref.kickoff } as Match, 3)) return 0;
   const home = fixtureNameLabels(match, "home");
   const away = fixtureNameLabels(match, "away");
-  const direct = sideNamesMatch(home, ref.home, true) && sideNamesMatch(away, ref.away, true);
-  const swapped = sideNamesMatch(home, ref.away, true) && sideNamesMatch(away, ref.home, true);
+  const direct = refSideMatch(home, ref.home) && refSideMatch(away, ref.away);
+  const swapped = refSideMatch(home, ref.away) && refSideMatch(away, ref.home);
   if (direct || swapped) return 2;
-  if (sideNamesMatch(home, ref.home, true) || sideNamesMatch(away, ref.away, true) || sideNamesMatch(home, ref.away, true) || sideNamesMatch(away, ref.home, true)) return 1;
+  if (refSideMatch(home, ref.home) || refSideMatch(away, ref.away) || refSideMatch(home, ref.away) || refSideMatch(away, ref.home)) return 1;
   return 0;
+}
+
+function crossedBetsBinding(left: Match, right: Match): boolean {
+  const eventId = sharedBetsEventId(left, right);
+  if (!eventId) return false;
+  const ref = betsReferenceNames(eventId, [left, right]);
+  if (!ref || !ref.home.length || !ref.away.length) return false;
+  const leftScore = left.id === `bf-${eventId}` ? 2 : betsNameScore(left, ref);
+  const rightScore = right.id === `bf-${eventId}` ? 2 : betsNameScore(right, ref);
+  return Math.max(leftScore, rightScore) >= 1 && Math.min(leftScore, rightScore) < Math.max(leftScore, rightScore);
+}
+
+function mergeBySharedNames(left: Match, right: Match): boolean {
+  if (left.sport && right.sport && left.sport !== right.sport) return false;
+  if (!genderCompatible(left, right) || !fixtureSquadAgrees(left, right)) return false;
+  if (crossedBetsBinding(left, right)) return false;
+  const bothSides = bothSidesLooseMatch(left, right);
+  // ESPN lists Al Nassr v Al Hilal at 16:30 UTC; BetsAPI lists 15:00 UTC. Both sides match, so the pair still joins inside 3 hours.
+  if (bothSides && kickoffWithinHours(left, right, 3)) return true;
+  if (!fixtureKickoffAgrees(left, right)) return false;
+  if (bothSides) return true;
+  const eventId = sharedBetsEventId(left, right);
+  if (!eventId || !kickoffEqual(left, right) || !scoreStateConsistent(left, right) || !oneSideLooseMatch(left, right)) return false;
+  const ref = betsReferenceNames(eventId, [left, right]);
+  if (!ref || !ref.home.length || !ref.away.length) return false;
+  return betsNameScore(left, ref) === 2 && betsNameScore(right, ref) === 2;
 }
 
 function unbindBetsEvent(match: Match): Match {
@@ -810,6 +911,7 @@ function dropCrossedBindings(matches: Match[]): Match[] {
 
 function maybeSameFixture(left: Match, right: Match): boolean {
   if (left.id === right.id) return true;
+  if (mergeBySharedNames(left, right)) return true;
   if (!fixtureKickoffAgrees(left, right) || !fixtureSquadAgrees(left, right)) return false;
   const leftPair = pairAlias(left);
   const rightPair = pairAlias(right);
@@ -1310,10 +1412,13 @@ function genderCompatible(left: Match, right: Match): boolean {
 }
 
 function kickoffMaybeClose(base: Match, bets: Match): boolean {
-  return fixtureKickoffAgrees(base, bets);
+  if (fixtureKickoffAgrees(base, bets)) return true;
+  return bothSidesLooseMatch(base, bets) && kickoffWithinHours(base, bets, 3) && fixtureSquadAgrees(base, bets);
 }
 
 function sameBetsFixture(base: Match, bets: Match): boolean {
+  if (mergeBySharedNames(base, bets)) return true;
+  if (crossedBetsBinding(base, bets)) return false;
   if (base.sport && bets.sport && base.sport !== bets.sport) return false;
   if (!genderCompatible(base, bets)) return false;
   const kickA = Date.parse(base.kickoff);

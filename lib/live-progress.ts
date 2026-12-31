@@ -28,13 +28,31 @@ function squadSideAgrees(left: Match, right: Match): boolean {
   return straight || swapped;
 }
 
+function heldTokenOverlap(left: string, right: string): boolean {
+  const tokens = (value: string) => value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length >= 4 && token !== "al" && token !== "el" && token !== "fc" && token !== "sc" && token !== "riyadh");
+  const a = tokens(left);
+  const b = tokens(right);
+  if (!a.length || !b.length || a.length !== b.length) return false;
+  return a.every((token) => b.includes(token)) && b.every((token) => a.includes(token));
+}
+
 function sameHeldFixture(left: Match, right: Match): boolean {
   if (left.id && left.id === right.id) return true;
-  if (!kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 30) || !squadSideAgrees(left, right)) return false;
+  if (!squadSideAgrees(left, right)) return false;
   const labels = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
-  if (fixtureSidesMatch(labels(left, "home"), labels(left, "away"), labels(right, "home"), labels(right, "away"), matchGenderLabels(left), matchGenderLabels(right))) return true;
   const names = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
-  const sideHit = (a: Match, b: Match, side: "home" | "away") => names(a, side).some((name) => names(b, side).some((other) => aliasTeamsMatch(name, other) || name === other));
+  const sideHit = (a: Match, b: Match, side: "home" | "away") => names(a, side).some((name) => names(b, side).some((other) => aliasTeamsMatch(name, other) || name === other || heldTokenOverlap(name, other)));
+  const bothSides = Boolean(fixtureSidesMatch(labels(left, "home"), labels(left, "away"), labels(right, "home"), labels(right, "away"), matchGenderLabels(left), matchGenderLabels(right)))
+    || (sideHit(left, right, "home") && sideHit(left, right, "away"));
+  if (bothSides && kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 180)) return true;
+  if (!kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 30)) return false;
   return sideHit(left, right, "home") && sideHit(left, right, "away");
 }
 

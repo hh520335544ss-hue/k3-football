@@ -192,7 +192,7 @@ async function main() {
   check("single source within the hour stays upcoming", recent.state === "pre" && recent.statusText === "未开", `${recent.state} ${recent.statusText}`);
   const sourced = settleStaleSingleSource({ ...stale, betsEventId: "123" }, now);
   check("matched live source is not forced pending", sourced.state === "pre" && sourced.statusText === "未开", `${sourced.state} ${sourced.statusText}`);
-  const guarded = guardFootballBoard([stale], "2026-12-31", "2026-12-31");
+  const guarded = guardFootballBoard([stale], "2026-12-31", "2026-12-31", now);
   check("guard shows stale espn friendly as pending", guarded[0]?.statusText === "待定" && guarded[0]?.state === "other", `${guarded[0]?.state} ${guarded[0]?.statusText}`);
 
   const crestless = ["圣乔治体育会女足", "乔马瓦尔里奥尔斯阿卡德姆女足", "卢亚恩多福温达蒂翁女足", "肖莫奥阿", "皇家女足", "亚实基伦马卡比", "塔帕托", "塞尔希培美洲", "桑塔克鲁兹纳塔尔", "卡塔拉诺", "戈亚图巴", "SE加马", "帕尔梅伊拉"];
