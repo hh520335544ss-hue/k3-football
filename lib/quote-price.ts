@@ -34,7 +34,7 @@ export function preferPricedMoney(live: MoneyQuote | null | undefined, open: Mon
   return null;
 }
 
-export function normalizeMarketBook(book: MarketBook): MarketBook {
+export function normalizeMarketBook(book: MarketBook, fillLiveFromOpen = true): MarketBook {
   const ahOpen = sideQuotePriced(book.ahOpen) ? book.ahOpen : null;
   const ouOpen = sideQuotePriced(book.ouOpen) ? book.ouOpen : null;
   const mlOpen = moneyQuotePriced(book.mlOpen) ? book.mlOpen : null;
@@ -42,13 +42,13 @@ export function normalizeMarketBook(book: MarketBook): MarketBook {
   return {
     ...book,
     ahOpen,
-    ahLive: preferPricedSide(book.ahLive, ahOpen),
+    ahLive: fillLiveFromOpen ? preferPricedSide(book.ahLive, ahOpen) : (sideQuotePriced(book.ahLive) ? book.ahLive : null),
     ouOpen,
-    ouLive: preferPricedSide(book.ouLive, ouOpen),
+    ouLive: fillLiveFromOpen ? preferPricedSide(book.ouLive, ouOpen) : (sideQuotePriced(book.ouLive) ? book.ouLive : null),
     mlOpen,
-    mlLive: preferPricedMoney(book.mlLive, mlOpen),
+    mlLive: fillLiveFromOpen ? preferPricedMoney(book.mlLive, mlOpen) : (moneyQuotePriced(book.mlLive) ? book.mlLive : null),
     cornerOpen,
-    cornerLive: preferPricedSide(book.cornerLive, cornerOpen),
+    cornerLive: fillLiveFromOpen ? preferPricedSide(book.cornerLive, cornerOpen) : (sideQuotePriced(book.cornerLive) ? book.cornerLive : null),
   };
 }
 

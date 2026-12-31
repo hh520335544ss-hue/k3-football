@@ -13,6 +13,16 @@ export function formatSingaporeDate(date = new Date()): string {
   }).format(date);
 }
 
+/** ESPN kickoffs such as `2026-12-31T00:00Z` become a full ISO instant. */
+export function fullKickoffIso(value: string): string {
+  const raw = (value || "").trim();
+  if (!raw) return "";
+  const short = raw.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/);
+  const parsed = Date.parse(short ? `${short[1]}:00.000Z` : raw);
+  if (!Number.isFinite(parsed)) return raw;
+  return new Date(parsed).toISOString();
+}
+
 export function formatSingaporeTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "--:--";

@@ -3,13 +3,14 @@ import { loadLiveScoreDetail } from "@/lib/livescore";
 import { chooseOddsTrend, hasOddsTrendHistory } from "@/lib/crown-odds-trend";
 import { loadBookOddsHistory, loadBookmakerBooks, loadSelectedBook, resolveBetsEventId } from "@/lib/market";
 import { normalizeMarketBook } from "@/lib/quote-price";
+import { stampLiveMarket } from "@/lib/live-odds";
 import { peekBetsFootballMatch } from "@/lib/bets-football";
 import { peekMatchSnapshot } from "@/lib/match-snapshot";
 import { impliedConfidence } from "@/lib/odds";
 import { confirmOddsMatchId, hostedPaidKey, validOddsMatchId } from "@/lib/paid-access";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { isValidYmd } from "@/lib/time";
-import type { Match, OddsBookId } from "@/lib/types";
+import type { MarketBook, Match, OddsBookId } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -86,7 +87,10 @@ export async function GET(request: Request) {
   }
   try {
     const match = await matchForOdds(id);
-    const live = (match?.state === "in") || peekBetsFootballMatch(id, token)?.state === "in";
+    const peeked = peekBetsFootballMatch(id, token);
+    const live = (match?.state === "in") || peeked?.state === "in";
+    const oddsMatch = { state: live ? "in" as const : (peeked?.state || match?.state || "pre"), kickoff: peeked?.kickoff || match?.kickoff || "" };
+    const presentBook = (item: MarketBook | null | undefined) => item ? stampLiveMarket(normalizeMarketBook(item, !live), oddsMatch) : item;
     const eventId = match ? await resolveBetsEventId(match, token, "football") : "";
     if (!/^\d{1,12}$/.test(eventId)) {
       return Response.json({ ok: true, book: null, books: [], reason: "这场比赛还没有对应的 BetsAPI 盘口编号" }, { headers: LIVE_HEADERS });
@@ -114,8 +118,8 @@ export async function GET(request: Request) {
         const chosen = chooseOddsTrend(crownHistory, bet365History);
         return Response.json({
           ok: true,
-          book: market,
-          books,
+          book: presentBook(market) ?? null,
+          books: books.map((item) => presentBook(item)).filter((item): item is MarketBook => Boolean(item)),
           requested: book,
           history: chosen.history,
           opening: chosen.history[0] || null,
@@ -139,8 +143,8 @@ export async function GET(request: Request) {
       const payout = impliedConfidence(historyBook?.mlLive?.homeEu, historyBook?.mlLive?.drawEu, historyBook?.mlLive?.awayEu);
       return Response.json({
         ok: true,
-        book: market,
-        books,
+        book: presentBook(market) ?? null,
+        books: books.map((item) => presentBook(item)).filter((item): item is MarketBook => Boolean(item)),
         requested: book,
         history,
         opening: history[0] || null,
@@ -152,8 +156,8 @@ export async function GET(request: Request) {
     }
     return Response.json({
       ok: true,
-      book: market ? normalizeMarketBook(market) : market,
-      books: books.map((item) => normalizeMarketBook(item)),
+      book: presentBook(market) ?? null,
+      books: books.map((item) => presentBook(item)).filter((item): item is MarketBook => Boolean(item)),
       requested: book,
     }, { headers: LIVE_HEADERS });
   } catch {

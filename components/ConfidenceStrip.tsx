@@ -1,6 +1,7 @@
 "use client";
 
 import { multiBookConfidence, type BookConfidence } from "@/lib/odds";
+import { liveMarketFlag } from "@/lib/live-odds";
 import type { MarketBook, Match } from "@/lib/types";
 
 function trend(open: number | null, live: number): string {
@@ -27,9 +28,21 @@ export function ConfidenceStrip({
 }: {
   books?: MarketBook[] | null;
   book?: MarketBook | null;
-  match?: Pick<Match, "market"> | null;
+  match?: Pick<Match, "market" | "state" | "kickoff"> | null;
   compact?: boolean;
 }) {
+  const flag = liveMarketFlag(book || match?.market, match || { state: "pre", kickoff: "" }, "ml");
+  if (flag) {
+    return (
+      <div className={`confidence-strip odds-stale${compact ? " compact" : ""}`} aria-label={`欧指${flag}，不作为即时盘`}>
+        <div className="confidence-strip-head">
+          <b>多机构信心</b>
+          <span className="odds-flag">{flag}</span>
+        </div>
+        <p>即时欧指{flag}，不作为当前盘口</p>
+      </div>
+    );
+  }
   const view = confidenceFrom(books, match, book);
   if (!view) return null;
   const label = view.source === "books" ? `多机构 ${view.books} 家` : "参考欧指";

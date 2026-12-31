@@ -17,6 +17,7 @@ import {
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
 import { oddsTrendChanges, oddsTrendFlatLabel, oddsTrendSourceLabel, oddsTrendSummary, oddsTrendUnchanged, oddsTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
 import { moneyQuotePriced, preferPricedMoney, preferPricedSide, sideQuotePriced } from "@/lib/quote-price";
+import { liveMarketFlag } from "@/lib/live-odds";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
 import { safeFetchJson } from "@/lib/safe-fetch";
@@ -328,8 +329,9 @@ export function listMarketText(match: Match, crown?: CrownTrack): string {
     const ouText = ou ? `大 ${formatLineNumber(ou.value)}` : "";
     return [ahText, ouText].filter(Boolean).join(" · ");
   }
-  const ah = match.market?.ahLive?.line ?? match.referenceLine?.handicap;
-  const ou = match.market?.ouLive?.line ?? match.referenceLine?.overUnder;
+  const liveMatch = match.state === "in";
+  const ah = liveMatch ? match.market?.ahLive?.line : (match.market?.ahLive?.line ?? match.referenceLine?.handicap);
+  const ou = liveMatch ? match.market?.ouLive?.line : (match.market?.ouLive?.line ?? match.referenceLine?.overUnder);
   if (ah == null && ou == null) return "";
   return [ah == null ? "" : handicapSummary(ah), ou == null ? "" : `大 ${formatLineNumber(ou)}`].filter(Boolean).join(" · ");
 }
@@ -702,8 +704,9 @@ export function OddsBoard({
                     <td colSpan={3} className="quote-pack">
                       <QuoteCells quote={preferPricedSide(item.cornerOpen, null)} open={null} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
                     </td>
-                    <td colSpan={3} className="quote-pack">
-                      <QuoteCells quote={preferPricedSide(item.cornerLive, item.cornerOpen)} open={preferPricedSide(item.cornerOpen, null)} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                    <td colSpan={3} className={`quote-pack${liveMarketFlag(item, match, "corner") ? " odds-stale" : ""}`}>
+                      <QuoteCells quote={match.state === "in" ? preferPricedSide(item.cornerLive, null) : preferPricedSide(item.cornerLive, item.cornerOpen)} open={preferPricedSide(item.cornerOpen, null)} format={format} kind={item.cornerKind === "ah" ? "ah" : "ou"} />
+                      {liveMarketFlag(item, match, "corner") ? <em className="odds-flag">{liveMarketFlag(item, match, "corner")}</em> : null}
                     </td>
                   </tr>
                 ))}
@@ -759,22 +762,23 @@ export function OddsBoard({
                       <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.homeEu ?? null, format)}</td>
                       <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.drawEu ?? null, format)}</td>
                       <td>{formatOdds(preferPricedMoney(item.mlOpen, null)?.awayEu ?? null, format)}</td>
-                      <td className={waterClass(item.mlOpen?.homeEu, preferPricedMoney(item.mlLive, item.mlOpen)?.homeEu)}>{waterText(item.mlOpen?.homeEu, preferPricedMoney(item.mlLive, item.mlOpen)?.homeEu ?? null, format)}</td>
-                      <td className={waterClass(item.mlOpen?.drawEu, preferPricedMoney(item.mlLive, item.mlOpen)?.drawEu)}>{waterText(item.mlOpen?.drawEu, preferPricedMoney(item.mlLive, item.mlOpen)?.drawEu ?? null, format)}</td>
-                      <td className={waterClass(item.mlOpen?.awayEu, preferPricedMoney(item.mlLive, item.mlOpen)?.awayEu)}>{waterText(item.mlOpen?.awayEu, preferPricedMoney(item.mlLive, item.mlOpen)?.awayEu ?? null, format)}</td>
+                      <td className={`${waterClass(item.mlOpen?.homeEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.homeEu)}${liveMarketFlag(item, match, "ml") ? " odds-stale" : ""}`}>{waterText(item.mlOpen?.homeEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.homeEu ?? null, format)}{liveMarketFlag(item, match, "ml") ? <em className="odds-flag">{liveMarketFlag(item, match, "ml")}</em> : null}</td>
+                      <td className={`${waterClass(item.mlOpen?.drawEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.drawEu)}${liveMarketFlag(item, match, "ml") ? " odds-stale" : ""}`}>{waterText(item.mlOpen?.drawEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.drawEu ?? null, format)}</td>
+                      <td className={`${waterClass(item.mlOpen?.awayEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.awayEu)}${liveMarketFlag(item, match, "ml") ? " odds-stale" : ""}`}>{waterText(item.mlOpen?.awayEu, (match.state === "in" ? item.mlLive : preferPricedMoney(item.mlLive, item.mlOpen))?.awayEu ?? null, format)}</td>
                     </>
                   ) : (
                     <>
                       <td colSpan={3} className="quote-pack">
                         <QuoteCells quote={preferPricedSide(pill === "ah" ? item.ahOpen : item.ouOpen, null)} open={null} format={format} kind={pill === "ah" ? "ah" : "ou"} />
                       </td>
-                      <td colSpan={3} className="quote-pack">
+                      <td colSpan={3} className={`quote-pack${liveMarketFlag(item, match, pill === "ah" ? "ah" : "ou") ? " odds-stale" : ""}`}>
                         <QuoteCells
-                          quote={preferPricedSide(pill === "ah" ? item.ahLive : item.ouLive, pill === "ah" ? item.ahOpen : item.ouOpen)}
+                          quote={match.state === "in" ? preferPricedSide(pill === "ah" ? item.ahLive : item.ouLive, null) : preferPricedSide(pill === "ah" ? item.ahLive : item.ouLive, pill === "ah" ? item.ahOpen : item.ouOpen)}
                           open={preferPricedSide(pill === "ah" ? item.ahOpen : item.ouOpen, null)}
                           format={format}
                           kind={pill === "ah" ? "ah" : "ou"}
                         />
+                        {liveMarketFlag(item, match, pill === "ah" ? "ah" : "ou") ? <em className="odds-flag">{liveMarketFlag(item, match, pill === "ah" ? "ah" : "ou")}</em> : null}
                       </td>
                     </>
                   )}

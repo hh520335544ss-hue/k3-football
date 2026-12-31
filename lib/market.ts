@@ -9,6 +9,7 @@ import { patchBoardMarkets } from "./board-swr";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
 import { readStoredBook, readStoredHistory, rememberStoredBook, rememberStoredHistory } from "./market-store";
 import { normalizeMarketBook } from "./quote-price";
+import { sourceStampMs, stampLiveMarket } from "./live-odds";
 import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
 
 type Json = Record<string, unknown>;
@@ -106,7 +107,7 @@ export function referenceFromMarket(book: MarketBook | null | undefined): Refere
 
 export function applyMarket(match: Match, book: MarketBook | null | undefined): Match {
   if (!book) return match;
-  const priced = normalizeMarketBook(book);
+  const priced = stampLiveMarket(normalizeMarketBook(book, match.state !== "in"), match);
   return { ...match, market: priced, referenceLine: referenceFromMarket(priced), hasLiveOdds: true };
 }
 
@@ -264,6 +265,18 @@ function rowAddTime(row: Json): number {
   return stamp && stamp > 0 ? stamp : 0;
 }
 
+function rowSuspended(row: Json | null): boolean {
+  if (!row) return false;
+  return [row.home_od, row.draw_od, row.away_od, row.over_od, row.under_od].some((value) => {
+    const text = str(value).trim();
+    return text === "-" || text === "—" || /^suspend/i.test(text);
+  });
+}
+
+function marketStamp(row: Json | null, fallback: unknown): number | null {
+  return sourceStampMs(row?.add_time) ?? sourceStampMs(fallback);
+}
+
 function rowLooksLive(row: Json): boolean {
   const timeStr = str(row.time_str).trim();
   const ss = str(row.ss).trim();
@@ -393,15 +406,22 @@ export function bookFromBets(payload: Json, source: string, sport: SportId): Mar
   const ahRows = odds[`${prefix}_2`];
   const ouRows = odds[`${prefix}_3`];
   const mlRows = odds[`${prefix}_1`];
-  const corner = cornerEnds(odds[`${prefix}_4`]);
-  const ahLive = betsAh(liveOddsRow(ahRows));
-  const ouLive = betsOu(liveOddsRow(ouRows));
-  const mlLive = betsMl(liveOddsRow(mlRows));
+  const cornerRows = odds[`${prefix}_4`];
+  const corner = cornerEnds(cornerRows);
+  const ahLiveRow = liveOddsRow(ahRows);
+  const ouLiveRow = liveOddsRow(ouRows);
+  const mlLiveRow = liveOddsRow(mlRows);
+  const cornerLiveRow = liveOddsRow(cornerRows);
+  const ahLive = betsAh(ahLiveRow);
+  const ouLive = betsOu(ouLiveRow);
+  const mlLive = betsMl(mlLiveRow);
   const ahOpen = betsAh(openOddsRow(ahRows));
   const ouOpen = betsOu(openOddsRow(ouRows));
   const mlOpen = betsMl(openOddsRow(mlRows));
   if (!ahLive && !ouLive && !mlLive && !corner.open && !corner.live) return null;
   const meta = BOOK_LABEL[canonicalBookSource(source)] || { source: "bet365" as const, label: source };
+  const stats = asRecord(payload.stats);
+  const oddsUpdate = asRecord(stats.odds_update || payload.odds_update);
   return normalizeMarketBook(sanitizeOpenBook({
     source: meta.source,
     sourceLabel: meta.label,
@@ -415,6 +435,14 @@ export function bookFromBets(payload: Json, source: string, sport: SportId): Mar
     cornerOpen: corner.open,
     cornerLive: corner.live,
     cornerKind: corner.kind,
+    ahUpdatedAt: marketStamp(ahLiveRow, oddsUpdate[`${prefix}_2`]),
+    ouUpdatedAt: marketStamp(ouLiveRow, oddsUpdate[`${prefix}_3`]),
+    mlUpdatedAt: marketStamp(mlLiveRow, oddsUpdate[`${prefix}_1`]),
+    cornerUpdatedAt: marketStamp(cornerLiveRow, oddsUpdate[`${prefix}_4`]),
+    ahFreshness: rowSuspended(ahLiveRow) ? "suspended" : null,
+    ouFreshness: rowSuspended(ouLiveRow) ? "suspended" : null,
+    mlFreshness: rowSuspended(mlLiveRow) ? "suspended" : null,
+    cornerFreshness: rowSuspended(cornerLiveRow) ? "suspended" : null,
   }));
 }
 
@@ -433,7 +461,7 @@ function summaryMarketRow(node: unknown, which: "open" | "live"): Json | null {
   return Object.keys(row).length ? row : null;
 }
 
-function bookFromSummary(payload: Json, sourceName: string, sport: SportId): MarketBook | null {
+export function bookFromSummary(payload: Json, sourceName: string, sport: SportId): MarketBook | null {
   const results = asRecord(payload.results || payload);
   const block = asRecord(results[sourceName] || results);
   const odds = asRecord(block.odds);
@@ -448,16 +476,21 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
     end = swapped;
   }
   const ahOpen = betsAh(summaryMarketRow(start[`${prefix}_2`], "open"));
-  const ahLive = betsAh(summaryMarketRow(end[`${prefix}_2`], "live")) || ahOpen;
+  const ahEnd = summaryMarketRow(end[`${prefix}_2`], "live");
+  const ahLive = betsAh(ahEnd);
   const ouOpen = betsOu(summaryMarketRow(start[`${prefix}_3`], "open"));
-  const ouLive = betsOu(summaryMarketRow(end[`${prefix}_3`], "live")) || ouOpen;
+  const ouEnd = summaryMarketRow(end[`${prefix}_3`], "live");
+  const ouLive = betsOu(ouEnd);
   const mlOpenRow = summaryMarketRow(start[`${prefix}_1`], "open");
   const mlOpen = mlOpenRow && rowLooksLive(mlOpenRow) ? null : betsMl(mlOpenRow);
-  const mlLive = betsMl(summaryMarketRow(end[`${prefix}_1`], "live")) || mlOpen;
+  const mlEnd = summaryMarketRow(end[`${prefix}_1`], "live");
+  const mlLive = betsMl(mlEnd);
   const cornerOpen = summaryCorner(start[`${prefix}_4`] ?? odds[`${prefix}_4`], "open");
-  const cornerLive = summaryCorner(end[`${prefix}_4`] ?? odds[`${prefix}_4`], "live") || cornerOpen;
-  if (!ahLive && !ouLive && !mlLive && !cornerOpen && !cornerLive) return null;
+  const cornerEndRow = summaryMarketRow(end[`${prefix}_4`] ?? odds[`${prefix}_4`], "live");
+  const cornerLive = summaryCorner(end[`${prefix}_4`] ?? odds[`${prefix}_4`], "live");
+  if (!ahLive && !ouLive && !mlLive && !ahOpen && !ouOpen && !mlOpen && !cornerOpen && !cornerLive) return null;
   const meta = BOOK_LABEL[canonicalBookSource(sourceName)] || { source: "bet365" as const, label: sourceName };
+  const oddsUpdate = asRecord(block.odds_update);
   return normalizeMarketBook(sanitizeOpenBook({
     source: meta.source,
     sourceLabel: meta.label,
@@ -471,7 +504,15 @@ function bookFromSummary(payload: Json, sourceName: string, sport: SportId): Mar
     cornerOpen: cornerOpen?.quote ?? null,
     cornerLive: cornerLive?.quote ?? null,
     cornerKind: cornerLive?.kind || cornerOpen?.kind,
-  }));
+    ahUpdatedAt: marketStamp(ahEnd, oddsUpdate[`${prefix}_2`]),
+    ouUpdatedAt: marketStamp(ouEnd, oddsUpdate[`${prefix}_3`]),
+    mlUpdatedAt: marketStamp(mlEnd, oddsUpdate[`${prefix}_1`]),
+    cornerUpdatedAt: marketStamp(cornerEndRow, oddsUpdate[`${prefix}_4`]),
+    ahFreshness: rowSuspended(ahEnd) ? "suspended" : null,
+    ouFreshness: rowSuspended(ouEnd) ? "suspended" : null,
+    mlFreshness: rowSuspended(mlEnd) ? "suspended" : null,
+    cornerFreshness: rowSuspended(cornerEndRow) ? "suspended" : null,
+  }), false);
 }
 
 async function lookupCornerQuotes(book: MarketBook, eventId: string, source: string, token: string, sport: SportId): Promise<{ book: MarketBook; status: "hit" | "empty" | "failed" }> {
@@ -521,9 +562,10 @@ function sourcesForBook(book: OddsBookId | undefined): string[] {
 async function loadBetsBook(eventId: string, token: string, sport: SportId, bookChoice: OddsBookId = "crown-bet365", live = false): Promise<MarketBook | null> {
   const cacheKey = `odds:bets:c5:${sport}:${eventId}:${bookChoice}:${token.slice(-4)}`;
   const cached = cacheGet<{ book: MarketBook | null }>(cacheKey);
-  if (cached) return cached.book;
+  if (cached) return cached.book ? normalizeMarketBook(cached.book, !live) : cached.book;
   const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
   const sources = sourcesForBook(bookChoice);
+  const fillLive = !live;
   let summaryResults: Json = {};
   try {
     const summary = await fetchBetsApi(`/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`, token);
@@ -537,7 +579,7 @@ async function loadBetsBook(eventId: string, token: string, sport: SportId, book
     if (Object.keys(sourceBlock).length) {
       const fromSummary = bookFromSummary({ results: { [source]: sourceBlock } }, source, sport);
       if (fromSummary?.mlOpen) {
-        const withCorners = await attachCornerQuotes(fromSummary, eventId, source, token, sport);
+        const withCorners = normalizeMarketBook(await attachCornerQuotes(fromSummary, eventId, source, token, sport), fillLive);
         cacheSet(cacheKey, { book: withCorners }, ttl);
         return withCorners;
       }
@@ -552,8 +594,9 @@ async function loadBetsBook(eventId: string, token: string, sport: SportId, book
         if (num(payload.success) === 0) continue;
         const book = bookFromBets(asRecord(payload.results), source, sport);
         if (book) {
-          cacheSet(cacheKey, { book }, ttl);
-          return book;
+          const priced = normalizeMarketBook(book, fillLive);
+          cacheSet(cacheKey, { book: priced }, ttl);
+          return priced;
         }
       } catch {
         /* try fallback bookmaker */
@@ -970,13 +1013,20 @@ function cachedListBook(eventId: string, token: string, live: boolean): MarketBo
   if (!live) {
     const legacy = cacheGet<{ book: MarketBook | null }>(`odds:list:bet365:c6:${eventId}:${token.slice(-4)}`);
     if (legacy) return legacy.book;
-  }
-  const stored = readStoredBook(eventId);
-  if (stored) {
-    cacheSet(listOddsCacheKey(eventId, token, live), { book: stored }, live ? LIVE_LIST_ODDS_TTL_MS : PRE_LIST_ODDS_TTL_MS);
-    return stored;
+    const stored = readStoredBook(eventId);
+    if (stored) {
+      cacheSet(listOddsCacheKey(eventId, token, live), { book: stored }, PRE_LIST_ODDS_TTL_MS);
+      return stored;
+    }
   }
   return undefined;
+}
+
+function storedLiveFallback(eventId: string, token: string): MarketBook | null {
+  const stale = cacheGetStale<{ book: MarketBook | null }>(listOddsCacheKey(eventId, token, true))?.book;
+  if (stale) return withRememberedCorners(stale, eventId, token);
+  const stored = readStoredBook(eventId);
+  return stored ? withRememberedCorners(stored, eventId, token) : null;
 }
 
 async function loadBet365ListSummary(eventId: string, token: string, live = true): Promise<MarketBook | null> {
@@ -984,6 +1034,7 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
   const cached = cachedListBook(eventId, token, live);
   if (cached !== undefined) return cached ? withRememberedCorners(cached, eventId, token) : cached;
   if (betsCoolingDown() || !betsBudgetAllows("odds")) {
+    if (live) return storedLiveFallback(eventId, token);
     const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
     return stale ? withRememberedCorners(stale, eventId, token) : null;
   }
@@ -1008,6 +1059,7 @@ async function loadBet365ListSummary(eventId: string, token: string, live = true
     cacheSet(cacheKey, { book: merged }, ttl);
     return merged;
   } catch {
+    if (live) return storedLiveFallback(eventId, token);
     const stale = cacheGetStale<{ book: MarketBook | null }>(cacheKey)?.book ?? null;
     return stale ? withRememberedCorners(stale, eventId, token) : null;
   }
@@ -1285,7 +1337,7 @@ export async function loadSelectedBook(eventId: string, token: string, sport: Sp
 export async function loadBookmakerBooks(eventId: string, token: string, sport: SportId, live = false): Promise<MarketBook[]> {
   const cacheKey = `odds:bets:all:c5:${sport}:${eventId}:${token.slice(-4)}`;
   const cached = cacheGet<MarketBook[]>(cacheKey);
-  if (cached) return cached.map((book) => normalizeMarketBook(book));
+  if (cached) return cached.map((book) => normalizeMarketBook(book, !live));
   const ttl = live ? BETS_ODDS_TTL_MS : BETS_PRE_ODDS_TTL_MS;
   const books: MarketBook[] = [];
   try {
@@ -1336,8 +1388,8 @@ export async function loadBookmakerBooks(eventId: string, token: string, sport: 
     }
   }
   const stale = cacheGetStale<MarketBook[]>(cacheKey);
-  if (!books.length && stale?.length) return stale.map((book) => normalizeMarketBook(book));
-  const priced = books.map((book) => normalizeMarketBook(book));
+  if (!books.length && stale?.length) return stale.map((book) => normalizeMarketBook(book, !live));
+  const priced = books.map((book) => normalizeMarketBook(book, !live));
   cacheSet(cacheKey, priced, ttl);
   return priced;
 }

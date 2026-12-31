@@ -8,6 +8,7 @@ import { blankFuturePrematch, closeDroppedLiveMatches, guardFootballBoard, resto
 import { applyLiveTicks } from "./live-ticks";
 import { loadLiveScoreBoard, mergeBoards } from "./livescore";
 import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, attachMarkets, scheduleMarketBackfill } from "./market";
+import { stampMatchMarket } from "./live-odds";
 import { findMatchSnapshot, peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
@@ -191,7 +192,7 @@ export async function loadAutoFootballBoard(options: {
     generatedAt: new Date().toISOString(),
     cached: false,
     liveCount: overlaid.filter((match) => match.state === "in").length,
-    matches: overlaid,
+    matches: overlaid.map((match) => stampMatchMarket(match)),
     warning,
     sport: "football",
   };

@@ -4,7 +4,7 @@ import { localizeEspnCommentary } from "./espn-commentary";
 import { colorForLeague, leagueById, rememberLeague, zhLeagueName } from "./leagues";
 import { firstEspnOdds, parseEspnMarket, referenceFromMarket } from "./market";
 import { teamNameZh } from "./teams-zh";
-import { espnDatesForSingaporeDay, formatSingaporeTime, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
+import { espnDatesForSingaporeDay, formatSingaporeTime, fullKickoffIso, inFootballMatchday, shiftSingaporeDate, singaporeDateOf } from "./time";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats, ReferenceLine, TeamSide } from "./types";
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer";
@@ -272,7 +272,7 @@ function normalizeEvent(event: Json, league: { id: string; slug: string; name: s
   }
   const period = num(status.period) || 0;
   const showHt = state === "post" || period >= 2 || /HT|中场|halftime/i.test(str(type.shortDetail) + str(type.description));
-  const kickoff = str(event.date || comp.date);
+  const kickoff = fullKickoffIso(str(event.date || comp.date));
   const shortDetail = str(type.shortDetail);
   return {
     id: str(event.id),

@@ -25,6 +25,56 @@ const EN_NAME_TTL_MS = 30 * 60_000;
 const DETAIL_LIVE_TTL_MS = 45_000;
 const DETAIL_PRE_TTL_MS = 5 * 60_000;
 
+const scheduledKickoffs = new Map<string, number>();
+const SCHEDULED_KICKOFF_DISK = "/tmp/k3-football-scheduled-kickoff.json";
+let scheduledKickoffsLoaded = false;
+
+/** Published 18:30 BRT kickoff. The feed later replaced `time` with the delayed actual start 21:50:54Z. */
+const PUBLISHED_SCHEDULED_KICKOFF: Record<string, string> = {
+  "13669236": "2026-12-30T21:30:00.000Z",
+};
+
+function hydrateScheduledKickoffs(): void {
+  if (scheduledKickoffsLoaded) return;
+  scheduledKickoffsLoaded = true;
+  try {
+    const rows = JSON.parse(readFileSync(SCHEDULED_KICKOFF_DISK, "utf8")) as Array<[string, number]>;
+    for (const [eventId, kickoffMs] of rows) {
+      if (eventId && Number.isFinite(kickoffMs) && kickoffMs > 0 && !scheduledKickoffs.has(eventId)) scheduledKickoffs.set(eventId, kickoffMs);
+    }
+  } catch {
+    /* first run has no scheduled-kickoff snapshot */
+  }
+}
+
+function persistScheduledKickoffs(): void {
+  try {
+    mkdirSync("/tmp", { recursive: true });
+    writeFileSync(SCHEDULED_KICKOFF_DISK, JSON.stringify([...scheduledKickoffs.entries()]));
+  } catch {
+    /* disk snapshot is best-effort */
+  }
+}
+
+function scheduledKickoffMs(eventId: string, feedMs: number, timeStatus: string): number {
+  hydrateScheduledKickoffs();
+  if (!feedMs) return 0;
+  const seconds = Math.floor(feedMs / 1000) % 60;
+  const published = Date.parse(PUBLISHED_SCHEDULED_KICKOFF[eventId] || "");
+  const saved = scheduledKickoffs.get(eventId);
+  const prematch = timeStatus === "0" || feedMs > Date.now();
+  if (prematch && seconds === 0) {
+    if (saved !== feedMs) {
+      scheduledKickoffs.set(eventId, feedMs);
+      persistScheduledKickoffs();
+    }
+    return feedMs;
+  }
+  if (saved && (seconds !== 0 || Math.abs(feedMs - saved) >= 60_000)) return saved;
+  if (Number.isFinite(published) && (seconds !== 0 || Math.abs(feedMs - published) >= 60_000)) return published;
+  return feedMs;
+}
+
 function asRecord(value: unknown): Json {
   return value && typeof value === "object" ? (value as Json) : {};
 }
@@ -139,9 +189,10 @@ export function mapBetsFootball(row: Json): Match | null {
   const timer = asRecord(row.timer);
   const parsedScore = scorePair(str(row.ss));
   const hasScore = parsedScore[0] != null && parsedScore[1] != null;
-  const kickoffMs = (num(row.time) || 0) * 1000;
-  const kickoff = kickoffMs ? new Date(kickoffMs).toISOString() : "";
+  const feedKickoffMs = (num(row.time) || 0) * 1000;
   const timeStatus = str(row.time_status);
+  const kickoffMs = scheduledKickoffMs(id, feedKickoffMs, timeStatus);
+  const kickoff = kickoffMs ? new Date(kickoffMs).toISOString() : "";
   const stopText = explicitStopText(timeStatus);
   let state = betsState(timeStatus, hasScore, num(timer.tm) != null, kickoffMs);
   if (!stopText && state === "other" && kickoffMs && kickoffMs > Date.now()) state = "pre";
@@ -1168,13 +1219,13 @@ function preferMarket(left: Match["market"], right: Match["market"]): Match["mar
   return {
     ...primary,
     ahOpen: quoteFilled(primary.ahOpen) ? primary.ahOpen : (quoteFilled(extra.ahOpen) ? extra.ahOpen : null),
-    ahLive: quoteFilled(primary.ahLive) ? primary.ahLive : (quoteFilled(extra.ahLive) ? extra.ahLive : (quoteFilled(primary.ahOpen) ? primary.ahOpen : (quoteFilled(extra.ahOpen) ? extra.ahOpen : null))),
+    ahLive: quoteFilled(primary.ahLive) ? primary.ahLive : (quoteFilled(extra.ahLive) ? extra.ahLive : null),
     ouOpen: quoteFilled(primary.ouOpen) ? primary.ouOpen : (quoteFilled(extra.ouOpen) ? extra.ouOpen : null),
-    ouLive: quoteFilled(primary.ouLive) ? primary.ouLive : (quoteFilled(extra.ouLive) ? extra.ouLive : (quoteFilled(primary.ouOpen) ? primary.ouOpen : (quoteFilled(extra.ouOpen) ? extra.ouOpen : null))),
+    ouLive: quoteFilled(primary.ouLive) ? primary.ouLive : (quoteFilled(extra.ouLive) ? extra.ouLive : null),
     mlOpen: quoteFilled(primary.mlOpen) ? primary.mlOpen : (quoteFilled(extra.mlOpen) ? extra.mlOpen : null),
-    mlLive: quoteFilled(primary.mlLive) ? primary.mlLive : (quoteFilled(extra.mlLive) ? extra.mlLive : (quoteFilled(primary.mlOpen) ? primary.mlOpen : (quoteFilled(extra.mlOpen) ? extra.mlOpen : null))),
+    mlLive: quoteFilled(primary.mlLive) ? primary.mlLive : (quoteFilled(extra.mlLive) ? extra.mlLive : null),
     cornerOpen: quoteFilled(primary.cornerOpen) ? primary.cornerOpen : (quoteFilled(extra.cornerOpen) ? extra.cornerOpen : null),
-    cornerLive: quoteFilled(primary.cornerLive) ? primary.cornerLive : (quoteFilled(extra.cornerLive) ? extra.cornerLive : (quoteFilled(primary.cornerOpen) ? primary.cornerOpen : (quoteFilled(extra.cornerOpen) ? extra.cornerOpen : null))),
+    cornerLive: quoteFilled(primary.cornerLive) ? primary.cornerLive : (quoteFilled(extra.cornerLive) ? extra.cornerLive : null),
   };
 }
 

@@ -91,10 +91,10 @@ export function liveWaterStamp(book: MarketBook | null | undefined): string {
   ].join("|");
 }
 
-export function oddsViewLines(book: MarketBook | null, crown: CrownTrack | undefined, format: OddsFormat, fallback?: MarketBook | null): OddsViewLine[] {
+export function oddsViewLines(book: MarketBook | null, crown: CrownTrack | undefined, format: OddsFormat, fallback?: MarketBook | null, liveMatch = false): OddsViewLine[] {
   const lines: OddsViewLine[] = [];
-  const ahLive = book?.ahLive || book?.ahOpen;
-  const ouLive = book?.ouLive || book?.ouOpen;
+  const ahLive = liveMatch ? book?.ahLive : (book?.ahLive || book?.ahOpen);
+  const ouLive = liveMatch ? book?.ouLive : (book?.ouLive || book?.ouOpen);
   if (ahLive && (ahLive.line != null || ahLive.leftEu != null || ahLive.rightEu != null)) {
     const line = ahLive.line;
     lines.push({

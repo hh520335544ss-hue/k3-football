@@ -13,6 +13,7 @@ import { ConfidenceStrip } from "@/components/ConfidenceStrip";
 import { listMarketText } from "@/components/OddsBoard";
 import { lineJumpBadge } from "@/lib/odds";
 import { liveWaterStamp, matchHasGenuineOddsMove, oddsViewLines, openLiveMoveLine, primaryListBook } from "@/lib/odds-move";
+import { liveMarketFlag } from "@/lib/live-odds";
 import { SportDetailView } from "@/components/SportDetailView";
 import { GlossySportIcon, HeaderGlyph } from "@/components/SportIcons";
 import { TabIcon, TeamCrest } from "@/components/SportArt";
@@ -2664,7 +2665,10 @@ const MatchRow = memo(function MatchRow({
     lineJumpBadge(match.market?.ouOpen?.line, match.market?.ouLive?.line, "ou") || lineJumpBadge(book?.ouOpen?.line, book?.ouLive?.line, "ou"),
   ].filter(Boolean).join(" ");
   const lines = listLines(match, crown);
-  const oddsLines = oddsView ? oddsViewLines(book || match.market || null, crown, oddsFormat, match.market) : [];
+  const listBook = book || match.market || null;
+  const oddsLines = oddsView ? oddsViewLines(listBook, crown, oddsFormat, match.market, match.state === "in") : [];
+  const ahFlag = oddsView ? liveMarketFlag(listBook, match, "ah") : "";
+  const ouFlag = oddsView ? liveMarketFlag(listBook, match, "ou") : "";
   const openLive = oddsView ? openLiveMoveLine(book || match.market || null, oddsFormat) : "";
   const scoreClass = upcoming ? "pre" : ht ? "ht" : live ? "live" : "";
   const cornerHome = match.corners?.home ?? match.home.corners;
@@ -2735,20 +2739,24 @@ const MatchRow = memo(function MatchRow({
         {oddsView ? (
           <button
             type="button"
-            className={`odds-row-pack${waterMove ? " water-move" : ""}`}
+            className={`odds-row-pack${waterMove ? " water-move" : ""}${ahFlag || ouFlag ? " odds-stale" : ""}`}
             onClick={(event) => {
               event.stopPropagation();
               onOdds?.(match.id);
             }}
           >
-            {oddsLines.length ? oddsLines.map((line) => (
-              <span key={line.label} className="odds-row-line">
+            {oddsLines.length ? oddsLines.map((line) => {
+              const flag = line.label === "让" ? ahFlag : line.label === "大" ? ouFlag : "";
+              return (
+              <span key={line.label} className={`odds-row-line${flag ? " odds-stale" : ""}`}>
                 <b>{line.label} {line.line}</b>
                 <i className={line.leftTone}>{line.left}{line.leftArrow}</i>
                 <i className={line.rightTone}>{line.right}{line.rightArrow}</i>
+                {flag ? <em className="odds-flag">{flag}</em> : null}
                 {line.jump ? <em className={line.jump.includes("升盘") ? "line-jump up" : "line-jump down"}>{line.jump}</em> : null}
               </span>
-            )) : <span className="odds-row-empty">暂无盘口</span>}
+              );
+            }) : (ahFlag || ouFlag) ? <span className="odds-row-empty odds-flag">{ahFlag || ouFlag}</span> : <span className="odds-row-empty">暂无盘口</span>}
             {openLive ? <span className="odds-open-live">{openLive}</span> : null}
           </button>
         ) : null}

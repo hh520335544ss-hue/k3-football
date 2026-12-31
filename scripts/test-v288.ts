@@ -104,10 +104,11 @@ check("shared live hold can reattach a missing live row", leaked.some((row) => r
 const tomorrow = scopeFootballDateList(leaked, "2026-12-31", "2026-12-30");
 check("tomorrow list drops yesterday live rows", tomorrow.length === 1 && tomorrow[0]?.id === "ls-tomorrow", tomorrow.map((row) => row.id).join(","));
 
-const guardedTomorrow = guardFootballBoard([wahdaLive, ahliLive, tomorrowFixture, morning], "2026-12-31", "2026-12-30");
+const boardNow = Date.parse("2026-12-30T04:00:00.000Z");
+const guardedTomorrow = guardFootballBoard([wahdaLive, ahliLive, tomorrowFixture, morning], "2026-12-31", "2026-12-30", boardNow);
 check("guard keeps only the requested matchday", guardedTomorrow.every((row) => row.id !== "ls-1901347" && row.id !== "ls-1901296") && guardedTomorrow.some((row) => row.id === "ls-tomorrow"), guardedTomorrow.map((row) => row.id).join(","));
 
-const guardedToday = guardFootballBoard([wahdaDone, morning], "2026-12-30", "2026-12-30");
+const guardedToday = guardFootballBoard([wahdaDone, morning], "2026-12-30", "2026-12-30", boardNow);
 check("today keeps the finished kickoff and the next-morning fixture", guardedToday.some((row) => row.id === "ls-1901347") && guardedToday.some((row) => row.id === "ls-morning"), guardedToday.map((row) => row.id).join(","));
 
 rememberMatchSnapshots([wahdaDone]);

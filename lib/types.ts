@@ -89,6 +89,8 @@ export interface MoneyQuote {
 
 export type OddsBookId = "crown-bet365" | "bet365" | "sbobet" | "188bet" | "macauslot";
 
+export type MarketFreshness = "current" | "suspended" | "stale";
+
 export interface MarketBook {
   source: "crown" | "bet365" | "sbobet" | "188bet" | "macauslot" | "api-football" | "espn";
   sourceLabel: string;
@@ -102,6 +104,15 @@ export interface MarketBook {
   cornerOpen: SideQuote | null;
   cornerLive: SideQuote | null;
   cornerKind?: "ah" | "ou";
+  /** Source add_time, in unix milliseconds, for the latest quote of each market. */
+  ahUpdatedAt?: number | null;
+  ouUpdatedAt?: number | null;
+  mlUpdatedAt?: number | null;
+  cornerUpdatedAt?: number | null;
+  ahFreshness?: MarketFreshness | null;
+  ouFreshness?: MarketFreshness | null;
+  mlFreshness?: MarketFreshness | null;
+  cornerFreshness?: MarketFreshness | null;
 }
 
 export interface OddsHistoryPoint {
