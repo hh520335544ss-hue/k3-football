@@ -104,10 +104,11 @@ export async function GET(request: Request) {
           : "bet365";
       const historyBook = books.find((item) => item.source === source) || market;
       const finished = match?.state === "post" || peekBetsFootballMatch(id, token)?.state === "post";
+      const strictCrown = url.searchParams.get("strict") === "1";
       let history = await loadBookOddsHistory(eventId, token, source, match?.kickoff || "", "football", historyBook, finished);
-      let historyNote = history.length ? "" : "暂无变盘记录";
+      let historyNote = history.length ? "" : (strictCrown ? "暂无变化" : "暂无变盘记录");
       let historySource = source;
-      if (!history.length && source === "crown") {
+      if (!history.length && source === "crown" && !strictCrown) {
         const fallback = await loadBookOddsHistory(eventId, token, "bet365", match?.kickoff || "", "football", books.find((item) => item.source === "bet365") || historyBook, finished);
         if (fallback.length) {
           history = fallback;

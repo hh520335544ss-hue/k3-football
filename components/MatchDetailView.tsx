@@ -875,6 +875,13 @@ function MomentumChart({ match, momentum }: { match: Match; momentum: ReturnType
   const ticks = [0, 15, 30, 45, 60, 75, 90].filter((tick) => tick <= end);
   const homeEvents = match.events.filter((event) => event.teamId === match.home.id && /\d/.test(event.minute || ""));
   const awayEvents = match.events.filter((event) => event.teamId === match.away.id && /\d/.test(event.minute || ""));
+  if (match.state === "pre" || !momentum.length) {
+    return (
+      <section className="momentum">
+        <p className="empty-detail">{match.state === "pre" ? "开赛后显示攻防势头" : "暂无攻防势头"}</p>
+      </section>
+    );
+  }
   return (
     <section className="momentum">
       <div className="momentum-head">

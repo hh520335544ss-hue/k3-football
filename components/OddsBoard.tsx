@@ -15,6 +15,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
+import { CROWN_TREND_EMPTY, crownTrendRows, crownTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
 import { moneyQuotePriced, preferPricedMoney, preferPricedSide, sideQuotePriced } from "@/lib/quote-price";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
@@ -99,6 +100,67 @@ function OddsTrendChart({ points, kind }: { points: OddsHistoryPoint[]; kind: Mo
       <text x="8" y={height - 2}>{known[0].toFixed(2)}</text>
       <text x={width - 8} y={height - 2} textAnchor="end">{known[known.length - 1].toFixed(2)}</text>
     </svg>
+  );
+}
+
+function CrownOddsTrend({
+  history,
+  source,
+  note,
+  format,
+  liveLabel,
+}: {
+  history: OddsHistoryPoint[];
+  source: string;
+  note: string;
+  format: OddsFormat;
+  liveLabel: string;
+}) {
+  const visible = crownTrendVisible(source, history);
+  return (
+    <section className="crown-odds-trend" aria-label="皇冠走势">
+      <div className="crown-odds-trend-head">
+        <b>皇冠走势</b>
+        <span>初盘 → {liveLabel}</span>
+      </div>
+      {!visible ? <p className="odds-note">{note || CROWN_TREND_EMPTY}</p> : (
+        <>
+          <CrownTrendMarket title="亚盘" kind="ah" history={history} format={format} />
+          <CrownTrendMarket title="大小球" kind="ou" history={history} format={format} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function CrownTrendMarket({
+  title,
+  kind,
+  history,
+  format,
+}: {
+  title: string;
+  kind: CrownTrendKind;
+  history: OddsHistoryPoint[];
+  format: OddsFormat;
+}) {
+  const rows = crownTrendRows(history, kind, format);
+  return (
+    <div className="crown-odds-market">
+      <em>{title}</em>
+      {rows.length ? (
+        <ol className="crown-odds-list">
+          {rows.map((row) => (
+            <li key={`${kind}-${row.key}`}>
+              <span>{row.minute}</span>
+              <b>{row.line}{row.lineArrow}</b>
+              <span className={row.leftArrow === "↑" ? "water-up" : row.leftArrow === "↓" ? "water-down" : ""}>{row.left}{row.leftArrow}</span>
+              <span className={row.rightArrow === "↑" ? "water-up" : row.rightArrow === "↓" ? "water-down" : ""}>{row.right}{row.rightArrow}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="odds-note">{CROWN_TREND_EMPTY}</p>}
+    </div>
   );
 }
 
@@ -311,6 +373,9 @@ export function OddsBoard({
   const [moveKind, setMoveKind] = useState<MoveKind>("ah");
   const [moveHistory, setMoveHistory] = useState<OddsHistoryPoint[]>([]);
   const [moveNote, setMoveNote] = useState("");
+  const [crownHistory, setCrownHistory] = useState<OddsHistoryPoint[]>([]);
+  const [crownSource, setCrownSource] = useState("");
+  const [crownNote, setCrownNote] = useState("正在读取皇冠走势…");
   const book = picked || match.market || null;
   const rows = books.length ? books : book ? [book] : [];
 
@@ -374,6 +439,38 @@ export function OddsBoard({
       cancelled = true;
     };
   }, [oddsView, match.id, match.singaporeDate, bookChoice, betsToken, book?.source]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
+    setCrownHistory([]);
+    setCrownSource("");
+    setCrownNote("正在读取皇冠走势…");
+    safeFetchJson<{ history?: OddsHistoryPoint[]; historyNote?: string; source?: string }>(
+      `/api/odds?id=${encodeURIComponent(match.id)}&book=crown-bet365&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&source=crown&strict=1`,
+      { cache: "no-store", headers },
+      "皇冠走势暂时无法读取",
+    )
+      .then((json) => {
+        if (cancelled) return;
+        const source = typeof json.source === "string" ? json.source : "";
+        const rows = Array.isArray(json.history) ? json.history : [];
+        setCrownSource(source);
+        setCrownHistory(rows);
+        setCrownNote(crownTrendVisible(source, rows) ? "" : CROWN_TREND_EMPTY);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCrownHistory([]);
+          setCrownSource("");
+          setCrownNote("皇冠走势暂时无法读取");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id, match.singaporeDate, betsToken]);
 
   const savedCrown = hasSavedCrown(crown);
   const [ahLine, setAhLine] = useState(crown?.ahLine || "");
@@ -510,6 +607,8 @@ export function OddsBoard({
           ) : moveNote ? null : <p className="empty-detail">暂无变盘记录</p>}
         </section>
       ) : null}
+
+      <CrownOddsTrend history={crownHistory} source={crownSource} note={crownNote} format={format} liveLabel={match.state === "post" ? "终盘" : "即时"} />
 
       {oddsView === "board" ? (
       <>

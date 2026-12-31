@@ -4695,6 +4695,44 @@ html:not([data-theme="light"]) .depth-tilt::after {
 .odds-move-list em { font-style: normal; color: var(--gold); font-weight: 700; }
 .odds-move-list .water-up { color: var(--red); }
 .odds-move-list .water-down { color: var(--green); }
+.crown-odds-trend {
+  display: grid;
+  gap: 8px;
+  margin: 8px 10px 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.crown-odds-trend-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.crown-odds-trend-head b { font-size: 14px; }
+.crown-odds-trend-head span { color: var(--muted); font-size: 12px; }
+.crown-odds-market { display: grid; gap: 6px; }
+.crown-odds-market > em { font-style: normal; color: var(--gold); font-size: 12px; font-weight: 750; }
+.crown-odds-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.crown-odds-list li {
+  display: grid;
+  grid-template-columns: minmax(64px, 1.1fr) minmax(52px, 0.8fr) 1fr 1fr;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.crown-odds-list .water-up { color: var(--red); }
+.crown-odds-list .water-down { color: var(--green); }
 .odds-view-bar {
   display: flex;
   align-items: center;
