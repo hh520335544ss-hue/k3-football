@@ -167,7 +167,8 @@ export async function loadAutoFootballBoard(options: {
     }))));
   });
   const dated = scopeFootballDateList(collapseBetsFixtures(aligned.map((match) => alignKickoffDate(match))), dateParam, today);
-  const overlaid = attachBoardGoals(dated, dated.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
+  const enriched = await enrichFootballStats(dated);
+  const overlaid = attachBoardGoals(enriched, enriched.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
   scheduleGoalSync(overlaid, betsToken);
   rememberMatchIds(overlaid);
@@ -219,6 +220,8 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     date,
   ), date);
   if (!merged.length) throw new Error("live source unreachable");
+  const enriched = await enrichFootballStats(merged);
+  const matches = attachBoardGoals(enriched, enriched.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   return {
     ok: true,
     source: liveScoreMatches.length ? "livescore" : "espn",
@@ -228,8 +231,8 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     fetchedAt: new Date().toISOString(),
     generatedAt: new Date().toISOString(),
     cached: false,
-    liveCount: merged.filter((match) => match.state === "in").length,
-    matches: merged,
+    liveCount: matches.filter((match) => match.state === "in").length,
+    matches,
     sport: "football",
   };
 }

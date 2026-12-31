@@ -29,15 +29,26 @@ function scoreKey(match: Match): string {
   return `${match.home.score ?? ""}-${match.away.score ?? ""}`;
 }
 
+function scoringGoal(event: MatchEvent): boolean {
+  return Boolean(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
+}
+
+function namedGoal(event: MatchEvent): boolean {
+  if (!scoringGoal(event) || !event.minute || /^约/.test(event.minute) || event.unnamed) return false;
+  return Boolean(event.player) && !/^(主队|客队|双方)进球$/.test(event.player);
+}
+
 function realGoals(events: MatchEvent[] | undefined): boolean {
-  return (events || []).some((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute));
+  const goals = (events || []).filter(scoringGoal);
+  return goals.length > 0 && goals.every(namedGoal);
 }
 
 function needsRealMinutes(match: Match): boolean {
   if (match.state !== "in" && match.state !== "post") return false;
   const goals = (match.home.score ?? 0) + (match.away.score ?? 0);
   if (goals <= 0) return false;
-  return !realGoals(match.events);
+  const named = (match.events || []).filter(namedGoal).length;
+  return named < goals || !realGoals(match.events);
 }
 
 function fold(value: string): string {

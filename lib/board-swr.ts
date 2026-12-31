@@ -14,6 +14,7 @@ import { settleFootballClock } from "./football-clock";
 import { alignKickoffDate, scopeFootballDateList } from "./time";
 import { collapseBetsFixtures } from "./bets-football";
 import { stampMatchMarket } from "./live-odds";
+import { stampMatchStats } from "./match-stats";
 import { localizeMatchNames } from "./zh-names";
 
 interface Slot {
@@ -111,7 +112,7 @@ function scopeBoardPayload(value: ScoreboardPayload): ScoreboardPayload {
   if (!value?.matches?.length || (value.sport && value.sport !== "football") || !value.date) return value;
   const dated = value.matches.map((match) => localizeMatchNames(alignKickoffDate(match)));
   const collapsed = collapseBetsFixtures(dated);
-  const matches = scopeFootballDateList(collapsed, value.date).map((match) => stampMatchMarket(alignBoardMatch(match)));
+  const matches = scopeFootballDateList(collapsed, value.date).map((match) => stampMatchStats(stampMatchMarket(alignBoardMatch(match))));
   return { ...value, matches, liveCount: matches.filter((match) => match.state === "in").length };
 }
 

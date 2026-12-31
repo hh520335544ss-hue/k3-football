@@ -1,6 +1,6 @@
 import { aliasTeamsMatch } from "./fixture-alias";
 import { fixtureSidesMatch, kickoffWithinMinutes, matchGenderLabels, squadMarksAgree } from "./fixture-match";
-import { minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
+import { kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import { futurePrematch, restoreFutureKickoff } from "./live-guard";
 import type { Match, MatchState } from "./types";
 
@@ -95,7 +95,9 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   };
   const previousIllegal = minuteExceedsKickoff(previous.minute || previous.statusText, previous.kickoff || incoming.kickoff, previous.period || 1);
   const incomingConfirm = /^(补时|待确认)$/.test(incoming.minute || incoming.statusText || "");
-  const rewindClock = previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0;
+  const incomingHalftime = incoming.minute === "HT" || incoming.minute === "中场" || incoming.statusText === "中场" || incoming.statusText === "HT";
+  const staleHalftime = previous.state === "in" && incoming.state === "in" && incomingHalftime && minuteRank(previous) >= 4600 && kickoffAgeMs(previous.kickoff || incoming.kickoff || "") > 70 * 60_000;
+  const rewindClock = previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && ((minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0) || staleHalftime);
   const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
   return restoreFutureKickoff({
     ...incoming,

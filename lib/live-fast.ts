@@ -1,11 +1,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadBetsInplay } from "./bets-football";
+import { boardCacheKey, peekBoardPayload } from "./board-swr";
 import { aliasTeamsMatch } from "./fixture-alias";
 import { espnLeagueIsWomen, isWomenLabel, teamNamesMatch } from "./fixture-match";
-import { pickElapsedMinute, settleFootballClock } from "./football-clock";
+import { kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute, pickElapsedMinute, settleFootballClock } from "./football-clock";
 import { isZombieLive, isZombieTick } from "./live-guard";
+import { tickMatches } from "./live-ticks";
 import { loadLiveScoreLive } from "./livescore";
 import { LIVE_MAX_AGE_MS, freshLiveTicks } from "./live-fresh";
+import { formatSingaporeDate } from "./time";
 import type { LiveTick, Match } from "./types";
 import { localizeTeamName } from "./zh-names";
 
@@ -455,8 +458,94 @@ async function refresh(token: string): Promise<FastSnapshot> {
   return timed;
 }
 
+function minuteRank(raw: string): number {
+  const parsed = parseFootballMinute((raw || "").replace(/'/g, ""));
+  return parsed ? parsed.base * 100 + parsed.extra : -1;
+}
+
+function hostedBoardMatches(): Match[] {
+  const key = boardCacheKey({ sport: "football", date: formatSingaporeDate(), tab: "", provider: "auto", tokenHint: "hosted:hosted" });
+  return peekBoardPayload(key)?.matches || [];
+}
+
+function boardMatchForTick(tick: LiveTick, matches: Match[]): Match | undefined {
+  const eventId = tick.id.startsWith("bf-") ? tick.id.slice(3) : "";
+  return matches.find((match) => match.id === tick.id)
+    || (eventId ? matches.find((match) => match.betsEventId === eventId || match.id === `bf-${eventId}`) : undefined)
+    || matches.find((match) => tickMatches(match, tick));
+}
+
+function halftimeTick(tick: LiveTick): boolean {
+  return tick.minute === "HT" || tick.minute === "中场" || tick.statusText === "中场" || tick.statusText === "HT";
+}
+
+/** Publish the same live clock and merged id that /api/matches is already serving. */
+export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoardMatches(), now = Date.now()): LiveTick[] {
+  return ticks.map((tick) => {
+    const match = boardMatchForTick(tick, matches);
+    const finished = tick.state === "post" || match?.state === "post";
+    const id = match?.id || tick.id;
+    if (finished) {
+      return {
+        ...tick,
+        id,
+        state: "post",
+        minute: "",
+        statusText: match?.statusText && /点球完|加时完|完场/.test(match.statusText) ? match.statusText : "完场",
+        period: Math.max(match?.period || 0, tick.period || 0, 2),
+        timerRunning: false,
+        clockSeconds: null,
+        homeScore: match?.home.score ?? tick.homeScore,
+        awayScore: match?.away.score ?? tick.awayScore,
+      };
+    }
+    if (!match || match.state !== "in") {
+      const kick = Date.parse(match?.kickoff || tick.kickoff || "");
+      if (match?.state === "pre" && Number.isFinite(kick) && kick > now) {
+        return {
+          ...tick,
+          id,
+          state: "pre",
+          minute: "",
+          statusText: match.statusText || "未开",
+          timerRunning: false,
+          period: 0,
+          homeScore: match.home.score,
+          awayScore: match.away.score,
+        };
+      }
+      if (halftimeTick(tick) && kickoffAgeMs(tick.kickoff || "", now) > 70 * 60_000 && minuteRank(tick.minute) < 4600) {
+        return { ...tick, id };
+      }
+      return { ...tick, id, period: tick.period || 1 };
+    }
+    const boardMinute = match.minute || match.statusText || "";
+    const tickMinute = tick.minute || tick.statusText || "";
+    const boardRank = minuteRank(boardMinute);
+    const tickRank = minuteRank(tickMinute);
+    const boardHeld = /^(补时|待确认|中场|HT)$/.test(boardMinute) || /^(补时|待确认|中场)$/.test(match.statusText || "");
+    const boardLegal = boardHeld || (boardRank >= 0 && !minuteExceedsKickoff(boardMinute, match.kickoff || tick.kickoff || "", match.period || 1, now));
+    const staleHt = halftimeTick(tick) && (boardRank >= 4600 || kickoffAgeMs(match.kickoff || tick.kickoff || "", now) > 70 * 60_000);
+    const useBoard = boardLegal && (boardHeld || staleHt || boardRank >= tickRank || tickRank < 0);
+    if (!useBoard) return { ...tick, id, period: tick.period || match.period || 1 };
+    return {
+      ...tick,
+      id,
+      minute: match.minute,
+      statusText: match.statusText || match.minute,
+      period: match.period || tick.period || 1,
+      clockSeconds: match.clockSeconds ?? tick.clockSeconds,
+      clockSyncedAt: match.clockSyncedAt ?? tick.clockSyncedAt,
+      timerRunning: match.timerRunning ?? tick.timerRunning,
+      homeScore: tick.homeScore ?? match.home.score,
+      awayScore: tick.awayScore ?? match.away.score,
+      kickoff: tick.kickoff || match.kickoff,
+    };
+  });
+}
+
 function presentSnapshot(snapshot: FastSnapshot, now = Date.now()): FastSnapshot {
-  const ticks = freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now);
+  const ticks = alignLiveTicks(freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString(), now), hostedBoardMatches(), now);
   return { ...snapshot, ticks, stale: now - snapshot.at > LIVE_MAX_AGE_MS };
 }
 

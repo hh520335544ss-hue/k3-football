@@ -38,6 +38,7 @@ const RULES: HeatRule[] = [
   { tier: 1, score: 80, zh: ["国王杯"], slugs: ["esp.copa_del_rey"], pattern: /copa del rey|国王杯/i, country: /西班牙|spain|国王杯/i, reject: /女|青年/i },
   { tier: 1, score: 80, zh: ["意大利杯"], slugs: ["ita.coppa_italia"], pattern: /coppa italia|意大利杯/i, country: /意大利|italy|意大利杯/i, reject: /女|青年/i },
   { tier: 1, score: 80, zh: ["德国杯"], slugs: ["ger.dfb_pokal"], pattern: /dfb[-\s]?pokal|德国杯/i, country: /德国|germany|德国杯/i, reject: /女|青年/i },
+  { tier: 1, score: 79, zh: ["葡萄牙杯"], slugs: ["por.taca", "por.taca.portugal", "ls:葡萄牙:葡萄牙杯"], pattern: /ta[cç]a de portugal|portugal cup|葡萄牙杯/i, country: /葡萄牙|portugal|葡萄牙杯/i, reject: /女|青年/i },
   { tier: 1, score: 78, zh: ["中职篮", "CBA"], slugs: ["cba"], pattern: /\bcba\b|中职篮/i, country: /cba|中职篮|中国|china/i, reject: /女|青年/i },
   { tier: 1, score: 76, zh: ["葡超"], slugs: ["por.1"], pattern: /primeira|liga portugal|葡超/i, country: /葡萄牙|portugal|葡超/i, reject: /女|青年|liga portugal 2|葡甲/i },
   { tier: 1, score: 74, zh: ["荷甲"], slugs: ["ned.1"], pattern: /eredivisie|荷甲/i, country: /荷兰|netherlands|holland|荷甲/i, reject: /女|青年|eerste|荷乙/i },

@@ -29,12 +29,52 @@ function num(value: unknown): number | null {
   return null;
 }
 
+function blankZeroPair(pair: [number | null, number | null] | undefined): [number | null, number | null] | undefined {
+  if (!pair) return pair;
+  return pair[0] === 0 && pair[1] === 0 ? [null, null] : pair;
+}
+
+function sanitizeHalf(stats: Match["stats"]): Match["stats"] {
+  if (!stats) return stats;
+  const on = stats.shotsOnTarget || [null, null];
+  const shots: [number | null, number | null] = [
+    stats.shots?.[0] != null && on[0] != null && stats.shots[0] < on[0] ? null : stats.shots?.[0] ?? null,
+    stats.shots?.[1] != null && on[1] != null && stats.shots[1] < on[1] ? null : stats.shots?.[1] ?? null,
+  ];
+  if (shots[0] === 0 && (on[0] || 0) > 0) shots[0] = null;
+  if (shots[1] === 0 && (on[1] || 0) > 0) shots[1] = null;
+  const fouls = stats.fouls?.[0] === 0 && stats.fouls?.[1] === 0 && (on[0] || 0) + (on[1] || 0) > 0
+    ? [null, null] as [null, null]
+    : stats.fouls;
+  return {
+    ...stats,
+    possession: blankZeroPair(stats.possession) || stats.possession,
+    shots,
+    fouls,
+  };
+}
+
+export function sanitizeMatchStats(stats: Match["stats"]): Match["stats"] {
+  if (!stats) return stats;
+  const next = sanitizeHalf(stats);
+  if (!next) return next;
+  if (!stats.halves) return next;
+  return {
+    ...next,
+    halves: {
+      first: stats.halves.first ? sanitizeHalf(stats.halves.first) : null,
+      second: stats.halves.second ? sanitizeHalf(stats.halves.second) : null,
+    },
+  };
+}
+
 export function stampMatchStats(match: Match): Match {
   const homeCorners = match.home.corners;
   const awayCorners = match.away.corners;
   const corners = homeCorners != null && awayCorners != null ? { home: homeCorners, away: awayCorners } : null;
   return {
     ...match,
+    stats: sanitizeMatchStats(match.stats),
     corners,
     yellowCards: { home: match.home.yellow, away: match.away.yellow },
     redCards: { home: match.home.red, away: match.away.red },
@@ -151,7 +191,10 @@ export async function enrichFootballStats(matches: Match[]): Promise<Match[]> {
 
   await mapPool(liveScoreJobs, CONCURRENCY, deadline, async ({ match, index }) => {
     const eid = match.id.slice(3);
-    const facts = await loadLiveScoreMatchFacts(eid, match.state === "in", match.home.id, match.away.id, false);
+    const goals = (match.home.score ?? 0) + (match.away.score ?? 0);
+    const unnamedGoal = (match.events || []).some((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && (event.unnamed || /^(主队|客队|双方)进球$/.test(event.player || "")));
+    const needEvents = (match.state === "in" || match.state === "post") && goals > 0 && (unnamedGoal || !(match.events || []).some((event) => event.scoring || event.type === "goal"));
+    const facts = await loadLiveScoreMatchFacts(eid, match.state === "in", match.home.id, match.away.id, needEvents);
     if (facts) next[index] = stampMatchStats(applyLiveScoreFacts(next[index], facts));
   });
 

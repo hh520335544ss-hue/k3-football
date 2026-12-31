@@ -2,7 +2,7 @@ import { loadBetsFootballBoard, loadBetsFootballDetail } from "./bets-football";
 import { loadEspnMatchExtras } from "./espn-commentary";
 import { mergeMatchEvents } from "./finish";
 import { localizeEventLines, toSimplifiedZh } from "./event-zh";
-import { loadLiveScoreBoard, loadLiveScoreDetail } from "./livescore";
+import { loadLiveScoreBoard, loadLiveScoreDetail, loadLiveScoreMatchFacts } from "./livescore";
 import { resolveBetsEventId } from "./market";
 import {
   detailNeedsBackfill,
@@ -166,6 +166,16 @@ export async function backfillMatchDetail(detail: MatchDetail, betsToken: string
   }
   const stillMissing = scored && !(next.events || []).some((event) => event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal");
   const stillUnnamed = stillMissing || (next.events || []).some((event) => event.unnamed || !event.player || /^(主队|客队|双方)/.test(event.player));
+  if (stillUnnamed && next.id.startsWith("ls-")) {
+    try {
+      const facts = await loadLiveScoreMatchFacts(next.id.slice(3), next.state === "in", next.home.id, next.away.id, true);
+      if (facts?.events?.length) {
+        next = { ...next, events: mergeMatchEvents(next.events || [], facts.events, next.home.id, next.away.id) };
+      }
+    } catch {
+      /* keep the current events if LiveScore incidents are briefly unavailable */
+    }
+  }
   if (stillUnnamed) {
     try {
       const extras = await loadEspnMatchExtras(next);

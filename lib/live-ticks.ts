@@ -65,11 +65,20 @@ function unifiedStatus(minute: string, statusText: string): string {
   return statusText || minute;
 }
 
+function staleHalftimeTick(match: Match, tick: LiveTick): boolean {
+  const tickHt = tick.minute === "HT" || tick.minute === "中场" || tick.statusText === "中场" || tick.statusText === "HT";
+  if (!tickHt) return false;
+  if (minuteRank(match.minute || match.statusText) >= 4600) return true;
+  const kick = Date.parse(match.kickoff || "");
+  return Number.isFinite(kick) && Date.now() - kick > 70 * 60_000;
+}
+
 function fresherMinute(match: Match, tick: LiveTick): string {
   const next = tick.minute || match.minute;
   if (!next) return match.minute;
   if (match.state === "post") return match.minute;
   if (tick.state !== "in" || match.state !== "in") return next;
+  if (staleHalftimeTick(match, tick)) return match.minute;
   if (/中场|HT|中断|腰斩|暂停|完场|补时|待确认/.test(next) || /中场|HT/.test(match.minute || "")) return next;
   return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
 }

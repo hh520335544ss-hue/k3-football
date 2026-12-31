@@ -1,6 +1,7 @@
 import { buildLiveCommentary } from "./commentary";
 import { eventSideOf, inferGoalSidesFromScore } from "./finish";
 import { minuteValue } from "./match-visual";
+import { playerDisplayName } from "./player-zh";
 import type { Match, MatchDetail, MatchEvent } from "./types";
 
 const globalGoals = globalThis as typeof globalThis & {
@@ -405,7 +406,7 @@ export function lastGoalText(match: Match): string {
   const goals = scoringEvents(match.events).filter((event) => event.minute);
   const last = [...goals].sort((a, b) => minuteValue(a.minute) - minuteValue(b.minute) || Number(/^约/.test(a.minute)) - Number(/^约/.test(b.minute))).at(-1);
   if (!last) return "";
-  const named = last.player && !/^(主队|客队|双方)/.test(last.player) && !last.unnamed ? last.player : "";
+  const named = last.player && !/^(主队|客队|双方)/.test(last.player) && !last.unnamed ? playerDisplayName(last.player) : "";
   const side = creditedSide(match, last);
   const who = named || (side === "away" ? match.away.nameZh : side === "home" ? match.home.nameZh : "") || (last.teamId === match.away.id ? "客队" : "主队");
   return `${who} ${last.minute}`.trim();

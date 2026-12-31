@@ -6,7 +6,7 @@ import { rememberTeamNamePair, cachedTeamNameZh, localizeTeamName } from "./zh-n
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { playerDisplayName } from "./player-zh";
-import { normalizeUnnamedEvent } from "./finish";
+import { mergeMatchEvents, normalizeUnnamedEvent } from "./finish";
 import { fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { holdPrematureLive } from "./live-guard";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
@@ -1107,7 +1107,8 @@ function unifyMergedFixture(kept: Match, live: Match, espn: Match): Match {
   };
   return {
     ...kept,
-    id: liveOdds !== espnOdds ? oddsSide.id : kept.id,
+    // Keep the LiveScore id so list cards, live-fast ticks, and the detail page stay on one fixture.
+    id: /^ls-\d/.test(live.id) ? live.id : (liveOdds !== espnOdds ? oddsSide.id : kept.id),
     leagueName: oddsSide.leagueName || kept.leagueName,
     leagueNameZh,
     betsEventId: kept.betsEventId || live.betsEventId || aligned.betsEventId,
@@ -1422,14 +1423,35 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
   return { events, yellow, red, penaltyKicks: parseShootoutKicks(payload) };
 }
 
+function shotTotal(row: Json): number | null {
+  const on = num(row.Shon);
+  const off = num(row.Shof);
+  const blocked = num(row.Shbl);
+  const partsKnown = on != null || off != null || blocked != null;
+  const sum = partsKnown ? (on || 0) + (off || 0) + (blocked || 0) : null;
+  const total = num(row.Ths);
+  // LiveScore often leaves Ths at 0 while shots on/off target are already populated.
+  if (sum != null && sum > 0 && (total == null || total <= 0 || (on != null && total < on))) return sum;
+  if (total != null && total > 0) return total;
+  if (total === 0 && sum === 0) return null;
+  return total ?? sum;
+}
+
+function blankPair(pair: [number | null, number | null]): [number | null, number | null] {
+  return pair[0] === 0 && pair[1] === 0 ? [null, null] : pair;
+}
+
 function statsFromRows(home: Json, away: Json): MatchStats {
-  const shots = (row: Json) => num(row.Ths) ?? ((num(row.Shon) || 0) + (num(row.Shof) || 0) + (num(row.Shbl) || 0) || null);
+  const cards = (num(home.Ycs) || 0) + (num(away.Ycs) || 0) + (num(home.Rcs) || 0) + (num(away.Rcs) || 0);
+  const shotBits = (num(home.Shon) || 0) + (num(away.Shon) || 0) + (num(home.Shof) || 0) + (num(away.Shof) || 0);
+  const fouls: [number | null, number | null] = [num(home.Fls), num(away.Fls)];
   return {
-    possession: [num(home.Pss), num(away.Pss)],
-    shots: [shots(home), shots(away)],
+    possession: blankPair([num(home.Pss), num(away.Pss)]),
+    shots: [shotTotal(home), shotTotal(away)],
     shotsOnTarget: [num(home.Shon), num(away.Shon)],
     corners: [num(home.Cos), num(away.Cos)],
-    fouls: [num(home.Fls), num(away.Fls)],
+    // A 0-0 foul line beside cards or shots is an empty LiveScore placeholder, not a real zero.
+    fouls: fouls[0] === 0 && fouls[1] === 0 && (cards > 0 || shotBits > 0) ? [null, null] : fouls,
   };
 }
 
@@ -1515,9 +1537,9 @@ export async function loadLiveScoreMatchFacts(
   needEvents = false,
 ): Promise<LiveScoreFacts | null> {
   const ttl = live ? 3_500 : 20 * 60_000;
-  const cacheKey = `ls:facts:v6:${LOCALE}:${eid}:${live ? "in" : "post"}:${needEvents ? "full" : "list"}`;
+  const cacheKey = `ls:facts:v7:${LOCALE}:${eid}:${live ? "in" : "post"}:${needEvents ? "full" : "list"}`;
   const cached = cacheGet<LiveScoreFacts>(cacheKey);
-  if (cached && (!needEvents || cached.events.length || cached.yellowCards)) return cached;
+  if (cached && (!needEvents || cached.events.length)) return cached;
 
   const [statsPayload, incidentPayload] = await Promise.all([
     fetchJsonTimeout(`${HOST}/statistics/soccer/${eid}?countryCode=SG&locale=${LOCALE}`, 2800).catch(() => null),
@@ -1551,7 +1573,7 @@ export async function loadLiveScoreMatchFacts(
     penaltyKicks: parsed?.penaltyKicks ?? cached?.penaltyKicks ?? null,
   };
   cacheSet(cacheKey, facts, ttl);
-  if (!needEvents) cacheSet(`ls:facts:v6:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
+  if (!needEvents) cacheSet(`ls:facts:v7:${LOCALE}:${eid}:${live ? "in" : "post"}:list`, facts, ttl);
   return facts;
 }
 
@@ -1567,7 +1589,7 @@ export function applyLiveScoreFacts(match: Match, facts: LiveScoreFacts): Match 
     home: { ...match.home, corners: homeCorners, yellow: yellow.home, red: red.home },
     away: { ...match.away, corners: awayCorners, yellow: yellow.away, red: red.away },
     stats: facts.stats ?? match.stats,
-    events: facts.events.length ? facts.events : match.events,
+    events: facts.events.length ? mergeMatchEvents(match.events || [], facts.events, match.home.id, match.away.id) : match.events,
     penaltyKicks: facts.penaltyKicks ?? match.penaltyKicks ?? null,
     corners: homeCorners != null && awayCorners != null ? { home: homeCorners, away: awayCorners } : match.corners ?? null,
     yellowCards: yellow,
@@ -1873,7 +1895,9 @@ export async function loadLiveScoreDetail(id: string): Promise<MatchDetail> {
             const full = fold(player.name);
             return full === needle || full.includes(needle) || needle.includes(full) || player.name.toLowerCase().includes(raw.toLowerCase().replace(/^[a-z]\.\s*/i, ""));
           });
-          return hit?.name || raw;
+          // Keep the incident name when the lineup only has a shorter surname.
+          if (hit?.name && fold(hit.name).length >= needle.length) return hit.name;
+          return raw;
         };
         for (const event of events) {
           event.player = fullName(event.player);

@@ -50,6 +50,7 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/mali\s*league\s*women|mali\s*league\s*女足|马里联女足/i, "马里联女足"],
   [/america\s*friendlies|美洲友谊赛/i, "美洲友谊赛"],
   [/carling|carabao|efl cup|english league cup|英联杯|(?<!泰)联赛杯/i, "联赛杯"],
+  [/ta[cç]a de portugal|portugal cup|葡萄牙杯/i, "葡萄牙杯"],
   [/liga\s*portugal\s*2|portugal\s*segunda(?:\s*liga)?|segunda\s*liga.*portugal|葡萄牙甲|葡甲/i, "葡甲"],
   [/a-?league\s*women|australia(?:n)?\s*a\s*league\s*women|澳大利亚a联女足|澳女足/i, "澳女足"],
   [/uae\s*u-?21\s*cup|uaeu21cup|阿联酋杯u21|阿联酋u21杯/i, "阿联酋U21杯"],

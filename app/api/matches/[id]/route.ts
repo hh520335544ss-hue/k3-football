@@ -25,6 +25,8 @@ import { applyLiveTicks } from "@/lib/live-ticks";
 import { blankFuturePrematch, closeZombieMatch, settleStaleSingleSource } from "@/lib/live-guard";
 import { ensureFootballWarmup } from "@/lib/ensure-warm";
 import { capDetailGoals, ensureGoalEvents } from "@/lib/goal-fallback";
+import { eventHasNamedPlayer } from "@/lib/finish";
+import { sanitizeMatchStats } from "@/lib/match-stats";
 import { settleLiveMatch } from "@/lib/bets-football";
 
 export const dynamic = "force-dynamic";
@@ -138,14 +140,14 @@ async function finishFootballDetail(
   } else if (expectHistory && !retrying && !analysisHasHistory(analysis)) {
     analysisPending = true;
   }
-  const realGoalMinutes = (events: MatchDetail["events"] | undefined) => (events || []).filter((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && event.minute && !/^约/.test(event.minute)).length;
-  const filledReal = realGoalMinutes(filled.events);
-  const enrichedReal = realGoalMinutes(enriched.events);
+  const namedGoals = (events: MatchDetail["events"] | undefined) => (events || []).filter((event) => (event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal") && eventHasNamedPlayer(event)).length;
+  const filledNamed = namedGoals(filled.events);
+  const enrichedNamed = namedGoals(enriched.events);
   const merged = ensureGoalEvents(reconcileEventSides({
     ...filled,
     ...enriched,
-    events: enrichedReal > filledReal ? enriched.events : filledReal > enrichedReal ? filled.events : filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
-    stats: filled.stats || enriched.stats,
+    events: enrichedNamed > filledNamed ? enriched.events : filledNamed > enrichedNamed ? filled.events : filled.events.length >= (enriched.events || []).length ? filled.events : enriched.events,
+    stats: sanitizeMatchStats(filled.stats || enriched.stats),
     lineups: filled.lineups,
     commentary: filled.commentary,
   }) as MatchDetail);

@@ -1051,9 +1051,15 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     const liveScore = [preferred, current, match].find((row) => row.id.startsWith("ls-"));
     const primary = oddsOnly || (keepLiveScore && liveScore ? liveScore : (inplay && inplay.id.startsWith("bf-") ? inplay : (finished || preferred)));
     const settled = inplay ? inplay : (finished || primary);
+    const statsFilled = (stats: Match["stats"] | undefined) => Boolean(stats && [stats.possession, stats.shots, stats.shotsOnTarget, stats.corners, stats.fouls].some((pair) => pair && (pair[0] != null || pair[1] != null)));
+    const namedGoals = (row: Match) => (row.events || []).filter((event) => (event.scoring || event.type === "goal") && event.player && !event.unnamed && !/^(主队|客队|双方)进球$/.test(event.player)).length;
+    const statsSource = statsFilled(primary.stats) ? primary : statsFilled(liveScore?.stats) ? liveScore : statsFilled(other.stats) ? other : primary;
+    const eventSource = namedGoals(primary) >= namedGoals(other) ? primary : other;
     out[index] = {
       ...primary,
-      id: primary.id,
+      id: liveScore?.id || primary.id,
+      stats: statsSource?.stats ?? primary.stats,
+      events: eventSource.events?.length ? eventSource.events : primary.events,
       betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || other.betsEventId || finished?.betsEventId),
       state: inplay ? "in" : settled.state,
       minute: inplay?.minute || settled.minute,
@@ -1605,9 +1611,14 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const oddsSide = rowHasOdds(keep) && !rowHasOdds(drop) ? keep : rowHasOdds(drop) && !rowHasOdds(keep) ? drop : null;
     const liveSide = oddsSide || (keep.id.startsWith("ls-") ? keep : inplay && inplay.id.startsWith("bf-") ? inplay : keep.id.startsWith("bf-") ? drop : keep);
     const primary = oddsSide || (liveSide.id.startsWith("ls-") ? liveSide : (inplay && inplay.id.startsWith("bf-") ? inplay : liveSide));
+    const liveScore = [keep, drop].find((row) => row.id.startsWith("ls-"));
+    const namedGoals = (row: Match) => (row.events || []).filter((event) => (event.scoring || event.type === "goal") && event.player && !event.unnamed && !/^(主队|客队|双方)进球$/.test(event.player)).length;
+    const eventSource = namedGoals(keep) >= namedGoals(drop) ? keep : drop;
     deduped[index] = {
       ...primary,
-      id: primary.id,
+      id: liveScore?.id || primary.id,
+      events: eventSource.events?.length ? eventSource.events : primary.events,
+      stats: primary.stats || liveScore?.stats || drop.stats,
       betsEventId: inplay?.betsEventId || (inplay?.id.startsWith("bf-") ? inplay.id.replace(/^bf-/, "") : primary.betsEventId || betsSide?.betsEventId),
       state: inplay ? "in" : primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.state : primary.state,
       minute: inplay?.minute || (primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.minute : primary.minute),

@@ -327,6 +327,9 @@ const FULL_NAME_ZH: Record<string, string> = {
   "in beom": "仁范",
   "hwang in beom": "黄仁范",
   "samu aghehowa": "萨穆·阿格霍瓦",
+  "tiago ventura": "文图拉",
+  "lucas duarte": "卢卡斯·杜阿尔特",
+  "lucas da costa duarte": "卢卡斯·杜阿尔特",
 };
 
 const SYLLABLES: Array<[string, string]> = [
