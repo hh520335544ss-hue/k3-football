@@ -7,7 +7,7 @@ import { isHotMatch } from "./heat";
 import { leagueById } from "./leagues";
 import { patchBoardMarkets } from "./board-swr";
 import { americanToEu, formatAhLabel, formatLineNumber, parseAmerican } from "./odds";
-import { readStoredBook, rememberStoredBook } from "./market-store";
+import { readStoredBook, readStoredHistory, rememberStoredBook, rememberStoredHistory } from "./market-store";
 import { normalizeMarketBook } from "./quote-price";
 import type { MarketBook, Match, MoneyQuote, OddsBookId, OddsHistoryPoint, ReferenceLine, SideQuote, SportId } from "./types";
 
@@ -1409,15 +1409,58 @@ export async function loadBookOddsHistory(
   const canonical = canonicalBookSource(source);
   const cacheKey = `odds:bets:history:v2:${sport}:${eventId}:${canonical}:${finished ? "ft" : "open"}:${token.slice(-4)}`;
   const cached = cacheGet<OddsHistoryPoint[]>(cacheKey);
-  if (cached) return cached;
+  if (cached?.length) return cached;
+  const kept = keptOddsHistory(cacheKey);
+  if (cached && !cached.length && !kept?.length) return [];
+  const attempts = canonical === "bet365" ? 3 : 1;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await waitHistoryRetry(attempt === 1 ? 400 : 1200);
+    if (betsCoolingDown() || !betsBudgetAllows("odds")) break;
+    const loaded = await fetchBookOddsHistory(eventId, token, canonical, kickoff, sport, fallbackBook, finished);
+    if (loaded?.length) {
+      cacheSet(cacheKey, loaded, BETS_ODDS_TTL_MS);
+      rememberStoredHistory(cacheKey, loaded);
+      return loaded;
+    }
+    if (loaded && !loaded.length) break;
+  }
+  if (kept?.length) {
+    cacheSet(cacheKey, kept, BETS_ODDS_TTL_MS);
+    return kept;
+  }
+  cacheSet(cacheKey, [], 15_000);
+  return [];
+}
+
+function keptOddsHistory(cacheKey: string): OddsHistoryPoint[] | null {
+  const stale = cacheGetStale<OddsHistoryPoint[]>(cacheKey);
+  if (stale?.length) return stale;
+  return readStoredHistory(cacheKey);
+}
+
+function waitHistoryRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchBookOddsHistory(
+  eventId: string,
+  token: string,
+  canonical: string,
+  kickoff: string,
+  sport: SportId,
+  fallbackBook: MarketBook | null,
+  finished: boolean,
+): Promise<OddsHistoryPoint[] | null> {
   const aliases = canonical === "crown" ? ["crown", "singbet"] : [canonical];
   const prefix = sport === "basketball" ? "18" : "1";
+  let sawSuccess = false;
   for (const alias of aliases) {
     try {
       const payload = await fetchBetsApi(
         `/v2/event/odds?event_id=${encodeURIComponent(eventId)}&source=${encodeURIComponent(alias)}&odds_market=1,2,3`,
         token,
       );
+      sawSuccess = true;
       if (num(payload.success) === 0) continue;
       const odds = asRecord(asRecord(payload.results).odds || payload.results);
       const byTime = (rows: Json[]) => [...rows].sort((a, b) => (num(a.add_time) || 0) - (num(b.add_time) || 0));
@@ -1466,14 +1509,12 @@ export async function loadBookOddsHistory(
       const sampled = sampleHistory(points);
       if (sampled.length) sampled[0] = openingHistoryPoint(points, fallbackBook);
       if (finished && sampled.length) sampled[sampled.length - 1] = { ...sampled[sampled.length - 1], minute: "终盘" };
-      cacheSet(cacheKey, sampled, BETS_ODDS_TTL_MS);
       return sampled;
     } catch {
       /* try the next alias */
     }
   }
-  cacheSet(cacheKey, [], 15_000);
-  return [];
+  return sawSuccess ? [] : null;
 }
 
 function openingHistoryPoint(points: OddsHistoryPoint[], book: MarketBook | null): OddsHistoryPoint {

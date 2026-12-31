@@ -155,6 +155,14 @@ export function oddsTrendSummary(points: OddsHistoryPoint[], kind: CrownTrendKin
   };
 }
 
+export function oddsTrendUnchanged(points: OddsHistoryPoint[], kind: CrownTrendKind): boolean {
+  return crownMarketPoints(points, kind).length > 0 && !crownMarketChanged(points, kind);
+}
+
+export function oddsTrendFlatLabel(liveLabel: string): string {
+  return `初盘 = ${liveLabel || "即时"} (未变盘)`;
+}
+
 export function oddsTrendChanges(points: OddsHistoryPoint[], kind: CrownTrendKind, format: OddsFormat, limit = CHANGE_LIST_LIMIT): CrownTrendRow[] {
   const rows = crownMarketPoints(points, kind);
   const changes: CrownTrendRow[] = [];

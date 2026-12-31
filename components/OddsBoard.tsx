@@ -15,7 +15,7 @@ import {
   settleOverUnder,
 } from "@/lib/odds";
 import { ConfidenceStrip } from "@/components/ConfidenceStrip";
-import { oddsTrendChanges, oddsTrendSourceLabel, oddsTrendSummary, oddsTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
+import { oddsTrendChanges, oddsTrendFlatLabel, oddsTrendSourceLabel, oddsTrendSummary, oddsTrendUnchanged, oddsTrendVisible, type CrownTrendKind } from "@/lib/crown-odds-trend";
 import { moneyQuotePriced, preferPricedMoney, preferPricedSide, sideQuotePriced } from "@/lib/quote-price";
 import type { CrownTrack, MarketBook, Match, OddsBookId, OddsFormat, OddsHistoryPoint, SideQuote, WatchEntry } from "@/lib/types";
 import { telegramHaptic } from "@/lib/telegram";
@@ -151,17 +151,24 @@ function OddsTrendMarket({
   return (
     <div className="crown-odds-market">
       <em>{title}</em>
-      <p className="odds-trend-summary">
-        <span>{summary.openMinute} {summary.openLine} {summary.openLeft}/{summary.openRight}</span>
-        <span>→</span>
-        <span>
-          {summary.liveMinute || liveLabel}{" "}
-          <b className={arrowClass(summary.lineArrow)}>{summary.liveLine}{summary.lineArrow}</b>{" "}
-          <b className={arrowClass(summary.leftArrow)}>{summary.liveLeft}{summary.leftArrow}</b>
-          /
-          <b className={arrowClass(summary.rightArrow)}>{summary.liveRight}{summary.rightArrow}</b>
-        </span>
-      </p>
+      {oddsTrendUnchanged(history, kind) ? (
+        <p className="odds-trend-summary">
+          <span>{oddsTrendFlatLabel(liveLabel)}</span>
+          <span>{summary.openLine} {summary.openLeft}/{summary.openRight}</span>
+        </p>
+      ) : (
+        <p className="odds-trend-summary">
+          <span>{summary.openMinute} {summary.openLine} {summary.openLeft}/{summary.openRight}</span>
+          <span>→</span>
+          <span>
+            {summary.liveMinute || liveLabel}{" "}
+            <b className={arrowClass(summary.lineArrow)}>{summary.liveLine}{summary.lineArrow}</b>{" "}
+            <b className={arrowClass(summary.leftArrow)}>{summary.liveLeft}{summary.leftArrow}</b>
+            /
+            <b className={arrowClass(summary.rightArrow)}>{summary.liveRight}{summary.rightArrow}</b>
+          </span>
+        </p>
+      )}
       {changes.length ? (
         <ol className="crown-odds-list">
           {changes.map((row) => (
@@ -459,24 +466,30 @@ export function OddsBoard({
     if (betsToken.trim()) headers["x-betsapi-token"] = betsToken.trim();
     setTrendHistory([]);
     setTrendSource("");
-    safeFetchJson<{ history?: OddsHistoryPoint[]; source?: string }>(
-      `/api/odds?id=${encodeURIComponent(match.id)}&book=crown-bet365&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&trend=1`,
-      { cache: "no-store", headers },
-      "盘口走势暂时无法读取",
-    )
-      .then((json) => {
-        if (cancelled) return;
-        const source = typeof json.source === "string" ? json.source : "";
-        const rows = Array.isArray(json.history) ? json.history : [];
-        setTrendSource(source);
-        setTrendHistory(rows);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTrendHistory([]);
-          setTrendSource("");
-        }
-      });
+    const load = (attempt: number) => {
+      safeFetchJson<{ history?: OddsHistoryPoint[]; source?: string }>(
+        `/api/odds?id=${encodeURIComponent(match.id)}&book=crown-bet365&date=${encodeURIComponent(match.singaporeDate || "")}&history=1&trend=1`,
+        { cache: "no-store", headers },
+        "盘口走势暂时无法读取",
+      )
+        .then((json) => {
+          if (cancelled) return;
+          const source = typeof json.source === "string" ? json.source : "";
+          const rows = Array.isArray(json.history) ? json.history : [];
+          if (!rows.length && attempt < 2) {
+            window.setTimeout(() => load(attempt + 1), attempt === 0 ? 700 : 1800);
+            return;
+          }
+          if (!rows.length) return;
+          setTrendSource(source);
+          setTrendHistory(rows);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (attempt < 2) window.setTimeout(() => load(attempt + 1), attempt === 0 ? 700 : 1800);
+        });
+    };
+    load(0);
     return () => {
       cancelled = true;
     };
