@@ -11,7 +11,7 @@ import { applyCachedPrematchBooks, attachEspnOdds, attachLiveBet365Summaries, at
 import { findMatchSnapshot, peekMatchSnapshot, rememberMatchSnapshots } from "./match-snapshot";
 import { enrichFootballStats } from "./match-stats";
 import { rememberMatchIds } from "./paid-access";
-import { formatSingaporeDate, scopeFootballDateList } from "./time";
+import { alignKickoffDate, formatSingaporeDate, scopeFootballDateList } from "./time";
 import type { Match, ScoreboardPayload } from "./types";
 import { localizeMatchNames } from "./zh-names";
 import { preserveMatchProgress, retainTrustedLive } from "./live-progress";
@@ -165,7 +165,7 @@ export async function loadAutoFootballBoard(options: {
       events: held.events,
     }))));
   });
-  const dated = scopeFootballDateList(aligned, dateParam, today);
+  const dated = scopeFootballDateList(collapseBetsFixtures(aligned.map((match) => alignKickoffDate(match))), dateParam, today);
   const overlaid = attachBoardGoals(dated, dated.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
   scheduleGoalSync(overlaid, betsToken);
@@ -214,7 +214,7 @@ export async function loadFastFootballBoard(date: string): Promise<ScoreboardPay
     }
   }
   const merged = scopeFootballDateList(guardFootballBoard(
-    collapseBetsFixtures((await mergeBoards(liveScoreMatches, espnMatches)).map((match) => localizeMatchNames({ ...match, sport: match.sport || "football" }))),
+    collapseBetsFixtures((await mergeBoards(liveScoreMatches, espnMatches)).map((match) => alignKickoffDate(localizeMatchNames({ ...match, sport: match.sport || "football" })))),
     date,
   ), date);
   if (!merged.length) throw new Error("live source unreachable");

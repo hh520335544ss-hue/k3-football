@@ -1,5 +1,5 @@
 import { aliasTeamsMatch } from "./fixture-alias";
-import { kickoffWithinMinutes, squadMarksAgree } from "./fixture-match";
+import { fixtureSidesMatch, kickoffWithinMinutes, matchGenderLabels, squadMarksAgree } from "./fixture-match";
 import { minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import { futurePrematch, restoreFutureKickoff } from "./live-guard";
 import type { Match, MatchState } from "./types";
@@ -33,6 +33,8 @@ function sameHeldFixture(left: Match, right: Match): boolean {
   if (!kickoffWithinMinutes(left.kickoff || "", right.kickoff || "", 30) || !squadSideAgrees(left, right)) return false;
   if (left.betsEventId && (left.betsEventId === right.betsEventId || right.id === `bf-${left.betsEventId}`)) return true;
   if (right.betsEventId && left.id === `bf-${right.betsEventId}`) return true;
+  const labels = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
+  if (fixtureSidesMatch(labels(left, "home"), labels(left, "away"), labels(right, "home"), labels(right, "away"), matchGenderLabels(left), matchGenderLabels(right))) return true;
   const names = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
   const sideHit = (a: Match, b: Match, side: "home" | "away") => names(a, side).some((name) => names(b, side).some((other) => aliasTeamsMatch(name, other) || name === other));
   return sideHit(left, right, "home") && sideHit(left, right, "away");

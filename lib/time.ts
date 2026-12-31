@@ -70,6 +70,15 @@ export function isValidYmd(value: string): boolean {
   return utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day;
 }
 
+/** Kickoff strings such as `2026-12-30T19:45Z` and `2026-12-30T19:45:00.000Z` share one UTC+8 date. */
+export function alignKickoffDate<T extends { kickoff?: string; kickoffTime?: string; singaporeDate?: string }>(match: T): T {
+  if (!match.kickoff || !Number.isFinite(Date.parse(match.kickoff))) return match;
+  const singaporeDate = singaporeDateOf(match.kickoff);
+  const kickoffTime = formatSingaporeTime(match.kickoff);
+  if (!singaporeDate || (singaporeDate === match.singaporeDate && kickoffTime === match.kickoffTime)) return match;
+  return { ...match, singaporeDate, kickoffTime };
+}
+
 /** Football matchday in UTC+8: the selected date, plus the next morning before 11:00. */
 export function inFootballMatchday(singaporeDate: string, kickoffTime: string, date: string): boolean {
   if (!singaporeDate || !date) return false;

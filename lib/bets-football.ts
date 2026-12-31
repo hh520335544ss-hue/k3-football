@@ -11,7 +11,7 @@ import { betsDisplayClock, pickElapsedMinute, settleFootballClock } from "./foot
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { retainTrustedLive } from "./live-progress";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { clubSuffixAlign, fixtureIsWomen, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
 import { blankFuturePrematch, futurePrematch, holdPrematureLive, restoreFutureKickoff } from "./live-guard";
 import { mergeMatchEvents, reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
@@ -733,6 +733,9 @@ function maybeSameFixture(left: Match, right: Match): boolean {
   const leftPair = pairAlias(left);
   const rightPair = pairAlias(right);
   if (leftPair && leftPair === rightPair && genderCompatible(left, right)) return true;
+  // Compare full names only. Abbr values such as "Al " collapse to the same key and would merge unrelated fixtures.
+  const labels = (match: Match, side: "home" | "away") => [match[side].name, match[side].nameZh].filter(Boolean);
+  if (fixtureSidesMatch(labels(left, "home"), labels(left, "away"), labels(right, "home"), labels(right, "away"), matchGenderLabels(left), matchGenderLabels(right))) return true;
   return sameBetsFixture(left, right);
 }
 
@@ -778,6 +781,12 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
           break;
         }
       }
+    }
+    // Alias keys miss pairs such as C.S. Cartagines / Cartaginés and Deportivo Saprissa / Saprissa.
+    // The real board still has to compare those rows, including a BetsAPI bf- row.
+    if (index == null) {
+      const found = out.findIndex((row) => maybeSameFixture(row, match));
+      if (found >= 0) index = found;
     }
     if (index == null) {
       remember(match, out.length);
@@ -1819,7 +1828,7 @@ export async function loadBetsFootballBoard(date: string, token: string): Promis
     if (inFootballMatchday(match.singaporeDate, match.kickoffTime, date) || (date === today && match.state === "in")) merged.set(match.id, match);
   }
   const collapsed = collapseBetsFixtures([...merged.values()]).map(settleLiveMatch);
-  const board = scopeFootballDateList(retainTrustedLive(collapsed, previous), date).map((match) => restoreFutureKickoff(blankFuturePrematch(match))).sort((a, b) => {
+  const board = scopeFootballDateList(collapseBetsFixtures(retainTrustedLive(collapsed, previous)), date).map((match) => restoreFutureKickoff(blankFuturePrematch(match))).sort((a, b) => {
     const rank = (match: Match) => (match.state === "in" ? 0 : match.state === "pre" ? 1 : 2);
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.kickoff.localeCompare(b.kickoff);

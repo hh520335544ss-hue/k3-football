@@ -55,6 +55,9 @@ const NAME_ALIAS: Record<string, string> = {
   "diamond rock": "diamond rock",
   "diamond rock fa": "diamond rock",
   "the diamond rock fa": "diamond rock",
+  hearts: "heart of midlothian",
+  "heart of midlothian": "heart of midlothian",
+  "heart of midlothian fc": "heart of midlothian",
   qpr: "queens park rangers",
   "queens park rangers": "queens park rangers",
   brighton: "brighton hove albion",
@@ -343,14 +346,21 @@ function clubSuffixAlignUncached(a: string, b: string): boolean {
   if (!left.length || !right.length) return false;
   const leftCore = left.join(" ");
   const rightCore = right.join(" ");
-  if (leftCore === rightCore) return leftCore.replace(/\s+/g, "").length >= 3;
+  if (leftCore === rightCore) {
+    const leftKinds = clubKinds(teamTokens(a)).join(" ");
+    const rightKinds = clubKinds(teamTokens(b)).join(" ");
+    // "Dundee" and "Dundee United" share a core after the club tail is stripped,
+    // but the tail is the club. Only treat them as the same side when both carry it.
+    if (leftKinds !== rightKinds) return false;
+    return leftCore.replace(/\s+/g, "").length >= 3;
+  }
   const shorter = left.length <= right.length ? left : right;
   const longer = left.length <= right.length ? right : left;
   const shortText = shorter.join(" ");
   const longText = longer.join(" ");
   if (shortText.replace(/\s+/g, "").length >= 4 && (longText.startsWith(`${shortText} `) || longText.startsWith(shortText))) {
     const rest = longText.slice(shortText.length).trim();
-    if (!rest || rest.split(/\s+/).every((token) => CLUB_TAIL.has(token) || DROP.has(token) || SUFFIX_ONLY.has(token))) return true;
+    if (!rest || rest.split(/\s+/).every((token) => DROP.has(token) || SUFFIX_ONLY.has(token))) return true;
   }
   const distinctive = shorter.filter((token) => token.length >= 3 && !DROP.has(token) && !CLUB_TAIL.has(token));
   if (!distinctive.length) return false;

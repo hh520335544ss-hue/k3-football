@@ -83,38 +83,27 @@ export async function overlayTodayLive(payload: ScoreboardPayload, token: string
   const ticks = snapshot && !snapshot.stale ? freshLiveTicks(snapshot.ticks, new Date(snapshot.at).toISOString()) : [];
   const liveMatches = peekLiveMatches(token).filter((match) => match.state === "in");
   let matches = payload.matches;
-  let changed = false;
   const before = liveBoardSignature(matches);
   if (ticks.length) {
     const next = applyLiveTicks(matches, ticks);
-    if (next !== matches) {
-      matches = next;
-      changed = true;
-    }
+    if (next !== matches) matches = next;
   }
   if (liveMatches.length) {
     const merged = ensureInplayMatches(matches, liveMatches.map((match) => localizeMatchNames(settleLiveMatch(match))));
-    if (liveBoardSignature(merged) !== before || merged.length !== matches.length) {
-      matches = merged;
-      changed = true;
-    }
+    if (liveBoardSignature(merged) !== before || merged.length !== matches.length) matches = merged;
   }
   const missing = ticks.filter((tick) => !matches.some((match) => tickMatches(match, tick) || match.id === tick.id));
   if (missing.length) {
     matches = ensureInplayMatches(matches, missing.map((tick) => matchFromTick(tick, date)));
-    changed = true;
   }
   if (snapshot && !snapshot.stale) {
     const closed = closeDroppedLiveMatches(matches, ticks, liveMatches);
-    if (closed !== matches) {
-      matches = closed;
-      changed = true;
-    }
+    if (closed !== matches) matches = closed;
   }
   matches = matches.map((match) => settleLiveMatch(match));
-  if (changed && (matches.length !== payload.matches.length || liveBoardSignature(matches) !== before || missing.length > 0)) {
-    matches = guardFootballBoard(collapseBetsFixtures(matches), date);
-  }
+  // Today's token response overlays live rows after the cached board. Collapse even when the
+  // live signature did not change, so an ESPN copy cannot stay beside the odds row.
+  matches = guardFootballBoard(collapseBetsFixtures(matches), date);
   matches = matches.map((match) => blankFuturePrematch(match));
   return {
     ...payload,
