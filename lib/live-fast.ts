@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFile } from "node:fs";
 import { loadBetsInplay } from "./bets-football";
 import { boardCacheKey, peekBoardPayload } from "./board-swr";
 import { aliasTeamsMatch } from "./fixture-alias";
@@ -366,12 +366,19 @@ function hydrateFastDisk(): void {
   }
 }
 
+let fastDiskWriting = false;
+
 function persistFastDisk(): void {
+  if (fastDiskWriting) return;
   try {
     mkdirSync("/tmp", { recursive: true });
-    writeFileSync(FAST_DISK, JSON.stringify([...snapshots.entries()]));
+    const body = JSON.stringify([...snapshots.entries()]);
+    fastDiskWriting = true;
+    writeFile(FAST_DISK, body, () => {
+      fastDiskWriting = false;
+    });
   } catch {
-    /* disk snapshot is best-effort */
+    fastDiskWriting = false;
   }
 }
 

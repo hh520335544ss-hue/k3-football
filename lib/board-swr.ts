@@ -325,12 +325,6 @@ export function peekBoardBytes(key: string): BoardBytes | null {
   hydrateDisk();
   const hit = store.get(key);
   if (!hit?.value?.matches?.length) return null;
-  const scoped = scopeBoardPayload(hit.value);
-  if (scoped.matches !== hit.value.matches) {
-    hit.value = scoped;
-    hit.json = undefined;
-    hit.gzip = undefined;
-  }
   const generatedAt = snapshotStamp(hit.value);
   const stale = stampAgeMs(generatedAt) > BOARD_MAX_AGE_MS;
   if (!hit.json || !hit.gzip || hit.encodedAt !== generatedAt || hit.encodedStale !== stale) {
@@ -348,8 +342,6 @@ export function peekBoardPayload(key: string): ScoreboardPayload | null {
   hydrateDisk();
   const hit = store.get(key);
   if (!hit?.value?.matches?.length) return null;
-  const scoped = scopeBoardPayload(hit.value);
-  if (scoped.matches !== hit.value.matches) hit.value = scoped;
   return hit.value;
 }
 
