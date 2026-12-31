@@ -11,7 +11,7 @@ import { betsDisplayClock, pickElapsedMinute, settleFootballClock } from "./foot
 import { closeZombieMatch, sanitizeHalfScore } from "./live-guard";
 import { retainTrustedLive } from "./live-progress";
 import { aliasTeamKey, aliasTeamsMatch, mappedAliasKey } from "./fixture-alias";
-import { clubSuffixAlign, fixtureIsWomen, fixtureSidesMatch, gendersAgree, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, sideNamesMatch, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
+import { clubSuffixAlign, fixtureIsWomen, fixtureSidesMatch, gendersAgree, isWomenLabel, kickoffWithinMinutes as kickoffWithinHalfHour, matchGenderLabels, normalizeTeamName, reserveMarksAgree, sideNamesMatch, squadMarksAgree, teamNamesMatch, teamTokens } from "./fixture-match";
 import { blankFuturePrematch, futurePrematch, holdPrematureLive, restoreFutureKickoff } from "./live-guard";
 import { mergeMatchEvents, reconcileEventSides } from "./finish";
 import type { LineupPlayer, Match, MatchDetail, MatchEvent, MatchState, MatchStats } from "./types";
@@ -709,11 +709,21 @@ function fixtureKickoffAgrees(left: Match, right: Match): boolean {
   return Math.abs(kickA - kickB) <= 30 * 60_000;
 }
 
+function squadMarksAgreeOnFixture(left: Match, right: Match, leftName: string, rightName: string): boolean {
+  if (!reserveMarksAgree(leftName, rightName)) return false;
+  const youth = (value: string) => (value.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
+  if (youth(leftName) !== youth(rightName)) return false;
+  const bothWomen = fixtureIsWomen(matchGenderLabels(left)) && fixtureIsWomen(matchGenderLabels(right));
+  // ESPN writes A-League Women clubs without "(W)"; BetsAPI and LiveScore append it. The league already marks both rows as women.
+  if (bothWomen) return true;
+  return isWomenLabel(leftName) === isWomenLabel(rightName);
+}
+
 function fixtureSquadAgrees(left: Match, right: Match): boolean {
   if (!genderCompatible(left, right)) return false;
   if (fixtureYouthKey(left) !== fixtureYouthKey(right)) return false;
-  const straight = squadMarksAgree(left.home.name, right.home.name) && squadMarksAgree(left.away.name, right.away.name);
-  const swapped = squadMarksAgree(left.home.name, right.away.name) && squadMarksAgree(left.away.name, right.home.name);
+  const straight = squadMarksAgreeOnFixture(left, right, left.home.name, right.home.name) && squadMarksAgreeOnFixture(left, right, left.away.name, right.away.name);
+  const swapped = squadMarksAgreeOnFixture(left, right, left.home.name, right.away.name) && squadMarksAgreeOnFixture(left, right, left.away.name, right.home.name);
   return straight || swapped;
 }
 
