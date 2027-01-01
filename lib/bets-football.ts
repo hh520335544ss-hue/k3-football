@@ -915,6 +915,7 @@ function crossedBetsBinding(left: Match, right: Match): boolean {
 
 function mergeBySharedNames(left: Match, right: Match): boolean {
   if (left.sport && right.sport && left.sport !== right.sport) return false;
+  if (!kickoffWithinHours(left, right, 3) && !fixtureKickoffAgrees(left, right)) return false;
   if (!genderCompatible(left, right) || !fixtureSquadAgrees(left, right)) return false;
   if (crossedBetsBinding(left, right)) return false;
   const bothSides = bothSidesLooseMatch(left, right);
@@ -1032,7 +1033,14 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
     // Alias keys miss pairs such as C.S. Cartagines / Cartaginés and Deportivo Saprissa / Saprissa.
     // The real board still has to compare those rows, including a BetsAPI bf- row.
     if (index == null) {
-      const found = out.findIndex((row) => maybeSameFixture(row, match));
+      const matchKick = Date.parse(match.kickoff || "");
+      const found = out.findIndex((row) => {
+        const rowKick = Date.parse(row.kickoff || "");
+        if (Number.isFinite(matchKick) && Number.isFinite(rowKick) && Math.abs(rowKick - matchKick) > 3 * 3_600_000) {
+          return false;
+        }
+        return maybeSameFixture(row, match);
+      });
       if (found >= 0) index = found;
     }
     if (index == null) {
