@@ -45,6 +45,7 @@ const LEAGUE_CANON: Array<[RegExp, string]> = [
   [/rwanda\s*super\s*cup|rwandasupercup|卢旺达超级杯/i, "卢旺达超级杯"],
   [/u-?20\s*international|u20international|国际赛U20|U20国际赛/i, "U20国际赛"],
   [/emperor'?s?\s*cup|japan\s*fa\s*cup|日本足总杯|天皇杯/i, "天皇杯"],
+  [/zanzibar\s*mapinduzi(?:\s*cup)?|mapinduzi\s*cup|桑给巴尔革命杯/i, "桑给巴尔革命杯"],
   [/thailand\s*league\s*cup|thai\s*league\s*cup|泰国联赛杯|泰联杯/i, "泰联杯"],
   [/uzbekistan\s*1st\s*division|uzbekistan\s*first\s*division|乌兹别克斯坦甲/i, "乌兹别克斯坦甲"],
   [/mali\s*league\s*women|mali\s*league\s*女足|马里联女足/i, "马里联女足"],

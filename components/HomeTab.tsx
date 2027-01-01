@@ -5,6 +5,7 @@ import { compareHomeFeed, dailyHotLabels, isHotMatch, pinStarredFirst } from "@/
 import { isPendingFixture } from "@/lib/live-guard";
 import { listMarketText } from "@/components/OddsBoard";
 import { shortLeagueTag } from "@/lib/leagues";
+import { kickoffCountdown } from "@/lib/kickoff-countdown";
 import { formatSingaporeDate, formatSingaporeWeekday } from "@/lib/time";
 import type { Match } from "@/lib/types";
 import type { NewsBadge, NewsItem } from "@/lib/news";
@@ -326,7 +327,7 @@ export function HomeTab({
                 </span>
               </span>
               <span className="feature-meta">
-                {sportChannel ? `${scheduleText(featured)} · ${featured.kickoffTime}` : `${featured.singaporeDate} ${formatSingaporeWeekday(featured.singaporeDate)} · ${featured.state === "post" ? finishBadge(featured) : `${featured.kickoffTime} 开赛`}`} · 新加坡·北京时间
+                {sportChannel ? `${scheduleText(featured)} · ${featured.kickoffTime}` : `${featured.singaporeDate} ${formatSingaporeWeekday(featured.singaporeDate)} · ${featured.state === "post" ? finishBadge(featured) : `${featured.kickoffTime} 开赛`}`}{featured.state === "pre" ? ` · ${kickoffCountdown(featured.kickoff, clock)}` : ""} · 新加坡·北京时间
                 {finishSubline(featured) ? ` · ${finishSubline(featured)}` : ""}
               </span>
               <span className="feature-venue">{featured.venue || "查看比赛详情与皇冠盯盘"}</span>
@@ -393,7 +394,7 @@ export function HomeTab({
                         <b>{match.away.nameZh}</b>
                       </div>
                       <div className="feed-sub">
-                        {match.singaporeDate} {match.kickoffTime} · 即将开球
+                        {match.singaporeDate} {match.kickoffTime} · {kickoffCountdown(match.kickoff, clock)}
                       </div>
                     </div>
                   ))}
@@ -427,6 +428,7 @@ export function HomeTab({
                 </div>
                 <div className="feed-sub">
                   {sportChannel ? `${scheduleText(match)} · ${match.kickoffTime}` : `${match.singaporeDate} ${match.kickoffTime}`}
+                  {match.state === "pre" ? ` · ${kickoffCountdown(match.kickoff, clock)}` : ""}
                   {finishSubline(match) ? <> · <span className="finish-subline">{finishSubline(match)}</span></> : null}
                   {match.state === "in" && listMarketText(match) ? ` · ${listMarketText(match)}` : match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
                   {(!match.sport || match.sport === "football") && match.state !== "pre" && (match.corners?.home ?? match.home.corners) != null && (match.corners?.away ?? match.away.corners) != null ? ` · 角 ${match.corners?.home ?? match.home.corners}-${match.corners?.away ?? match.away.corners}` : ""}

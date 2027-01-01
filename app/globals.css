@@ -698,6 +698,17 @@ img { display: block; }
 }
 .rank-pair { font-size: 10px; }
 .center-col { min-width: 0; }
+.kickoff-countdown {
+  color: #b45309;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pitch-center .kickoff-countdown {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-style: normal;
+}
 .line-status {
   position: relative;
   display: grid;

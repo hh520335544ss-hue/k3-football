@@ -22,6 +22,7 @@ import { MatchProgress } from "@/components/MatchProgress";
 import { StandingsPanel } from "@/components/StandingsPanel";
 import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
+import { kickoffCountdown } from "@/lib/kickoff-countdown";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import {
   buildMomentum,
@@ -589,6 +590,8 @@ function PitchHeader({
 }) {
   const live = match.state === "in";
   const ticking = useTickingMinute(match);
+  const preClock = useSyncExternalStore(match.state === "pre" ? subscribeLiveClock : () => () => undefined, getLiveClock, getLiveClock);
+  const countdown = match.state === "pre" ? kickoffCountdown(match.kickoff, preClock) : "";
   const status = match.statusText === "中场" || match.minute === "HT"
     ? "中场"
     : live
@@ -618,6 +621,7 @@ function PitchHeader({
           </div>
           <div className="pitch-center">
             <span className={match.state === "other" && /^(中断|腰斩|暂停)$/.test(match.statusText || "") ? "status stop" : undefined}>{status} {ht}</span>
+            {countdown ? <em className="kickoff-countdown">{countdown}</em> : null}
             <strong className={goalBurst ? "goal-score" : undefined}>{boardScoreText(match, true)}</strong>
             {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
           </div>

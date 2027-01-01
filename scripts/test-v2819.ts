@@ -93,7 +93,7 @@ const live = match({
   statusText: "进行中",
   minute: "进行中",
   period: 1,
-  kickoff: "2026-12-31T13:00:00.000Z",
+  kickoff: new Date(Date.now() - 20 * 60_000).toISOString(),
   home: side("博格沙拉", 0),
   away: side("卢旺达爱国军", 1),
   leagueNameZh: "卢旺达超",

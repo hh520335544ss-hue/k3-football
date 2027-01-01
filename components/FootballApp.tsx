@@ -50,6 +50,7 @@ import { arrangeInstantList, compareHotFirst, compareInstant, dailyHotLabels, in
 import { isPendingFixture } from "@/lib/live-guard";
 import { freshLiveTicks } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
+import { kickoffCountdown } from "@/lib/kickoff-countdown";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
 import type {
   AlertRule,
@@ -2654,9 +2655,10 @@ const MatchRow = memo(function MatchRow({
 }: MatchRowProps) {
   const ht = isHalfTime(match);
   const live = match.state === "in" && !ht;
-  const clock = useSyncExternalStore(live ? subscribeLiveClock : subscribeIdleClock, getLiveClock, getLiveClock);
-  const minuteText = liveMinuteLabel(match, syncedAt, clock);
   const upcoming = match.state === "pre";
+  const clock = useSyncExternalStore(live || upcoming ? subscribeLiveClock : subscribeIdleClock, getLiveClock, getLiveClock);
+  const minuteText = liveMinuteLabel(match, syncedAt, clock);
+  const countdown = upcoming ? kickoffCountdown(match.kickoff, clock) : "";
   const interrupted = /^(中断|腰斩|暂停)$/.test(match.statusText || "");
   const cancelled = !interrupted && (match.state === "other" || /取消|延期/.test(match.statusText || ""));
   const extraLive = isLiveExtraTime(match);
@@ -2731,6 +2733,8 @@ const MatchRow = memo(function MatchRow({
           <ConfidenceStrip compact books={books} book={book || match.market} match={match} />
         ) : null}
         <div className="line-meta">
+          {countdown ? <span className="kickoff-countdown">{countdown}</span> : null}
+          {countdown && (cupLine || meta) ? "   " : null}
           {cupLine ? <span className="finish-subline">{cupLine}</span> : null}
           {cupLine && meta ? "   " : null}
           {meta}
