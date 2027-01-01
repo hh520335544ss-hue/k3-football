@@ -234,7 +234,9 @@ export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const authTick = isAuth(a) && !isAuth(b) ? a : isAuth(b) && !isAuth(a) ? b : null;
   const bestHome = authTick && authTick.homeScore != null && authTick.awayScore != null ? authTick.homeScore : maxLiveScore(a.homeScore, b.homeScore);
   const bestAway = authTick && authTick.homeScore != null && authTick.awayScore != null ? authTick.awayScore : maxLiveScore(a.awayScore, b.awayScore);
-  if (tickFinished(a) || tickFinished(b)) {
+  const authLive = [a, b].find((tick) => isAuth(tick) && tick.state === "in" && !tickFinished(tick));
+  const otherTickSide = authLive === a ? b : authLive === b ? a : null;
+  if ((tickFinished(a) || tickFinished(b)) && !(authLive && otherTickSide && !isAuth(otherTickSide))) {
     const done = (tickFinished(a) && isAuth(a)) ? a : (tickFinished(b) && isAuth(b)) ? b : (tickFinished(a) ? a : b);
     return {
       ...winner,
@@ -545,7 +547,8 @@ function halftimeTick(tick: LiveTick): boolean {
 export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoardMatches(), now = Date.now()): LiveTick[] {
   return ticks.map((tick) => {
     const match = boardMatchForTick(tick, matches);
-    const finished = tick.state === "post" || match?.state === "post";
+    const authTickLive = (tick.id.startsWith("ls-") || /^\d{6,}$/.test(tick.id)) && tick.state === "in" && !tickFinished(tick);
+    const finished = !authTickLive && (tick.state === "post" || match?.state === "post");
     const id = match?.id || tick.id;
     if (finished) {
       return {

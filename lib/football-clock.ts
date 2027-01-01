@@ -92,6 +92,10 @@ export function kickoffImpliedMinute(kickoff: string, period: number, now = Date
     return { base: 45, extra: Math.max(0, firstHalfDisplay - 45) };
   }
   const played = Math.floor(Math.max(0, ageMin - HALF_BREAK_MIN)) + 1;
+  if (period >= 3) {
+    const extraPlayed = Math.max(91, played);
+    return { base: Math.min(130, extraPlayed), extra: 0 };
+  }
   if (played <= 90) return { base: Math.max(46, played), extra: 0 };
   return { base: 90, extra: played - 90 };
 }
@@ -111,10 +115,18 @@ export function capMinuteToKickoff(minute: string, kickoff: string, period: numb
   return formatFootballMinute(implied.base, implied.extra);
 }
 
+export function extraTimeClock(minute: string, statusText = "", period = 0): boolean {
+  if (period >= 3) return true;
+  const blob = `${minute || ""} ${statusText || ""}`;
+  if (/加时|点球/.test(blob)) return true;
+  const parsed = parseFootballMinute((minute || statusText || "").replace(/'/g, "").replace(/^加时\s*/, ""));
+  return Boolean(parsed && parsed.base > 90 && parsed.base <= 130 && parsed.extra === 0);
+}
+
 export function stoppagePastConfirm(minute: string, statusText = ""): boolean {
+  if (extraTimeClock(minute, statusText)) return false;
   const parsed = parseFootballMinute((minute || statusText || "").replace(/'/g, ""));
   if (!parsed) return false;
-  if (parsed.base > 90) return true;
   return parsed.base === 90 && parsed.extra >= 7;
 }
 
@@ -143,6 +155,7 @@ export function pickElapsedMinute(left: string, right: string, kickoff: string, 
 export { CONFIRM_AFTER_MS, FINISH_AFTER_MS };
 
 export function clampFootballMinute(base: number, extra: number, period: number): { base: number; extra: number } {
+  if (period >= 3 && base > 90 && base <= 130) return { base, extra: 0 };
   if (period <= 1 && base >= 45) {
     return { base: 45, extra: Math.min(MAX_FIRST_HALF_STOPPAGE, Math.max(extra, base - 45)) };
   }
@@ -186,6 +199,7 @@ export function kickoffEstimatedClock(kickoff: string, now = Date.now()): {
 }
 
 export function clockPeriod(minute: string, period = 1): number {
+  if (period >= 3 || extraTimeClock(minute, "", period)) return Math.max(period, 3);
   const parsed = parseFootballMinute((minute || "").replace(/'/g, ""));
   if (!parsed) return period >= 2 ? 2 : 1;
   if (parsed.base >= 46) return 2;
@@ -194,6 +208,7 @@ export function clockPeriod(minute: string, period = 1): number {
 }
 
 export function clockConfirmLabel(minute: string, statusText: string, kickoff: string, now = Date.now()): string {
+  if (extraTimeClock(minute, statusText)) return "";
   const age = kickoffAgeMs(kickoff, now);
   if (age >= CONFIRM_AFTER_MS) return "待确认";
   if (stoppagePastConfirm(minute, statusText)) return "补时";
@@ -274,7 +289,7 @@ export function advanceFootballClock<T extends {
   let extra = parsed.extra;
   if (extra > 0 || base === 45 || base === 90) extra += advanced;
   else base += advanced;
-  const period = match.period || (base > 45 ? 2 : 1);
+  const period = extraTimeClock(match.minute, match.statusText, match.period) ? Math.max(match.period || 3, 3) : (match.period || (base > 45 ? 2 : 1));
   if (period <= 1 && base >= 45 && Math.max(extra, base - 45) > MAX_FIRST_HALF_STOPPAGE) {
     return { ...match, minute: "HT", statusText: "中场", clockSeconds: null, clockSyncedAt: now, timerRunning: false, period: 1 };
   }
@@ -311,8 +326,10 @@ export function settleFootballClock<T extends {
   }
   if (match.state !== "in") return match;
   const age = kickoffAgeMs(match.kickoff || "", now);
-  if (age >= FINISH_AFTER_MS) {
-    return { ...match, state: "post", statusText: "完场", minute: "", timerRunning: false, clockSeconds: null, clockSyncedAt: now };
+  const extraLive = extraTimeClock(match.minute, match.statusText, match.period);
+  const finishAfter = extraLive ? 210 * 60_000 : FINISH_AFTER_MS;
+  if (age >= finishAfter) {
+    return { ...match, state: "post", statusText: extraLive && /点球/.test(`${match.statusText} ${match.minute}`) ? "点球完" : extraLive ? "加时完" : "完场", minute: "", timerRunning: false, clockSeconds: null, clockSyncedAt: now };
   }
   const confirm = clockConfirmLabel(match.minute, match.statusText, match.kickoff || "", now);
   if (confirm) {
@@ -336,7 +353,7 @@ export function settleFootballClock<T extends {
   }
   const held = holdFootballClock(match, now);
   const advanced = advanceFootballClock(held, now);
-  const period = clockPeriod(advanced.minute || advanced.statusText, advanced.period || 1);
+  const period = clockPeriod(advanced.minute || advanced.statusText, extraTimeClock(advanced.minute, advanced.statusText, advanced.period) ? Math.max(advanced.period || 3, 3) : (advanced.period || 1));
   // Clamp raw upstream stoppage (e.g. 45+15' -> HT if past 55 min from kickoff, else 45+10').
   let normalized = advanced;
   const parsedNorm = parseFootballMinute((normalized.minute || normalized.statusText || "").replace(/'/g, ""));
@@ -358,5 +375,10 @@ export function settleFootballClock<T extends {
   const next = capped === normalized.minute ? normalized : { ...normalized, minute: capped, statusText: capped, period };
   const again = clockConfirmLabel(next.minute, next.statusText, next.kickoff || "", now);
   if (again) return { ...next, minute: again, statusText: again, timerRunning: false, clockSyncedAt: now };
+  if (extraTimeClock(next.minute, next.statusText, next.period) && next.state === "in") {
+    const clock = (next.minute || next.statusText || "").replace(/^加时\s*/, "").trim();
+    const label = clock && clock !== "加时" ? `加时 ${clock.replace(/'/g, "")}'` : "加时";
+    return { ...next, statusText: label, period: Math.max(next.period || 3, 3) };
+  }
   return next;
 }

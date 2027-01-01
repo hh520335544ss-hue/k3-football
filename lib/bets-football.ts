@@ -714,12 +714,18 @@ function kickoffAgeMs(match: Match, now = Date.now()): number {
   return Number.isFinite(kick) ? now - kick : 0;
 }
 
+function authoritativeLiveId(id: string | undefined): boolean {
+  return Boolean(id && (id.startsWith("ls-") || /^\d{6,}$/.test(id)));
+}
+
 function liveStillTrusted(live: Match | undefined, kickoff: string, now = Date.now()): boolean {
   if (!live || live.state !== "in") return false;
   const kick = Date.parse(kickoff || live.kickoff || "");
   const age = Number.isFinite(kick) ? now - kick : 0;
-  if (age > 150 * 60_000) return false;
-  if (age > 115 * 60_000 && (live.clockSyncedAt == null || now - live.clockSyncedAt > 90_000)) return false;
+  const extraLive = live.period >= 3 || /加时|点球/.test(`${live.statusText || ""} ${live.minute || ""}`);
+  const limit = extraLive || authoritativeLiveId(live.id) ? 180 * 60_000 : 150 * 60_000;
+  if (age > limit) return false;
+  if (!authoritativeLiveId(live.id) && age > 115 * 60_000 && (live.clockSyncedAt == null || now - live.clockSyncedAt > 90_000)) return false;
   return true;
 }
 
@@ -1172,7 +1178,7 @@ export function settleLiveMatch(match: Match): Match {
   const clock = halftime
     ? { minute: "HT", statusText: "中场" }
     : match.minute && /^\d/.test(match.minute)
-      ? { minute: match.minute, statusText: match.minute }
+      ? { minute: match.minute, statusText: /加时|点球/.test(match.statusText || "") ? match.statusText : match.minute }
       : match.statusText && /^\d/.test(match.statusText)
         ? { minute: match.statusText, statusText: match.statusText }
         : { minute: match.minute, statusText: match.statusText };
@@ -1614,11 +1620,12 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const betsExit = hit.state === "post" || /取消|延期|腰斩/.test(hit.statusText || "");
     const keepBaseLive = (preferBaseLive && match.state === "in") || keepStopped || keepExtra || (match.state === "in" && hit.state !== "in" && !betsExit);
     const keepCupScore = match.finishKind === "aet" || match.finishKind === "ap" || /加时完|点球完/.test(match.statusText || "");
-    const sourceFinished = finished
+    const authStillLive = match.state === "in" && authoritativeLiveId(match.id) && hit.state !== "in";
+    const sourceFinished = !authStillLive && (finished
       || /^(完场|FT|结束)$/i.test(match.statusText || "")
       || /^(完场|FT|结束)$/i.test(hit.statusText || "")
       || /^(FT|完场)$/i.test(match.minute || "")
-      || /^(FT|完场)$/i.test(hit.minute || "");
+      || /^(FT|完场)$/i.test(hit.minute || ""));
     const homeScore = swapped ? hit.away.score : hit.home.score;
     const awayScore = swapped ? hit.home.score : hit.away.score;
     const inplayHit = hits.find((item) => item.state === "in" && item.statusText !== "待定") || (hit.state === "in" ? hit : null);
@@ -1631,13 +1638,13 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       ...match,
       id: match.id.startsWith("ls-") ? match.id : (inplayHit?.id || match.id),
       betsEventId: inplayHit?.betsEventId || inplayHit?.id.replace(/^bf-/, "") || hit.betsEventId || hit.id.replace(/^bf-/, ""),
-      state: sourceFinished ? "post" : keepStopped ? match.state : keepBaseLive && match.state === "in" && !betsExit ? "in" : live ? "in" : finished ? "post" : match.state,
-      statusText: sourceFinished ? (match.state === "post" && /点球完|加时完|完场/.test(match.statusText || "") ? match.statusText : "完场") : keepBaseLive ? match.statusText : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.statusText || match.statusText : hit.statusText || match.statusText) : finished ? (match.state === "post" ? match.statusText : hit.statusText || "完场") : match.statusText,
-      minute: sourceFinished ? "" : keepBaseLive ? match.minute : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.minute || match.minute : hit.minute || match.minute) : finished ? "" : match.minute,
-      clockSeconds: sourceFinished ? null : keepBaseLive || pickedFromBase ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
-      clockSyncedAt: sourceFinished ? match.clockSyncedAt : keepBaseLive || pickedFromBase ? match.clockSyncedAt : hit.state === "in" ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
-      timerRunning: sourceFinished ? false : keepBaseLive || pickedFromBase ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
-      period: keepBaseLive || pickedFromBase ? match.period : hit.state === "in" ? hit.period || match.period : match.period,
+      state: sourceFinished ? "post" : keepStopped ? match.state : authStillLive || (keepBaseLive && match.state === "in" && !betsExit) ? "in" : live ? "in" : finished ? "post" : match.state,
+      statusText: sourceFinished ? (match.state === "post" && /点球完|加时完|完场/.test(match.statusText || "") ? match.statusText : "完场") : authStillLive || keepBaseLive ? match.statusText : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.statusText || match.statusText : hit.statusText || match.statusText) : finished ? (match.state === "post" ? match.statusText : hit.statusText || "完场") : match.statusText,
+      minute: sourceFinished ? "" : authStillLive || keepBaseLive ? match.minute : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.minute || match.minute : hit.minute || match.minute) : finished ? "" : match.minute,
+      clockSeconds: sourceFinished ? null : authStillLive || keepBaseLive || pickedFromBase ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
+      clockSyncedAt: sourceFinished ? match.clockSyncedAt : authStillLive || keepBaseLive || pickedFromBase ? match.clockSyncedAt : hit.state === "in" ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
+      timerRunning: sourceFinished ? false : authStillLive || keepBaseLive || pickedFromBase ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
+      period: authStillLive || keepBaseLive || pickedFromBase ? match.period : hit.state === "in" ? hit.period || match.period : match.period,
       home: {
         ...match.home,
         score: keepBaseLive || keepCupScore || keepStopped ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,

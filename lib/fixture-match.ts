@@ -171,7 +171,8 @@ const WOMEN_LEAGUE_IDS = new Set(["18992"]);
 export function isWomenLabel(value: string): boolean {
   const text = (value || "").trim();
   if (!text) return false;
-  return /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(text);
+  if (/\band\s+w$/i.test(text)) return /\b(women|ladies|wfc)\b|女足|女子/i.test(text);
+  return /\b(women|ladies|wfc|fem|feminino|femenino)\b|[（(]\s*w\s*[）)]|\sW$|女足|女子/i.test(text);
 }
 
 export function fixtureIsWomen(labels: Array<string | null | undefined>): boolean {

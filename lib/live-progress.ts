@@ -97,7 +97,8 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   }
   const exit = isExplicitExit(incoming);
   const keepLive = previous.state === "in" && incoming.state !== "in" && incoming.state !== "post" && !exit && liveHoldActive(previous);
-  const keepPost = previous.state === "post" && incoming.state !== "post" && !exit;
+  const incomingExtraLive = incoming.state === "in" && isAuthoritativeId(incoming.id) && (incoming.period >= 3 || /加时|点球/.test(`${incoming.statusText || ""} ${incoming.minute || ""}`) || /^9[1-9]|^1[0-2]\d/.test((incoming.minute || incoming.statusText || "").replace(/'/g, "")));
+  const keepPost = previous.state === "post" && incoming.state !== "post" && !exit && !(incomingExtraLive && kickoffAgeMs(incoming.kickoff || previous.kickoff || "") <= 180 * 60_000);
   const state = keepLive ? "in" : keepPost ? "post" : incoming.state;
   const minuteRank = (match: Match) => {
     const parsed = parseFootballMinute((match.minute || match.statusText || "").replace(/'/g, ""));

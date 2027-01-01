@@ -107,8 +107,7 @@ const SPORT_ORDER: Array<Exclude<NewsCategory, "all">> = [
   "badminton",
 ];
 
-const STAR_NAMES = /梅西|C罗|C朗|克里斯蒂亚诺|姆巴佩|哈兰德|詹姆斯|库里|内马尔|贝林厄姆|贝林汉姆|凯恩|德布劳内|萨拉赫|维尼修斯|杜兰特|东契奇|约基奇|字母哥|孙兴慜|莫德里奇|莱万|本泽马|亚马尔|佩德里|福登|萨卡|武磊|孙颖莎|王楚钦|郑钦文|大谷翔平|大谷|哈登|樊振东|马龙|姆巴佩/;
-const STAR_SUBJECT = /梅西|C罗|C朗|克里斯蒂亚诺|姆巴佩|哈兰德|詹姆斯|老詹|库里|内马尔|贝林厄姆|贝林汉姆|凯恩|德布劳内|萨拉赫|维尼修斯|杜兰特|东契奇|约基奇|字母哥|孙兴慜|莫德里奇|莱万|本泽马|亚马尔|佩德里|福登|萨卡|武磊|哈登|孙颖莎|王楚钦|樊振东|马龙|郑钦文|大谷翔平|大谷|切尔西|曼联|曼城|利物浦|阿森纳|热刺|纽卡斯尔|纽卡|阿斯顿维拉|维拉|热刺|皇马|皇家马德里|巴萨|巴塞罗那|马竞|拜仁|多特|巴黎圣日耳曼|巴黎|尤文|国米|国际米兰|AC米兰|米兰|那不勒斯|罗马|拉齐奥|本菲卡|波尔图|阿贾克斯|湖人|勇士|凯尔特人|雄鹿|掘金|太阳|快船|篮网|尼克斯|热火|76人|山东|上海|广东|辽宁|新疆|考文垂|诺丁汉森林|水晶宫|利雅得胜利|利雅得/;
+const STAR_NAMES = /梅西(?!阿斯)|C罗|C朗|克里斯蒂亚诺|姆巴佩|哈兰德|詹姆斯|老詹|库里|内马尔|贝林厄姆|贝林汉姆|凯恩|德布劳内|萨拉赫|维尼修斯|杜兰特|东契奇|约基奇|字母哥|孙兴慜|莫德里奇|莱万|本泽马|亚马尔|佩德里|福登|萨卡|武磊|孙颖莎|王楚钦|郑钦文|大谷翔平|大谷|哈登|樊振东|马龙/;
 const MATCH_ACTION = /伤病|受伤|伤停|伤缺|停赛|禁赛|缺阵|手术|休战|复出|进球|破门|世界波|帽子戏法|戴帽|绝杀|助攻|表现|集锦|高光|MVP|转会|加盟|签约|续约|官宣|里程碑|千球|两双|三双|得分|制胜|首秀|大四喜|梅开二度|击败|战胜|取胜|不敌|战平|绝平|扳平|夺冠|晋级|出局|首发|替补|金靴|最佳|纪录|零封|扑救|红牌|离队|租借|解约|回归|大胜|逆转|\d+\s*球|\d+\s*分/;
 const GOSSIP = /微博|八卦|绯闻|恋情|女友|男友|分手|出轨|离婚|娱乐圈|综艺|写真|穿搭|红毯|造型|时尚|狗仔|爆料恋|超话|私生活|约会/;
 const LIFESTYLE = /火锅|哈手|宝宝|好乖|呆呆|献唱|社交平台|必点|吃什么|穿搭|综艺|写真|红毯|造型|商业契约|跨立场|私生活|恋情|哄笑|好开心|解压|话痨|定海神针|祖国的骄傲|跨界|网球首秀|打网球|爱马仕|名牌包|萌/;
@@ -293,10 +292,14 @@ function isSpamNews(title: string, source: string): boolean {
     || GOSSIP.test(blob);
 }
 
-function isLowQualityNews(title: string): boolean {
+const CHANNEL_LABEL = /(?:的作品|的视频|的影片|发布了)$/;
+
+export function isLowQualityNews(title: string): boolean {
   const text = title.trim();
   const compact = text.replace(/\s+/g, "");
   if (compact.length < 8) return true;
+  if (CHANNEL_LABEL.test(compact)) return true;
+  if (compact.length < 10 && !MATCH_ACTION.test(text) && !/\d+\s*[-:比]\s*\d+/.test(text)) return true;
   if (SCORE_ONLY.test(text)) return true;
   if (LIFESTYLE.test(text) || GOSSIP.test(text)) return true;
   if (VIDEO_DUMP.test(text)) return true;
@@ -306,11 +309,23 @@ function isLowQualityNews(title: string): boolean {
   return false;
 }
 
-function isStarNews(title: string, source: string): boolean {
+export function isStarNews(title: string, source: string): boolean {
   if (!hasChinese(title) || isSpamNews(title, source) || isLowQualityNews(title)) return false;
   const compact = title.replace(/[#\s]/g, "");
   if (compact.length < 10) return false;
-  return (STAR_SUBJECT.test(title) || STAR_NAMES.test(title)) && MATCH_ACTION.test(title);
+  return STAR_NAMES.test(title) && MATCH_ACTION.test(title);
+}
+
+function keepNewsItems(items: NewsItem[], category: NewsCategory): NewsItem[] {
+  return items.filter((item) => {
+    if (!item.title || isLowQualityNews(item.title)) return false;
+    if (category === "stars" || item.category === "stars") return isStarNews(item.title, item.source);
+    return true;
+  });
+}
+
+function presentNews(payload: NewsPayload, category: NewsCategory): NewsPayload {
+  return { ...payload, items: keepNewsItems(payload.items, category) };
 }
 
 function starSportOf(title: string): "football" | "basketball" | "other" {
@@ -703,14 +718,18 @@ async function loadSportTopic(
   topic: NewsTopic,
   fresh: boolean,
 ): Promise<NewsPayload> {
-  const cacheKey = `news:v7:${category}:${topic}`;
+  const cacheKey = `news:v8:${category}:${topic}`;
   if (!fresh) {
     const cached = cacheGet<NewsPayload>(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      const kept = presentNews(cached, category);
+      if (kept.items.length) return kept;
+    }
     const stale = cacheGetStale<NewsPayload>(cacheKey);
     if (stale?.items.length) {
+      const kept = presentNews(stale, category);
       void coalesceNews(cacheKey, () => fetchSportTopic(category, topic, cacheKey)).catch(() => undefined);
-      return stale;
+      if (kept.items.length) return kept;
     }
   }
   return coalesceNews(cacheKey, () => fetchSportTopic(category, topic, cacheKey));
@@ -749,14 +768,18 @@ export async function loadNews(category: NewsCategory, topic: NewsTopic = "all",
     return { ...payload, fetchedAt };
   }
 
-  const cacheKey = `news:v7:all:${topic}`;
+  const cacheKey = `news:v8:all:${topic}`;
   if (!fresh) {
     const cached = cacheGet<NewsPayload>(cacheKey);
-    if (cached) return { ...cached, fetchedAt };
+    if (cached) {
+      const kept = presentNews(cached, "all");
+      if (kept.items.length) return { ...kept, fetchedAt };
+    }
     const stale = cacheGetStale<NewsPayload>(cacheKey);
     if (stale?.items.length) {
+      const kept = presentNews(stale, "all");
       void coalesceNews(cacheKey, () => fetchAllNews(topic, cacheKey, false)).catch(() => undefined);
-      return { ...stale, fetchedAt };
+      if (kept.items.length) return { ...kept, fetchedAt };
     }
   }
   const payload = await coalesceNews(cacheKey, () => fetchAllNews(topic, cacheKey, fresh));

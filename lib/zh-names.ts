@@ -22,6 +22,24 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "airbus uk": "空客",
   "western sydney wanderers": "西悉尼流浪者",
   "western sydney wanderers fc": "西悉尼流浪者",
+  "wellington phoenix": "惠灵顿凤凰",
+  "wellington phoenix fc": "惠灵顿凤凰",
+  "wellington phoenix w": "惠灵顿凤凰",
+  "wellington phoenix fc w": "惠灵顿凤凰",
+  "newcastle jets": "纽卡斯尔喷气机",
+  "newcastle united jets": "纽卡斯尔喷气机",
+  "newcastle jets fc": "纽卡斯尔喷气机",
+  "brisbane roar": "布里斯班狮吼",
+  "brisbane roar fc": "布里斯班狮吼",
+  "perth glory": "珀斯光荣",
+  "perth glory fc": "珀斯光荣",
+  "melbourne victory": "墨尔本胜利",
+  "melbourne victory fc": "墨尔本胜利",
+  "sydney fc": "悉尼FC",
+  "macarthur": "麦克阿瑟",
+  "macarthur fc": "麦克阿瑟",
+  "western united": "西部联",
+  "western united fc": "西部联",
   "prachuap fc": "巴蜀",
   prachuap: "巴蜀",
   "persijap jepara": "杰帕拉",
@@ -191,7 +209,7 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "chadormalu": "亚兹德查多马卢",
   "khor fakkan club": "豪尔费坎",
   "khor fakkan": "豪尔费坎",
-  "auckland fc": "奥克兰",
+  "auckland fc": "奥克兰FC",
   "auckland": "奥克兰",
   "raal la louviere": "拉卢维耶尔",
   "raal la louvière": "拉卢维耶尔",
@@ -287,6 +305,15 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "central coast": "中央海岸水手",
   "melbourne city": "墨尔本城",
   "melbourne city fc": "墨尔本城",
+  "melbourne city w": "墨尔本城",
+  "melbourne victory w": "墨尔本胜利",
+  "adelaide united w": "阿德莱德联",
+  "sydney fc w": "悉尼FC",
+  "brisbane roar w": "布里斯班狮吼",
+  "perth glory w": "珀斯光荣",
+  "newcastle jets w": "纽卡斯尔喷气机",
+  "western sydney wanderers w": "西悉尼流浪者",
+  "canberra united w": "坎培拉联",
   "amazones c5": "亚马逊C5",
   "as douanes nouakchott": "努瓦克肖特海关",
   "douanes nouakchott": "努瓦克肖特海关",
@@ -1165,13 +1192,24 @@ function transliterateWord(word: string): string {
   return out;
 }
 
+function clubNameEndsWithAndW(name: string): boolean {
+  return /\band\s+w$/i.test(name.trim());
+}
+
+function womenNameMark(name: string): boolean {
+  if (!name || clubNameEndsWithAndW(name)) return false;
+  return /women|woman|ladies|\bwfc\b|[（(]\s*w\s*[）)]|\sW$|女足|女子/i.test(name);
+}
+
 export function transliterateName(name: string): string {
   const youth = name.match(/\bU-?(1[5-9]|2[0-3])\b/i);
-  const women = /women|woman|ladies|\(w\)|女足/i.test(name);
+  const women = womenNameMark(name);
   const cleaned = name
     .replace(/\bU-?(1[5-9]|2[0-3])\b/gi, " ")
-    .replace(/women|woman|ladies|\(w\)/gi, " ")
-    .replace(/[()]/g, " ");
+    .replace(/women|woman|ladies|\bwfc\b/gi, " ")
+    .replace(/[（(]\s*w\s*[）)]/gi, " ")
+    .replace(women ? /\sW$/ : /$^/, " ")
+    .replace(/[()（）]/g, " ");
   const parts = cleaned.split(/[\s/_.&-]+/).map(transliterateWord).filter(Boolean);
   if (parts.length > 1 && parts[parts.length - 1] === "联合") parts[parts.length - 1] = "联";
   const base = parts.join("") || name.replace(/[A-Za-z]/g, "").trim() || "球队";
@@ -1215,10 +1253,12 @@ function translateLatinRuns(value: string): string {
 
 function squadMarks(name: string): { base: string; women: boolean; youth: string } {
   const youth = name.match(/U-?(1[5-9]|2[0-3])\b/i);
-  const women = /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(name);
+  const women = womenNameMark(name) || /\b(fem|feminino|femenino)\b/i.test(name);
+  const trailingWomen = women && !clubNameEndsWithAndW(name) ? /\sW$/ : /$^/;
   const base = name
     .replace(/U-?(1[5-9]|2[0-3])\b/gi, " ")
-    .replace(/\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/gi, " ")
+    .replace(/\b(women|ladies|wfc|fem|feminino|femenino)\b|[（(]\s*w\s*[）)]|女足|女子/gi, " ")
+    .replace(trailingWomen, " ")
     .replace(/\(\s*vi\s*\)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -1265,6 +1305,7 @@ function unreliableChinese(source: string, english: string): boolean {
   if (/克尔|夫布|尔克|姆克布|斯卡夫克|苏恩德尔|波尔特特鲁斯/.test(source)) return true;
   if (/塞克特齐阿内斯特齐翁阿|安卡拉凯西奥雷恩古库|布尤克塞克梅塞古库|埃塞恩莱尔埃罗克斯波尔|卡尔塔尔布尔瓦尔斯波尔|阿曼阿特巴格赫达德|马里耶特|卡弗尔阿尔萨伊阿特|扎夫拉阿|亚吉拉安曼|贾泽埃拉|埃尔奥伯|埃尔奥博乌尔|萨埃尔|安阿特尔|巴阿阿|沙巴布奥尔多恩|杜巴伊联|马卡比基斯赫罗诺特哈德洛|纳格瑞森美兰|内热里塞姆比兰|精英女足FC/.test(source)) return true;
   if (source.replace(/\s/g, "") === "槟城尤" && /pinang|penang/i.test(english)) return true;
+  if (/夫女足$/.test(source.replace(/\s/g, "")) && womenNameMark(english)) return true;
   return false;
 }
 

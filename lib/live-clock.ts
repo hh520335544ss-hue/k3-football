@@ -1,4 +1,4 @@
-import { capMinuteToKickoff, clampFootballMinute, clockConfirmLabel, clockPeriod, FINISH_AFTER_MS, formatFootballMinute, kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
+import { capMinuteToKickoff, clampFootballMinute, clockConfirmLabel, clockPeriod, extraTimeClock, FINISH_AFTER_MS, formatFootballMinute, kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import type { Match } from "./types";
 
 const TICK_MS = 5000;
@@ -57,9 +57,14 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   }
   if (match.state === "post") return "";
   if (match.state === "in") {
-    if (kickoffAgeMs(match.kickoff, clock) >= FINISH_AFTER_MS) return "完场";
+    const extraLive = extraTimeClock(match.minute, match.statusText, match.period);
+    if (kickoffAgeMs(match.kickoff, clock) >= (extraLive ? 210 * 60_000 : FINISH_AFTER_MS)) return extraLive ? (/点球/.test(`${match.statusText} ${match.minute}`) ? "点球完" : "加时完") : "完场";
     const confirm = clockConfirmLabel(match.minute, match.statusText, match.kickoff, clock);
     if (confirm) return confirm;
+    if (extraLive) {
+      const clockLabel = (match.minute || match.statusText || "").replace(/^加时\s*/, "").trim();
+      return clockLabel && clockLabel !== "加时" ? `加时 ${clockLabel.replace(/'/g, "")}'`.replace(/''$/, "'") : "加时";
+    }
   }
   if (halted(match) || match.state !== "in") return raw === "HT" ? "中场" : raw;
   if (match.period >= 5 || /点球|^点$|Pen|PSO/i.test(`${match.statusText || ""} ${match.minute || ""}`)) return "点球";

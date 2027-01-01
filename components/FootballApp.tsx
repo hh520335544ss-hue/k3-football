@@ -593,6 +593,10 @@ export function FootballApp() {
 
   useEffect(() => {
     if (!settings) return;
+    setNews([]);
+    setNewsSource("");
+    setNewsError("");
+    setNewsLoading(true);
     void refreshNews();
     const timer = window.setInterval(() => void refreshNews(), 5 * 60_000);
     return () => window.clearInterval(timer);

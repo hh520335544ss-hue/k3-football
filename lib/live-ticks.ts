@@ -145,6 +145,10 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     }
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (tick.state === "post" || /完场|FT|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`)) {
+      const authMatch = match.id.startsWith("ls-") || /^\d{6,}$/.test(match.id);
+      const authTick = tick.id.startsWith("ls-") || /^\d{6,}$/.test(tick.id);
+      const kickAge = Number.isFinite(kick) ? Date.now() - kick : 0;
+      if (authMatch && match.state === "in" && !authTick && kickAge < 180 * 60_000) return match;
       changed = true;
       return {
         ...match,
