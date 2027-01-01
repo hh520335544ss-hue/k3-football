@@ -179,6 +179,15 @@ const TEAM_ALIAS: Record<string, string> = {
   乔马勇士: "chomawarriors",
   乔马勇士学院: "chomawarriors",
   乔马瓦尔里奥尔斯: "chomawarriors",
+  alsuqoor: "neomsc",
+  suqoor: "neomsc",
+  alsuqoorclub: "neomsc",
+  suqoorclub: "neomsc",
+  苏乌尔: "neomsc",
+  neom: "neomsc",
+  neomsc: "neomsc",
+  neomsportsclub: "neomsc",
+  内奥姆: "neomsc",
 };
 
 export function aliasTeamKey(name: string): string {

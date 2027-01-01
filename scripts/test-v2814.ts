@@ -67,7 +67,7 @@ const saudiLs = match({
   singaporeDate: "2027-01-01",
   hasLiveOdds: true,
   market: book(2.05),
-  home: side("suqoor", "AL Suqoor", "苏乌尔"),
+  home: side("suqoor", "Al Kholood", "胡卢德"),
   away: side("ahli-ls", "Al Ahli", "吉达国民"),
 });
 const saudiEspn = match({
@@ -148,13 +148,13 @@ const costaEspn = match({
 
 async function main() {
   const saudi = collapseBetsFixtures([saudiLs, saudiEspn, saudiBf]);
-  const saudiSuqoor = saudi.find((row) => row.home.name === "AL Suqoor");
+  const saudiSuqoor = saudi.find((row) => row.home.name === "Al Kholood");
   const saudiNeom = saudi.find((row) => row.home.name === "Neom SC");
   check("saudi shared bets id keeps both fixtures", Boolean(saudiSuqoor && saudiNeom), saudi.map((row) => `${row.id}:${row.home.name}`).join(","));
   check("13433609 stays on Neom SC", saudiNeom?.betsEventId === "13433609" && saudiNeom.away.name === "Al Ahli", `${saudiNeom?.id}:${saudiNeom?.betsEventId}`);
   check("AL Suqoor loses the crossed bets id and odds", Boolean(saudiSuqoor && !saudiSuqoor.betsEventId && !saudiSuqoor.market && !saudiSuqoor.hasLiveOdds), `${saudiSuqoor?.betsEventId}:${saudiSuqoor?.hasLiveOdds}`);
   const saudiPair = collapseBetsFixtures([saudiLs, saudiBf]);
-  check("bf key does not absorb AL Suqoor into Neom SC", saudiPair.some((row) => row.home.name === "AL Suqoor" && !row.betsEventId) && saudiPair.some((row) => row.id === "bf-13433609" && row.betsEventId === "13433609"), saudiPair.map((row) => `${row.id}:${row.home.name}:${row.betsEventId}`).join(","));
+  check("bf key does not absorb AL Suqoor into Neom SC", saudiPair.some((row) => row.home.name === "Al Kholood" && !row.betsEventId) && saudiPair.some((row) => row.id === "bf-13433609" && row.betsEventId === "13433609"), saudiPair.map((row) => `${row.id}:${row.home.name}:${row.betsEventId}`).join(","));
 
   const egypt = collapseBetsFixtures([egyptLs, egyptBf]);
   const mega = egypt.find((row) => row.id === "ls-1843812");

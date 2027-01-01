@@ -76,7 +76,7 @@ const suqoor = match({
   leagueNameZh: "沙特联",
   kickoff: "2027-01-01T14:00:00.000Z",
   singaporeDate: "2027-01-01",
-  home: side("suqoor", "AL Suqoor", "苏乌尔"),
+  home: side("suqoor", "Al Kholood", "胡卢德"),
   away: side("ahli2", "Al Ahli", "吉达国民"),
 });
 const neomBf = match({
@@ -167,8 +167,8 @@ const nassrBf = match({
 
 async function main() {
   const saudi = collapseBetsFixtures([suqoor, neom, neomBf]);
-  check("Neom and Al Suqoor stay separate", saudi.some((row) => row.home.name === "AL Suqoor") && saudi.some((row) => row.home.name === "Neom SC"), saudi.map((row) => `${row.id}:${row.home.name}`).join(","));
-  check("13433609 stays on Neom SC", saudi.some((row) => row.home.name === "Neom SC" && row.betsEventId === "13433609") && saudi.some((row) => row.home.name === "AL Suqoor" && !row.betsEventId), saudi.map((row) => `${row.id}:${row.betsEventId}`).join(","));
+  check("Neom and Al Suqoor stay separate", saudi.some((row) => row.home.name === "Al Kholood") && saudi.some((row) => row.home.name === "Neom SC"), saudi.map((row) => `${row.id}:${row.home.name}`).join(","));
+  check("13433609 stays on Neom SC", saudi.some((row) => row.home.name === "Neom SC" && row.betsEventId === "13433609") && saudi.some((row) => row.home.name === "Al Kholood" && !row.betsEventId), saudi.map((row) => `${row.id}:${row.betsEventId}`).join(","));
 
   const egypt = collapseBetsFixtures([mega, delta]);
   check("Delta United and Mega Sport stay separate", egypt.length === 2 && egypt.some((row) => row.id === "bf-12330430") && egypt.some((row) => row.id === "ls-1843812"), egypt.map((row) => row.id).join(","));

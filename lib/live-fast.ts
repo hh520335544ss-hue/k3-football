@@ -290,20 +290,18 @@ export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
     };
   }
   const period = Math.max(a.period || 1, b.period || 1);
-  // In the second half, LiveScore's minute is authoritative (snap whenever it differs, whether ahead or behind).
+  // Whenever LiveScore/ESPN has a live minute (1st or 2nd half), it is authoritative over BetsAPI.
   let picked: string;
-  const lsTick = a.id.startsWith("ls-") ? a : b.id.startsWith("ls-") ? b : null;
-  const otherTick = lsTick === a ? b : lsTick === b ? a : null;
+  const lsTick = isAuth(a) ? a : isAuth(b) ? b : null;
   const lsRank = lsTick ? minuteRank(lsTick.minute || lsTick.statusText) : -1;
-  const otherRank = otherTick ? minuteRank(otherTick.minute || otherTick.statusText) : -1;
-  if (lsTick && lsRank >= 4600 && (otherRank < 0 || Math.abs(otherRank - lsRank) > 200 || (otherRank >= 4600 && otherRank - lsRank >= 100))) {
+  if (lsTick && lsRank >= 0) {
     picked = lsTick.minute || lsTick.statusText;
   } else {
     picked = kickoff
       ? pickElapsedMinute(a.minute || a.statusText, b.minute || b.statusText, kickoff, period)
       : (a.clockSeconds != null ? a.minute : b.clockSeconds != null ? b.minute : winner.minute);
   }
-  const clocked = picked === (b.minute || b.statusText) ? b : picked === (a.minute || a.statusText) ? a : (a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner);
+  const clocked = (lsTick && lsRank >= 0) ? lsTick : picked === (b.minute || b.statusText) ? b : picked === (a.minute || a.statusText) ? a : (a.clockSeconds != null ? a : b.clockSeconds != null ? b : winner);
   const pickedHt = picked === "HT" || picked === "中场";
   return {
     ...winner,
@@ -568,7 +566,11 @@ export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoard
     }
     if (!match || match.state !== "in") {
       const kick = Date.parse(match?.kickoff || tick.kickoff || "");
-      if (match?.state === "pre" && Number.isFinite(kick) && kick > now) {
+      const matchIsAuth = Boolean(match && (match.id.startsWith("ls-") || /^\d{6,}$/.test(match.id)));
+      const tickHasActivity = (tick.homeScore ?? 0) + (tick.awayScore ?? 0) > 0
+        || (tick.homeCorners ?? 0) + (tick.awayCorners ?? 0) > 0
+        || tick.homeYellow + tick.awayYellow + tick.homeRed + tick.awayRed > 0;
+      if (match?.state === "pre" && ((Number.isFinite(kick) && kick > now) || (matchIsAuth && !authTickLive && !tickHasActivity))) {
         return {
           ...tick,
           id,
@@ -576,6 +578,7 @@ export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoard
           minute: "",
           statusText: match.statusText || "未开",
           timerRunning: false,
+          clockSeconds: null,
           period: 0,
           homeScore: match.home.score,
           awayScore: match.away.score,
@@ -592,6 +595,10 @@ export function alignLiveTicks(ticks: LiveTick[], matches: Match[] = hostedBoard
     const tickRank = minuteRank(tickMinute);
     const boardHeld = /^(补时|待确认|中场|HT)$/.test(boardMinute) || /^(补时|待确认|中场)$/.test(match.statusText || "");
     const boardLegal = boardHeld || (boardRank >= 0 && !minuteExceedsKickoff(boardMinute, match.kickoff || tick.kickoff || "", match.period || 1, now));
+    // Never let a stale/inflated board minute overwrite a fresh authoritative LiveScore/ESPN tick (or its HT).
+    if (authTickLive && (halftimeTick(tick) || tickRank >= 0)) {
+      return { ...tick, id, period: tick.period || match.period || 1 };
+    }
     const staleHt = halftimeTick(tick) && (boardRank >= 4600 || kickoffAgeMs(match.kickoff || tick.kickoff || "", now) > 70 * 60_000);
     const useBoard = boardLegal && (boardHeld || staleHt || boardRank >= tickRank || tickRank < 0);
     if (!useBoard) return { ...tick, id, period: tick.period || match.period || 1 };

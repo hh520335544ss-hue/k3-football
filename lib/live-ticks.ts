@@ -106,8 +106,8 @@ function fresherMinute(match: Match, tick: LiveTick): string {
   if (/中断|腰斩|暂停|完场|补时|待确认/.test(next)) return next;
   const nextRank = minuteRank(next);
   const curRank = minuteRank(match.minute || match.statusText);
-  // In the second half, LiveScore's minute is authoritative: snap if diff > 2 minutes.
-  if (authTick && nextRank >= 4600 && curRank >= 0 && Math.abs(nextRank - curRank) > 200) return next;
+  // LiveScore/ESPN minute is authoritative in both halves (snaps whenever different).
+  if (authTick && nextRank >= 0) return next;
   return nextRank >= curRank ? next : match.minute;
 }
 
@@ -149,9 +149,12 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     if (!tick || match.state === "other" || match.state === "post") return match;
     const kick = Date.parse(match.kickoff || "");
     if (match.state === "pre" && Number.isFinite(kick) && kick > Date.now() && tick.id !== match.id) return match;
-    if (match.state === "pre" && tick.state === "in" && Number.isFinite(kick) && Date.now() < kick - 60_000) {
+    if (match.state === "pre" && tick.state === "in") {
       const scored = (tick.homeScore ?? 0) + (tick.awayScore ?? 0) > 0;
-      if (!scored) return match;
+      const activity = scored || (tick.homeCorners ?? 0) + (tick.awayCorners ?? 0) > 0 || tick.homeYellow + tick.awayYellow + tick.homeRed + tick.awayRed > 0;
+      if (Number.isFinite(kick) && Date.now() < kick - 60_000 && !scored) return match;
+      // If LiveScore/ESPN says NS (pre), do not promote to live from a bare BetsAPI 0-0 timer with no match activity.
+      if (isAuthTickId(match.id) && !isAuthTickId(tick.id) && !activity) return match;
     }
     if (tick.clockSyncedAt != null && Date.now() - tick.clockSyncedAt > 90_000) return match;
     if (tick.state === "post" || /完场|FT|结束/.test(`${tick.statusText || ""} ${tick.minute || ""}`)) {

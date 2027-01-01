@@ -89,10 +89,12 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   const running = match.timerRunning !== false;
   let base = parsed.base;
   let extra = parsed.extra;
+  const isAuthMatch = match.id.startsWith("ls-") || /^\d{6,}$/.test(match.id);
   if (running && synced) {
     const elapsed = Math.max(0, Math.floor((clock - synced) / 1000));
     const seconds = Math.max(0, match.clockSeconds ?? 0) + elapsed;
-    const advanced = Math.floor(seconds / 60);
+    const rawAdvanced = Math.floor(seconds / 60);
+    const advanced = isAuthMatch ? Math.min(rawAdvanced, 1) : rawAdvanced;
     if (extra > 0 || base === 45 || base === 90) extra += advanced;
     else base += advanced;
     const clamped = clampFootballMinute(base, extra, match.period || (base > 45 || extra > 0 ? 2 : 1));
@@ -109,10 +111,9 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   if (confirm) return confirm;
   const previous = lastShown.get(match.id);
   const previousIllegal = Boolean(previous && match.kickoff && minuteExceedsKickoff(previous, match.kickoff, clockPeriod(previous, match.period || 1), clock));
-  const isAuthMatch = match.id.startsWith("ls-") || /^\d{6,}$/.test(match.id);
   const curRank = minuteRank(label);
   const prevRank = previous ? minuteRank(previous) : -1;
-  const authSnap = isAuthMatch && curRank >= 4600 && prevRank >= 0 && Math.abs(prevRank - curRank) > 200;
+  const authSnap = isAuthMatch && curRank >= 0 && prevRank >= 0 && prevRank - curRank >= 100;
   if (previous && !previousIllegal && !authSnap && curRank >= 0 && prevRank > curRank && match.state === "in" && !halted(match)) {
     label = previous;
   } else if (curRank >= 0) {
