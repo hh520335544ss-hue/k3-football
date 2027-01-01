@@ -984,13 +984,43 @@ function maybeSameFixture(left: Match, right: Match): boolean {
   return sameBetsFixture(left, right);
 }
 
+const COLLAPSE_STOP = new Set([
+  "fc", "sc", "cf", "cd", "ac", "as", "cs", "fk", "sk", "nk", "bk", "ik", "if", "sv", "bv", "rc", "ud", "sd", "ca", "cp", "gd", "ad", "ec", "se", "us", "ss",
+  "club", "deportivo", "sport", "sporting", "athletic", "atletico", "real", "united", "utd", "city", "town", "rovers", "wanderers", "county", "albion", "olympique",
+  "women", "ladies", "feminino", "feminin", "femenino", "reserves", "reserve", "youth", "academy", "ii", "iii", "u19", "u20", "u21", "u23",
+  "al", "el", "la", "le", "les", "los", "las", "de", "del", "da", "do", "di", "du", "des", "st", "saint", "san", "santa", "the", "of", "and",
+]);
+
+function collapseTokens(row: Match): string[] {
+  const keys = new Set<string>();
+  const rawNames = [row.home.name, row.home.nameZh, row.away.name, row.away.nameZh];
+  for (const raw of rawNames) {
+    if (!raw) continue;
+    const ascii = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    for (const tok of ascii.split(/[^a-z0-9]+/)) {
+      if (tok.length < 3 || COLLAPSE_STOP.has(tok)) continue;
+      keys.add(tok);
+      if (tok.length >= 4) keys.add("p:" + tok.slice(0, 4));
+    }
+    const cjk = raw.replace(/[^\u4e00-\u9fff]+/g, "");
+    if (cjk.length >= 2) {
+      keys.add("z:" + cjk);
+      keys.add("z2:" + cjk.slice(0, 2));
+    }
+  }
+  return [...keys];
+}
+
 export function collapseBetsFixtures(matches: Match[]): Match[] {
   rememberBetsBoardNames(matches);
   const out: Match[] = [];
+  const outKick: number[] = [];
   const indexById = new Map<string, number>();
   const indexByPair = new Map<string, number>();
   const indexBySide = new Map<string, number[]>();
+  const indexByToken = new Map<string, number[]>();
   const remember = (row: Match, at: number) => {
+    outKick[at] = Date.parse(row.kickoff || "");
     indexById.set(row.id, at);
     if (row.betsEventId) indexById.set(`bf-${row.betsEventId}`, at);
     const pair = pairAlias(row);
@@ -1002,6 +1032,11 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
       const list = indexBySide.get(key) || [];
       if (!list.includes(at)) list.push(at);
       indexBySide.set(key, list);
+    }
+    for (const tok of collapseTokens(row)) {
+      const list = indexByToken.get(tok);
+      if (!list) indexByToken.set(tok, [at]);
+      else if (!list.includes(at)) list.push(at);
     }
   };
   for (const match of matches) {
@@ -1031,17 +1066,25 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
       }
     }
     // Alias keys miss pairs such as C.S. Cartagines / Cartaginés and Deportivo Saprissa / Saprissa.
-    // The real board still has to compare those rows, including a BetsAPI bf- row.
+    // Check only candidate rows that share a normalized token/prefix/CJK name within the 3-hour kickoff window.
     if (index == null) {
       const matchKick = Date.parse(match.kickoff || "");
-      const found = out.findIndex((row) => {
-        const rowKick = Date.parse(row.kickoff || "");
+      const tokenCandidates = new Set<number>();
+      for (const tok of collapseTokens(match)) {
+        const list = indexByToken.get(tok);
+        if (!list) continue;
+        for (const at of list) tokenCandidates.add(at);
+      }
+      for (const at of tokenCandidates) {
+        const rowKick = outKick[at];
         if (Number.isFinite(matchKick) && Number.isFinite(rowKick) && Math.abs(rowKick - matchKick) > 3 * 3_600_000) {
-          return false;
+          continue;
         }
-        return maybeSameFixture(row, match);
-      });
-      if (found >= 0) index = found;
+        if (maybeSameFixture(out[at], match)) {
+          index = at;
+          break;
+        }
+      }
     }
     if (index == null) {
       remember(match, out.length);
