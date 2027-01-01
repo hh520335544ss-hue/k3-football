@@ -121,7 +121,7 @@ export function buildLiveCommentary(match: Match): string[] {
 
 export function chronoMinute(raw: string): number {
   const text = (raw || "").replace(/约/g, "").replace(/'/g, "").trim();
-  if (!text || text === "—") return 0;
+  if (!text || text === "—") return 9999;
   if (text === "HT" || text === "中场") return 45.95;
   if (text === "完" || text === "FT") return 90.99;
   const parsed = parseFootballMinute(text);

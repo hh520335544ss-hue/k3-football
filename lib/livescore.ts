@@ -1408,6 +1408,7 @@ function parseIncidents(payload: Json, homeId: string, awayId: string): { events
     });
     const paired = assistRow && goalRow ? incidentPlayer(assistRow) : "";
     for (const row of group) {
+      if (str(row.IR).toLowerCase() === "no_goal") continue;
       if (goalRow && row === goalRow && paired) pushRow(row, paired);
       else pushRow(row);
     }

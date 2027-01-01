@@ -122,8 +122,8 @@ const mergedScore = preferFresher(ls03, bf02);
 check("preferFresher keeps 0-3 over lagging 0-2", mergedScore.homeScore === 0 && mergedScore.awayScore === 3);
 
 const progScore = preserveMatchProgress(
-  match({ id: "ls-1813223", home: side("空客", 0), away: side("康纳斯码头", 3), minute: "74'", statusText: "74'", period: 2 }),
-  match({ id: "ls-1813223", home: side("空客", 0), away: side("康纳斯码头", 2), minute: "76'", statusText: "76'", period: 2 }),
+  match({ id: "bf-12150544", home: side("空客", 0), away: side("康纳斯码头", 3), minute: "74'", statusText: "74'", period: 2 }),
+  match({ id: "bf-12150544", home: side("空客", 0), away: side("康纳斯码头", 2), minute: "76'", statusText: "76'", period: 2 }),
 );
 check("preserveMatchProgress never regresses live score", progScore.away.score === 3);
 

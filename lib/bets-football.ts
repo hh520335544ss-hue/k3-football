@@ -1118,9 +1118,12 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
           const m = (row?.minute || row?.statusText || "").match(/^(\d+)/);
           return m ? Number(m[1]) : 0;
         };
+        const isAuth = (row: Match | undefined) => Boolean(row && (row.id.startsWith("ls-") || /^\d{6,}$/.test(row.id)));
+        const authRow = [liveScore, current, match].find((row) => isAuth(row) && row?.home.score != null && row?.away.score != null);
         const mergedLive = Boolean(inplay || settled.state === "in");
         const htWins = mergedLive && (isHt(current) || isHt(match)) && Math.max(mNum(current), mNum(match)) < 46;
-        const maxSide = (side: "home" | "away") => {
+        const pickSide = (side: "home" | "away") => {
+          if (authRow) return authRow[side].score;
           const vals = [inplay?.[side].score, settled[side].score, primary[side].score, other[side].score].filter((v): v is number => v != null);
           return vals.length ? (mergedLive ? Math.max(...vals) : vals[0]) : null;
         };
@@ -1137,13 +1140,13 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
             ...primary.home,
             logo: preferCrest(primary.home.logo, other.home.logo),
             nameZh: (oddsOnly ? oddsOnly.home.nameZh : primary.home.nameZh) || other.home.nameZh,
-            score: maxSide("home"),
+            score: pickSide("home"),
           },
           away: {
             ...primary.away,
             logo: preferCrest(primary.away.logo, other.away.logo),
             nameZh: (oddsOnly ? oddsOnly.away.nameZh : primary.away.nameZh) || other.away.nameZh,
-            score: maxSide("away"),
+            score: pickSide("away"),
           },
         };
       })(),

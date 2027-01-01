@@ -230,10 +230,12 @@ export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const named = tickIsWomen(a) && !tickIsWomen(b) ? a : tickIsWomen(b) && !tickIsWomen(a) ? b : winner;
   const id = a.id.startsWith("ls-") ? a.id : b.id.startsWith("ls-") ? b.id : winner.id;
   const kickoff = a.kickoff || b.kickoff;
-  const bestHome = maxLiveScore(a.homeScore, b.homeScore);
-  const bestAway = maxLiveScore(a.awayScore, b.awayScore);
+  const isAuth = (tick: LiveTick) => tick.id.startsWith("ls-") || /^\d{6,}$/.test(tick.id);
+  const authTick = isAuth(a) && !isAuth(b) ? a : isAuth(b) && !isAuth(a) ? b : null;
+  const bestHome = authTick && authTick.homeScore != null && authTick.awayScore != null ? authTick.homeScore : maxLiveScore(a.homeScore, b.homeScore);
+  const bestAway = authTick && authTick.homeScore != null && authTick.awayScore != null ? authTick.awayScore : maxLiveScore(a.awayScore, b.awayScore);
   if (tickFinished(a) || tickFinished(b)) {
-    const done = tickFinished(a) ? a : b;
+    const done = (tickFinished(a) && isAuth(a)) ? a : (tickFinished(b) && isAuth(b)) ? b : (tickFinished(a) ? a : b);
     return {
       ...winner,
       homeName: named.homeName || winner.homeName,

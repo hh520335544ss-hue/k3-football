@@ -17,7 +17,7 @@ function scoringEvents(events: MatchEvent[] | undefined): MatchEvent[] {
 function isFillerGoal(event: MatchEvent): boolean {
   if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return false;
   if (/^约/.test(event.minute || "")) return true;
-  return !event.minute && /时间未公布/.test(event.text || "");
+  return !event.minute && (Boolean(event.unnamed) || /时间未公布|进球/.test(event.text || ""));
 }
 
 function realScoringEvents(events: MatchEvent[] | undefined): MatchEvent[] {
@@ -38,16 +38,16 @@ function creditedSide(match: Match, event: MatchEvent): "home" | "away" | "" {
   return side;
 }
 
-function goalEvent(match: Match, side: "home" | "away", approximate: boolean, minuteOverride = ""): MatchEvent {
+function goalEvent(match: Match, side: "home" | "away", approximate: boolean, minuteOverride?: string): MatchEvent {
   const team = side === "home" ? match.home : match.away;
-  const minute = minuteOverride || (approximate ? liveMinute(match) : "");
+  const minute = minuteOverride !== undefined ? minuteOverride : (approximate ? liveMinute(match) : "");
   const who = side === "home" ? "主队" : "客队";
   return {
     minute: minute ? (approximate && match.state === "in" ? `约${minute.replace(/^约/, "")}` : minute) : "",
     type: "goal",
     teamId: team.id,
     player: `${who}进球`,
-    text: minute ? "进球" : "进球（时间未公布）",
+    text: minute ? "进球" : (match.state === "post" ? "进球（时间未公布）" : "进球"),
     scoring: true,
     unnamed: true,
   };
@@ -216,16 +216,20 @@ function trimGoalsToScore(match: Match): MatchEvent[] {
 
 function repairApproximateGoals(match: Match): MatchEvent[] {
   const events = [...(match.events || [])];
-  const seen = { home: 0, away: 0 };
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) continue;
+    if (/^约/.test(event.minute || "")) {
+      counts.set(event.minute, (counts.get(event.minute) || 0) + 1);
+    }
+  }
+  // Never overwrite distinct captured minutes (e.g. 约12', 约31') with 约45'.
+  // If multiple unnamed goals share the same fake approximate minute (e.g. two 约45'), drop the fake minute.
   return events.map((event) => {
     if (!(event.scoring || event.type === "goal" || event.type === "penalty" || event.type === "own-goal")) return event;
-    const side = creditedSide(match, event);
-    if (side !== "home" && side !== "away") return event;
-    const index = seen[side];
-    seen[side] += 1;
-    if (!/^约/.test(event.minute || "")) return event;
-    const half = side === "home" ? match.htHome : match.htAway;
-    if (half != null && index < half && event.minute !== "约45'") return { ...event, minute: "约45'" };
+    if (/^约/.test(event.minute || "") && (counts.get(event.minute) || 0) > 1) {
+      return { ...event, minute: "", text: match.state === "post" ? "进球（时间未公布）" : "进球" };
+    }
     return event;
   });
 }
@@ -252,6 +256,11 @@ function withCommentary<T extends Match>(match: T, previous: T): T {
 }
 
 export function capDetailGoals<T extends Match>(detail: T, list?: Pick<Match, "home" | "away"> | null): T {
+  const detailAuthFinished = detail.state === "post"
+    && (detail.id.startsWith("ls-") || /^\d{6,}$/.test(detail.id))
+    && detail.home.score != null
+    && detail.away.score != null;
+  if (detailAuthFinished) return ensureGoalEvents(detail);
   const listHome = list?.home.score;
   const listAway = list?.away.score;
   const scored = listHome != null && listAway != null && (listHome !== detail.home.score || listAway !== detail.away.score)
@@ -318,10 +327,22 @@ export function ensureGoalEvents<T extends Match>(match: T): T {
   const approximate = match.state === "in";
   const nextEvents = [...(match.events || [])];
   const usedStored = { home: 0, away: 0 };
+  const toAdd = missing - currentFillers.length;
+  const usedApproxMinutes = new Set(
+    scoringEvents(nextEvents).filter((e) => /^约/.test(e.minute || "")).map((e) => e.minute),
+  );
   const addFiller = (side: "home" | "away", index: number) => {
     const stored = storedFillerMinutes(match, side)[usedStored[side]];
     usedStored[side] += 1;
-    const minute = stored || (approximate ? inferredGoalMinute(match, side, index) : "");
+    let minute = "";
+    if (stored && !usedApproxMinutes.has(stored)) {
+      minute = stored;
+    } else if (approximate && toAdd === 1) {
+      const candidate = inferredGoalMinute(match, side, index);
+      const tagged = candidate ? `约${candidate.replace(/^约/, "")}` : "";
+      if (tagged && !usedApproxMinutes.has(tagged)) minute = candidate;
+    }
+    if (minute) usedApproxMinutes.add(`约${minute.replace(/^约/, "")}`);
     nextEvents.push(goalEvent(match, side, approximate, minute));
   };
   let fillerIndex = { home: credited.home, away: credited.away };

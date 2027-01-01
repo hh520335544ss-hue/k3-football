@@ -73,10 +73,14 @@ function staleHalftimeTick(match: Match, tick: LiveTick): boolean {
   return Number.isFinite(kick) && Date.now() - kick > 70 * 60_000;
 }
 
-function maxLiveScore(left: number | null | undefined, right: number | null | undefined): number | null {
-  if (left == null) return right ?? null;
-  if (right == null) return left;
-  return Math.max(left, right);
+function isAuthTickId(id: string | undefined): boolean {
+  return Boolean(id && (id.startsWith("ls-") || /^\d{6,}$/.test(id)));
+}
+
+function liveTickScore(tickScore: number | null | undefined, matchScore: number | null | undefined, tickId: string): number | null {
+  if (tickScore == null) return matchScore ?? null;
+  if (matchScore == null) return tickScore;
+  return isAuthTickId(tickId) ? tickScore : Math.max(tickScore, matchScore);
 }
 
 function fresherMinute(match: Match, tick: LiveTick): string {
@@ -102,8 +106,8 @@ function sameTickView(match: Match, tick: LiveTick): boolean {
   const nextState = tick.state === "in" || match.state === "in" ? "in" : tick.state;
   const nextMinute = fresherMinute(match, tick);
   const nextStatus = extra ? match.statusText : unifiedStatus(nextMinute, tick.statusText || match.statusText);
-  const nextHomeScore = nextState === "in" ? maxLiveScore(tick.homeScore, match.home.score) : (tick.homeScore ?? match.home.score);
-  const nextAwayScore = nextState === "in" ? maxLiveScore(tick.awayScore, match.away.score) : (tick.awayScore ?? match.away.score);
+  const nextHomeScore = nextState === "in" ? liveTickScore(tick.homeScore, match.home.score, tick.id) : (tick.homeScore ?? match.home.score);
+  const nextAwayScore = nextState === "in" ? liveTickScore(tick.awayScore, match.away.score, tick.id) : (tick.awayScore ?? match.away.score);
   const nextHomeCorners = tick.homeCorners ?? match.home.corners;
   const nextAwayCorners = tick.awayCorners ?? match.away.corners;
   const nextCorners = tick.homeCorners != null && tick.awayCorners != null
@@ -161,8 +165,8 @@ export function applyLiveTicks(matches: Match[], ticks: LiveTick[]): Match[] {
     const minute = fresherMinute(match, tick);
     const statusText = extra ? match.statusText : unifiedStatus(minute, tick.statusText || match.statusText);
     const halftime = minute === "HT" || statusText === "中场" || statusText === "HT";
-    const homeScore = nextState === "in" ? maxLiveScore(tick.homeScore, match.home.score) : (tick.homeScore ?? match.home.score);
-    const awayScore = nextState === "in" ? maxLiveScore(tick.awayScore, match.away.score) : (tick.awayScore ?? match.away.score);
+    const homeScore = nextState === "in" ? liveTickScore(tick.homeScore, match.home.score, tick.id) : (tick.homeScore ?? match.home.score);
+    const awayScore = nextState === "in" ? liveTickScore(tick.awayScore, match.away.score, tick.id) : (tick.awayScore ?? match.away.score);
     return {
       ...match,
       betsEventId: match.betsEventId || (tick.id.startsWith("bf-") ? tick.id.replace(/^bf-/, "") : match.betsEventId),

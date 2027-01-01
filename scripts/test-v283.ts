@@ -83,21 +83,21 @@ const haTinh = reconcileEventSides(match({
   ],
 }));
 const filled = ensureGoalEvents(haTinh);
-const realMinutes = filled.events.filter((event) => event.scoring && !/^约/.test(event.minute)).map((event) => event.minute);
-const fillers = filled.events.filter((event) => event.scoring && /^约/.test(event.minute));
+const realMinutes = filled.events.filter((event) => event.scoring && event.minute && !/^约/.test(event.minute)).map((event) => event.minute);
+const fillers = filled.events.filter((event) => event.scoring && (!event.minute || /^约/.test(event.minute)));
 check("real minutes stay on the three known goals", realMinutes.join(",") === "25',36',62'", realMinutes.join(","));
 check("fillers only cover the missing three goals", fillers.length === 3, String(fillers.length));
 check("known goals are home after score inference", filled.events.filter((event) => ["25'", "36'", "62'"].includes(event.minute)).every((event) => event.teamId === "194818"), JSON.stringify(filled.events));
 check("missing goals are away fillers", fillers.every((event) => event.teamId === "956604"), JSON.stringify(fillers));
 const later = ensureGoalEvents({ ...filled, minute: "90'", statusText: "90'" });
-check("filler minutes stay put on the next render", later.events.filter((event) => /^约/.test(event.minute)).map((event) => event.minute).join(",") === fillers.map((event) => event.minute).join(","), later.events.map((event) => event.minute).join(","));
+check("filler minutes stay put on the next render", later.events.filter((event) => !event.minute || /^约/.test(event.minute)).map((event) => event.minute).join(",") === fillers.map((event) => event.minute).join(","), later.events.map((event) => event.minute).join(","));
 const scored = runningScores(later).filter((row) => row.event.scoring);
 const last = scored.at(-1);
 check("running score ends at 3-3", last?.home === 3 && last?.away === 3, `${last?.home}-${last?.away}`);
 check("first goal running score is 1-0", scored[0]?.home === 1 && scored[0]?.away === 0, `${scored[0]?.home}-${scored[0]?.away}`);
 const lines = buildLiveCommentary(later).filter((line) => line.includes("进球"));
 check("commentary no longer writes away goals as 0-1", lines.every((line) => !/当前比分 0:[123]/.test(line)), lines.join(" | "));
-check("progress marks use real and stored minutes", progressMarks(later).map((mark) => mark.minute).sort((a, b) => a - b).join(",") === later.events.filter((event) => event.scoring).map((event) => Number(String(event.minute).replace(/[^\d]/g, ""))).sort((a, b) => a - b).join(","), progressMarks(later).map((mark) => mark.label).join(","));
+check("progress marks use real and stored minutes", progressMarks(later).map((mark) => mark.minute).sort((a, b) => a - b).join(",") === later.events.filter((event) => event.scoring && event.minute).map((event) => Number(String(event.minute).replace(/[^\d]/g, ""))).sort((a, b) => a - b).join(","), progressMarks(later).map((mark) => mark.label).join(","));
 
 resetLiveGoalsForTest();
 const at66 = recordLiveGoals(match({

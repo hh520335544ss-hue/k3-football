@@ -57,10 +57,15 @@ function sameHeldFixture(left: Match, right: Match): boolean {
   return sideHit(left, right, "home") && sideHit(left, right, "away");
 }
 
-function keptScore(next: number | null | undefined, previous: number | null | undefined, live = false): number | null {
+function isAuthoritativeId(id: string | undefined): boolean {
+  return Boolean(id && (id.startsWith("ls-") || /^\d{6,}$/.test(id)));
+}
+
+function keptScore(next: number | null | undefined, previous: number | null | undefined, live = false, authoritative = false): number | null {
   if (next == null) return previous ?? null;
   if (previous == null) return next;
-  return live ? Math.max(next, previous) : next;
+  if (!live || authoritative) return next;
+  return Math.max(next, previous);
 }
 
 function realGoalEvents(events: Match["events"] | undefined): boolean {
@@ -69,6 +74,8 @@ function realGoalEvents(events: Match["events"] | undefined): boolean {
 
 function keptEvents(previous: Match, incoming: Match): Match["events"] {
   const sameScore = (incoming.home.score ?? null) === (previous.home.score ?? null) && (incoming.away.score ?? null) === (previous.away.score ?? null);
+  const scoreReduced = ((incoming.home.score ?? 0) < (previous.home.score ?? 0)) || ((incoming.away.score ?? 0) < (previous.away.score ?? 0));
+  if (scoreReduced) return incoming.events || [];
   if (sameScore && realGoalEvents(previous.events) && !realGoalEvents(incoming.events)) return previous.events;
   if (incoming.events?.length) return incoming.events;
   return previous.events;
@@ -107,6 +114,7 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
   const finalHalftime = acceptIncomingHalftime || keepHalftimeOverFirstHalf;
   const liveNow = state === "in";
+  const incomingAuth = isAuthoritativeId(incoming.id);
   return restoreFutureKickoff({
     ...incoming,
     state,
@@ -120,12 +128,12 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
     htAway: incoming.htAway ?? previous.htAway,
     home: {
       ...incoming.home,
-      score: keptScore(incoming.home.score, previous.home.score, liveNow),
+      score: keptScore(incoming.home.score, previous.home.score, liveNow, incomingAuth),
       logo: incoming.home.logo || previous.home.logo,
     },
     away: {
       ...incoming.away,
-      score: keptScore(incoming.away.score, previous.away.score, liveNow),
+      score: keptScore(incoming.away.score, previous.away.score, liveNow, incomingAuth),
       logo: incoming.away.logo || previous.away.logo,
     },
     events: keptEvents(previous, incoming),

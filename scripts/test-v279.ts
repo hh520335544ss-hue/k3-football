@@ -209,7 +209,7 @@ const firstHalf = recordLiveGoals(match({
   home: side("h", "Sharjah", "沙迦", 3),
   away: side("a", "Al Nasr", "迪拜胜利", 0),
 }));
-check("first-half goals are not stamped with the current minute", firstHalf.events.filter((event) => event.scoring).every((event) => event.minute === "约45'"), JSON.stringify(firstHalf.events.map((event) => event.minute)));
+check("first-half goals are not stamped with the current minute", firstHalf.events.filter((event) => event.scoring).every((event) => event.minute === "" && !/62/.test(event.minute)), JSON.stringify(firstHalf.events.map((event) => event.minute)));
 check("list shows last goal", lastGoalText(scored).includes("74"), lastGoalText(scored));
 
 const postPlaceholder = ensureGoalEvents(match({
