@@ -18,7 +18,7 @@ import { SportDetailView } from "@/components/SportDetailView";
 import { GlossySportIcon, HeaderGlyph } from "@/components/SportIcons";
 import { TabIcon, TeamCrest } from "@/components/SportArt";
 import { safeFetchJson } from "@/lib/safe-fetch";
-import { DEFAULT_FAVORITE_SLUGS, HOME_CATEGORIES, boardScoreText, extraTimeNote, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge, type HomeCategoryId } from "@/lib/catalog";
+import { DEFAULT_FAVORITE_SLUGS, HOME_CATEGORIES, boardScoreText, extraTimeNote, finishBadge, finishSubline, halfScoreLabel, isLiveExtraTime, liveExtraBadge, type HomeCategoryId } from "@/lib/catalog";
 import type { NewsItem, NewsTopic } from "@/lib/news";
 import { createDemoMatches, demoDetail, tickDemoMatches } from "@/lib/demo";
 import {
@@ -2685,7 +2685,7 @@ const MatchRow = memo(function MatchRow({
     : "";
   const cupLine = finishSubline(match);
   const meta = [
-    !upcoming && match.htHome != null && match.htAway != null ? `半场 ${match.htHome}-${match.htAway}` : "",
+    halfScoreLabel(match),
     !upcoming && cornersKnown ? `角 ${cornerHome}-${cornerAway}` : "",
     periodMeta,
   ].filter(Boolean).join("   ");

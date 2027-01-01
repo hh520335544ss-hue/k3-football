@@ -12,7 +12,7 @@ import { PenaltyTracker } from "@/components/PenaltyTracker";
 import { TeamCrest } from "@/components/SportArt";
 import { playGoalWhistle } from "@/lib/alert-audio";
 import { safeFetchJson } from "@/lib/safe-fetch";
-import { boardScoreText, finishBadge, finishSubline, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
+import { boardScoreText, finishBadge, finishSubline, halfScoreReady, isLiveExtraTime, liveExtraBadge } from "@/lib/catalog";
 import { buildTimeline, commentaryLine, diffStatSnapshots, isHalftimeMatch, readStatSnapshot, runningScores, type StatSnapshot, type TimelineItem } from "@/lib/commentary";
 import { eventHasNamedPlayer, eventIsAway } from "@/lib/finish";
 import { ensureGoalEvents } from "@/lib/goal-fallback";
@@ -601,7 +601,7 @@ function PitchHeader({
         : match.state === "other"
           ? (match.statusText || "中断")
           : "未开";
-  const ht = match.htHome != null && match.htAway != null ? `(${match.htHome}:${match.htAway})` : "";
+  const ht = halfScoreReady(match) ? `(${match.htHome}:${match.htAway})` : "";
   const cupLine = finishSubline(match);
   const homeCorners = match.corners?.home ?? match.home.corners ?? match.stats?.corners[0];
   const awayCorners = match.corners?.away ?? match.away.corners ?? match.stats?.corners[1];
@@ -1105,7 +1105,7 @@ function NowPanel({
         <h3>即时态势</h3>
         <p>{match.home.nameZh} {boardScoreText(match)} {match.away.nameZh}</p>
         <p className="muted">{match.state === "in" ? `当前 ${liveMinuteLabel(match, match.clockSyncedAt || undefined) || match.minute || match.statusText} · ${phase}` : match.statusText || "未开赛"}</p>
-        <p className="muted">半场 {match.htHome ?? "—"}:{match.htAway ?? "—"} · 角球 {match.home.corners ?? match.stats?.corners[0] ?? "—"}-{match.away.corners ?? match.stats?.corners[1] ?? "—"}</p>
+        <p className="muted">{halfScoreReady(match) ? `半场 ${match.htHome}:${match.htAway} · ` : ""}角球 {match.home.corners ?? match.stats?.corners[0] ?? "—"}-{match.away.corners ?? match.stats?.corners[1] ?? "—"}</p>
         {match.referenceLine && (
           <p>参考盘：让球 {match.referenceLine.handicapLabel || "—"} · 大小 {match.referenceLine.overUnderLabel || match.referenceLine.overUnder || "—"}</p>
         )}

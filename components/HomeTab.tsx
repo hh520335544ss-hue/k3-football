@@ -1,6 +1,6 @@
 "use client";
 
-import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
+import { HOME_CATEGORIES, boardScoreText, bothScored, finishBadge, finishSubline, halfScoreLabel, pickFeaturedMatch, totalGoals, type HomeCategoryId } from "@/lib/catalog";
 import { compareHomeFeed, dailyHotLabels, isHotMatch, pinStarredFirst } from "@/lib/heat";
 import { isPendingFixture } from "@/lib/live-guard";
 import { listMarketText } from "@/components/OddsBoard";
@@ -431,6 +431,7 @@ export function HomeTab({
                   {match.state === "pre" ? ` · ${kickoffCountdown(match.kickoff, clock)}` : ""}
                   {finishSubline(match) ? <> · <span className="finish-subline">{finishSubline(match)}</span></> : null}
                   {match.state === "in" && listMarketText(match) ? ` · ${listMarketText(match)}` : match.referenceLine?.overUnder != null ? ` · 大小 ${match.referenceLine.overUnder}` : ""}
+                  {halfScoreLabel(match) ? ` · ${halfScoreLabel(match)}` : ""}
                   {(!match.sport || match.sport === "football") && match.state !== "pre" && (match.corners?.home ?? match.home.corners) != null && (match.corners?.away ?? match.away.corners) != null ? ` · 角 ${match.corners?.home ?? match.home.corners}-${match.corners?.away ?? match.away.corners}` : ""}
                   {(!match.sport || match.sport === "football") && match.state !== "pre" && ((match.yellowCards?.home ?? match.home.yellow ?? 0) + (match.yellowCards?.away ?? match.away.yellow ?? 0) > 0) ? ` · 黄 ${(match.yellowCards?.home ?? match.home.yellow ?? 0)}-${(match.yellowCards?.away ?? match.away.yellow ?? 0)}` : ""}
                   {(!match.sport || match.sport === "football") && match.state !== "pre" && ((match.redCards?.home ?? match.home.red ?? 0) + (match.redCards?.away ?? match.away.red ?? 0) > 0) ? ` · 红 ${(match.redCards?.home ?? match.home.red ?? 0)}-${(match.redCards?.away ?? match.away.red ?? 0)}` : ""}

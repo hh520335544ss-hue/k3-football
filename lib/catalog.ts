@@ -92,6 +92,20 @@ export function boardScoreText(match: Match, spaced = false): string {
   return spaced ? `${match.home.score} : ${match.away.score}` : `${match.home.score}:${match.away.score}`;
 }
 
+export function halfScoreReady(match: Pick<Match, "state" | "statusText" | "minute" | "period" | "htHome" | "htAway" | "sport">): boolean {
+  if (match.sport && match.sport !== "football") return false;
+  if (match.htHome == null || match.htAway == null) return false;
+  if (!Number.isFinite(match.htHome) || !Number.isFinite(match.htAway)) return false;
+  if (match.state === "post") return true;
+  const blob = `${match.statusText || ""} ${match.minute || ""}`;
+  if (/中场|\bHT\b|半场结束|下半场|加时|点球/.test(blob)) return true;
+  return (match.period ?? 0) >= 2;
+}
+
+export function halfScoreLabel(match: Pick<Match, "state" | "statusText" | "minute" | "period" | "htHome" | "htAway" | "sport">): string {
+  return halfScoreReady(match) ? `半场 ${match.htHome}-${match.htAway}` : "";
+}
+
 export function bothScored(match: Match): boolean {
   return (match.home.score ?? 0) > 0 && (match.away.score ?? 0) > 0 && match.state !== "pre";
 }

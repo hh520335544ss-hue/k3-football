@@ -158,9 +158,10 @@ const aligned = alignLiveTicks([lsLive], [match({ id: "ls-1935557", state: "post
 check("live LiveScore tick is not overwritten by a finished board row", aligned[0]?.state === "in" && aligned[0]?.minute === "91'", `${aligned[0]?.state} ${aligned[0]?.minute}`);
 
 async function main() {
+  const extraKickoff = new Date(Date.now() - 117 * 60_000).toISOString();
   const merged = await mergeBetsIntoBoard(
-    [match({ id: "ls-1935557" })],
-    [match({ id: "bf-1935557", betsEventId: "1935557", state: "post", statusText: "完场", minute: "", timerRunning: false, period: 2 })],
+    [match({ id: "ls-1935557", kickoff: extraKickoff })],
+    [match({ id: "bf-1935557", betsEventId: "1935557", kickoff: extraKickoff, state: "post", statusText: "完场", minute: "", timerRunning: false, period: 2 })],
   );
   check("board merge keeps the Emperor Cup final live in extra time", merged[0]?.state === "in" && merged[0]?.statusText !== "完场", `${merged[0]?.state} ${merged[0]?.statusText} ${merged[0]?.minute}`);
 
