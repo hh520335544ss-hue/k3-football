@@ -1127,7 +1127,10 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
         const isAuth = (row: Match | undefined) => Boolean(row && (row.id.startsWith("ls-") || /^\d{6,}$/.test(row.id)));
         const authRow = [liveScore, current, match].find((row) => isAuth(row) && row?.home.score != null && row?.away.score != null);
         const mergedLive = Boolean(inplay || settled.state === "in");
-        const htWins = mergedLive && (isHt(current) || isHt(match)) && Math.max(mNum(current), mNum(match)) < 46;
+        const lsHt = Boolean(liveScore && liveScore.state === "in" && isHt(liveScore));
+        const htWins = mergedLive && (lsHt || ((isHt(current) || isHt(match)) && Math.max(mNum(current), mNum(match)) < 46));
+        const ls2h = Boolean(!htWins && liveScore && liveScore.state === "in" && mNum(liveScore) >= 46);
+        const clockSrc = ls2h ? liveScore! : (inplay || settled);
         const pickSide = (side: "home" | "away") => {
           if (authRow) return authRow[side].score;
           const vals = [inplay?.[side].score, settled[side].score, primary[side].score, other[side].score].filter((v): v is number => v != null);
@@ -1135,11 +1138,11 @@ export function collapseBetsFixtures(matches: Match[]): Match[] {
         };
         return {
           state: inplay ? "in" : settled.state,
-          minute: htWins ? "HT" : (inplay?.minute || settled.minute),
-          statusText: htWins ? "中场" : (inplay && inplay.minute && /^\d/.test(inplay.minute) ? inplay.minute : (inplay?.statusText || settled.statusText)),
-          timerRunning: htWins ? false : (inplay?.timerRunning ?? settled.timerRunning),
-          clockSeconds: htWins ? null : (inplay?.clockSeconds ?? settled.clockSeconds),
-          period: htWins ? 1 : (inplay?.period || settled.period),
+          minute: htWins ? "HT" : (clockSrc.minute || settled.minute),
+          statusText: htWins ? "中场" : (clockSrc.minute && /^\d/.test(clockSrc.minute) ? clockSrc.minute : (clockSrc.statusText || settled.statusText)),
+          timerRunning: htWins ? false : (clockSrc.timerRunning ?? settled.timerRunning),
+          clockSeconds: htWins ? null : (clockSrc.clockSeconds ?? settled.clockSeconds),
+          period: htWins ? 1 : (clockSrc.period || settled.period),
           htHome: settled.htHome ?? primary.htHome ?? other.htHome ?? inplay?.htHome ?? null,
           htAway: settled.htAway ?? primary.htAway ?? other.htAway ?? inplay?.htAway ?? null,
           home: {
@@ -1630,21 +1633,30 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const awayScore = swapped ? hit.home.score : hit.away.score;
     const inplayHit = hits.find((item) => item.state === "in" && item.statusText !== "待定") || (hit.state === "in" ? hit : null);
     const bothLive = match.state === "in" && hit.state === "in";
-    const pickedMinute = bothLive
-      ? pickElapsedMinute(match.minute || match.statusText, hit.minute || hit.statusText, match.kickoff || hit.kickoff, Math.max(match.period || 1, hit.period || 1))
-      : "";
-    const pickedFromBase = Boolean(pickedMinute && pickedMinute === (match.minute || match.statusText));
+    const baseIsAuth = authoritativeLiveId(match.id);
+    const baseHt = baseIsAuth && match.state === "in" && (match.minute === "HT" || match.minute === "中场" || match.statusText === "中场" || match.statusText === "HT");
+    const baseMinNum = Number(((match.minute || match.statusText || "").match(/^(\d+)/) || [])[1] || 0);
+    const hitMinNum = Number(((hit.minute || hit.statusText || "").match(/^(\d+)/) || [])[1] || 0);
+    const baseAuth2h = baseIsAuth && bothLive && baseMinNum >= 46 && (hitMinNum <= 0 || Math.abs(hitMinNum - baseMinNum) > 2 || hitMinNum >= 46);
+    const pickedMinute = baseHt
+      ? "HT"
+      : baseAuth2h
+        ? (match.minute || match.statusText)
+        : bothLive
+          ? pickElapsedMinute(match.minute || match.statusText, hit.minute || hit.statusText, match.kickoff || hit.kickoff, Math.max(match.period || 1, hit.period || 1))
+          : "";
+    const pickedFromBase = baseHt || baseAuth2h || Boolean(pickedMinute && pickedMinute === (match.minute || match.statusText));
     merged.push({
       ...match,
       id: match.id.startsWith("ls-") ? match.id : (inplayHit?.id || match.id),
       betsEventId: inplayHit?.betsEventId || inplayHit?.id.replace(/^bf-/, "") || hit.betsEventId || hit.id.replace(/^bf-/, ""),
       state: sourceFinished ? "post" : keepStopped ? match.state : authStillLive || (keepBaseLive && match.state === "in" && !betsExit) ? "in" : live ? "in" : finished ? "post" : match.state,
-      statusText: sourceFinished ? (match.state === "post" && /点球完|加时完|完场/.test(match.statusText || "") ? match.statusText : "完场") : authStillLive || keepBaseLive ? match.statusText : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.statusText || match.statusText : hit.statusText || match.statusText) : finished ? (match.state === "post" ? match.statusText : hit.statusText || "完场") : match.statusText,
-      minute: sourceFinished ? "" : authStillLive || keepBaseLive ? match.minute : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.minute || match.minute : hit.minute || match.minute) : finished ? "" : match.minute,
-      clockSeconds: sourceFinished ? null : authStillLive || keepBaseLive || pickedFromBase ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
+      statusText: sourceFinished ? (match.state === "post" && /点球完|加时完|完场/.test(match.statusText || "") ? match.statusText : "完场") : baseHt ? "中场" : authStillLive || keepBaseLive ? match.statusText : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.statusText || match.statusText : hit.statusText || match.statusText) : finished ? (match.state === "post" ? match.statusText : hit.statusText || "完场") : match.statusText,
+      minute: sourceFinished ? "" : baseHt ? "HT" : authStillLive || keepBaseLive ? match.minute : live && hit.state === "in" ? (bothLive ? pickedMinute || hit.minute || match.minute : hit.minute || match.minute) : finished ? "" : match.minute,
+      clockSeconds: sourceFinished || baseHt ? null : authStillLive || keepBaseLive || pickedFromBase ? match.clockSeconds : hit.state === "in" ? hit.clockSeconds ?? match.clockSeconds : match.clockSeconds,
       clockSyncedAt: sourceFinished ? match.clockSyncedAt : authStillLive || keepBaseLive || pickedFromBase ? match.clockSyncedAt : hit.state === "in" ? hit.clockSyncedAt ?? match.clockSyncedAt : match.clockSyncedAt,
-      timerRunning: sourceFinished ? false : authStillLive || keepBaseLive || pickedFromBase ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
-      period: authStillLive || keepBaseLive || pickedFromBase ? match.period : hit.state === "in" ? hit.period || match.period : match.period,
+      timerRunning: sourceFinished || baseHt ? false : authStillLive || keepBaseLive || pickedFromBase ? match.timerRunning : hit.state === "in" ? hit.timerRunning ?? match.timerRunning : match.timerRunning,
+      period: baseHt ? 1 : authStillLive || keepBaseLive || pickedFromBase ? match.period : hit.state === "in" ? hit.period || match.period : match.period,
       home: {
         ...match.home,
         score: keepBaseLive || keepCupScore || keepStopped ? match.home.score : hit.state === "in" || hit.state === "post" ? homeScore ?? match.home.score : match.home.score,

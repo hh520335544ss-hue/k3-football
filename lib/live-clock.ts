@@ -66,7 +66,10 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
       return clockLabel && clockLabel !== "加时" ? `加时 ${clockLabel.replace(/'/g, "")}'`.replace(/''$/, "'") : "加时";
     }
   }
-  if (halted(match) || match.state !== "in") return raw === "HT" ? "中场" : raw;
+  if (halted(match) || match.state !== "in") {
+    lastShown.delete(match.id);
+    return raw === "HT" ? "中场" : raw;
+  }
   if (match.period >= 5 || /点球|^点$|Pen|PSO/i.test(`${match.statusText || ""} ${match.minute || ""}`)) return "点球";
   if ((!raw || !/^\d/.test(raw)) && match.state === "in") {
     const kick = Date.parse(match.kickoff);
@@ -106,9 +109,13 @@ export function liveMinuteLabel(match: Match, syncedAt?: number, clock = Date.no
   if (confirm) return confirm;
   const previous = lastShown.get(match.id);
   const previousIllegal = Boolean(previous && match.kickoff && minuteExceedsKickoff(previous, match.kickoff, clockPeriod(previous, match.period || 1), clock));
-  if (previous && !previousIllegal && minuteRank(label) >= 0 && minuteRank(previous) > minuteRank(label) && match.state === "in" && !halted(match)) {
+  const isAuthMatch = match.id.startsWith("ls-") || /^\d{6,}$/.test(match.id);
+  const curRank = minuteRank(label);
+  const prevRank = previous ? minuteRank(previous) : -1;
+  const authSnap = isAuthMatch && curRank >= 4600 && prevRank >= 0 && Math.abs(prevRank - curRank) > 200;
+  if (previous && !previousIllegal && !authSnap && curRank >= 0 && prevRank > curRank && match.state === "in" && !halted(match)) {
     label = previous;
-  } else if (minuteRank(label) >= 0) {
+  } else if (curRank >= 0) {
     lastShown.set(match.id, label);
   }
   return label;

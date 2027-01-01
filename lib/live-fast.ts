@@ -261,8 +261,10 @@ export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
   const rankA = minuteRank(a.minute || a.statusText);
   const rankB = minuteRank(b.minute || b.statusText);
   const ageMs = kickoff ? kickoffAgeMs(kickoff) : 0;
-  // Half-time from any source beats first-half stoppage (e.g. LS "HT" beats BetsAPI "45+15'") unless second half has clearly started.
-  if ((aHt || bHt) && Math.max(rankA, rankB) < 4600 && (!kickoff || ageMs <= 75 * 60_000)) {
+  // Whenever LiveScore/ESPN says HT, always show 中场 and stop the clock, whatever BetsAPI says (even if BetsAPI ticked 46'+).
+  // Otherwise (non-authoritative HT), HT beats first-half stoppage unless second half has clearly started.
+  const authHt = (aHt && isAuth(a)) || (bHt && isAuth(b));
+  if (authHt || ((aHt || bHt) && Math.max(rankA, rankB) < 4600 && (!kickoff || ageMs <= 75 * 60_000))) {
     return {
       ...winner,
       homeName: named.homeName || winner.homeName,
@@ -288,13 +290,13 @@ export function preferFresher(a: LiveTick, b: LiveTick): LiveTick {
     };
   }
   const period = Math.max(a.period || 1, b.period || 1);
-  // In the second half, prefer LiveScore's real second-half clock over an inflated BetsAPI/kickoff estimate (2-10 min ahead).
+  // In the second half, LiveScore's minute is authoritative (snap whenever it differs, whether ahead or behind).
   let picked: string;
   const lsTick = a.id.startsWith("ls-") ? a : b.id.startsWith("ls-") ? b : null;
   const otherTick = lsTick === a ? b : lsTick === b ? a : null;
   const lsRank = lsTick ? minuteRank(lsTick.minute || lsTick.statusText) : -1;
   const otherRank = otherTick ? minuteRank(otherTick.minute || otherTick.statusText) : -1;
-  if (lsTick && otherTick && lsRank >= 4600 && otherRank >= 4600 && otherRank - lsRank >= 100 && otherRank - lsRank <= 1000) {
+  if (lsTick && lsRank >= 4600 && (otherRank < 0 || Math.abs(otherRank - lsRank) > 200 || (otherRank >= 4600 && otherRank - lsRank >= 100))) {
     picked = lsTick.minute || lsTick.statusText;
   } else {
     picked = kickoff

@@ -108,14 +108,17 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   const incomingConfirm = /^(补时|待确认)$/.test(incoming.minute || incoming.statusText || "");
   const previousHalftime = previous.minute === "HT" || previous.minute === "中场" || previous.statusText === "中场" || previous.statusText === "HT";
   const incomingHalftime = incoming.minute === "HT" || incoming.minute === "中场" || incoming.statusText === "中场" || incoming.statusText === "HT";
-  const staleHalftime = previous.state === "in" && incoming.state === "in" && incomingHalftime && minuteRank(previous) >= 4600 && kickoffAgeMs(previous.kickoff || incoming.kickoff || "") > 70 * 60_000;
-  const keepHalftimeOverFirstHalf = previous.state === "in" && incoming.state === "in" && previousHalftime && !incomingHalftime && minuteRank(incoming) >= 0 && minuteRank(incoming) < 4600;
-  const acceptIncomingHalftime = incoming.state === "in" && incomingHalftime && !staleHalftime;
-  const rewindClock = !acceptIncomingHalftime && previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && (keepHalftimeOverFirstHalf || (minuteRank(previous) > minuteRank(incoming) && minuteRank(incoming) >= 0) || staleHalftime);
-  const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
-  const finalHalftime = acceptIncomingHalftime || keepHalftimeOverFirstHalf;
   const liveNow = state === "in";
   const incomingAuth = isAuthoritativeId(incoming.id);
+  const prevRank = minuteRank(previous);
+  const incRank = minuteRank(incoming);
+  const staleHalftime = !incomingAuth && previous.state === "in" && incoming.state === "in" && incomingHalftime && prevRank >= 4600 && kickoffAgeMs(previous.kickoff || incoming.kickoff || "") > 70 * 60_000;
+  const keepHalftimeOverFirstHalf = previous.state === "in" && incoming.state === "in" && previousHalftime && !incomingHalftime && incRank >= 0 && incRank < 4600;
+  const acceptIncomingHalftime = incoming.state === "in" && incomingHalftime && !staleHalftime;
+  const snapAuthSecondHalf = incomingAuth && previous.state === "in" && incoming.state === "in" && !incomingHalftime && incRank >= 4600 && prevRank >= 0 && Math.abs(incRank - prevRank) > 200;
+  const rewindClock = !acceptIncomingHalftime && !snapAuthSecondHalf && previous.state === "in" && incoming.state === "in" && !previousIllegal && !incomingConfirm && (keepHalftimeOverFirstHalf || (prevRank > incRank && incRank >= 0) || staleHalftime);
+  const usePreviousClock = keepLive || rewindClock || (previous.state === "in" && incoming.state === "in" && !incoming.minute && Boolean(previous.minute));
+  const finalHalftime = acceptIncomingHalftime || keepHalftimeOverFirstHalf;
   return restoreFutureKickoff({
     ...incoming,
     state,

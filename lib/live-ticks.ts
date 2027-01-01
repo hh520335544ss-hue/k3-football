@@ -68,6 +68,8 @@ function unifiedStatus(minute: string, statusText: string): string {
 function staleHalftimeTick(match: Match, tick: LiveTick): boolean {
   const tickHt = tick.minute === "HT" || tick.minute === "中场" || tick.statusText === "中场" || tick.statusText === "HT";
   if (!tickHt) return false;
+  // LiveScore/ESPN HT is always authoritative — never drop it as stale.
+  if (isAuthTickId(tick.id)) return false;
   if (minuteRank(match.minute || match.statusText) >= 4600) return true;
   const kick = Date.parse(match.kickoff || "");
   return Number.isFinite(kick) && Date.now() - kick > 70 * 60_000;
@@ -92,13 +94,21 @@ function fresherMinute(match: Match, tick: LiveTick): string {
   const tickHt = tick.minute === "HT" || tick.minute === "中场" || tick.statusText === "中场" || tick.statusText === "HT";
   if (tickHt) return "HT";
   const matchHt = match.minute === "HT" || match.minute === "中场" || match.statusText === "中场" || match.statusText === "HT";
+  const authTick = isAuthTickId(tick.id);
+  const authMatch = isAuthTickId(match.id);
   if (matchHt) {
     // Do not revert from half-time back to first-half stoppage (e.g. 45+10').
     if (minuteRank(next) > 0 && minuteRank(next) < 4600) return "HT";
+    // For a LiveScore/ESPN match in HT, do not let a BetsAPI tick start the 2nd half early.
+    if (authMatch && !authTick) return "HT";
     return next;
   }
   if (/中断|腰斩|暂停|完场|补时|待确认/.test(next)) return next;
-  return minuteRank(next) >= minuteRank(match.minute || match.statusText) ? next : match.minute;
+  const nextRank = minuteRank(next);
+  const curRank = minuteRank(match.minute || match.statusText);
+  // In the second half, LiveScore's minute is authoritative: snap if diff > 2 minutes.
+  if (authTick && nextRank >= 4600 && curRank >= 0 && Math.abs(nextRank - curRank) > 200) return next;
+  return nextRank >= curRank ? next : match.minute;
 }
 
 function sameTickView(match: Match, tick: LiveTick): boolean {
