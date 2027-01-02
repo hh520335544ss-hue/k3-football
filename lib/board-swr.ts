@@ -136,7 +136,7 @@ function remember(key: string, value: ScoreboardPayload): void {
     return { ...match, market: kept.market, referenceLine: match.referenceLine || kept.referenceLine, hasLiveOdds: match.hasLiveOdds || kept.hasLiveOdds };
   });
   const retained = retainedMarkets?.length
-    ? collapseBetsFixtures(attachBoardGoals(retainedMarkets, retainedMarkets.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match))))
+    ? attachBoardGoals(retainedMarkets, retainedMarkets.map((match) => peekMatchSnapshot(match.id))).map((match) => restoreFutureKickoff(blankFuturePrematch(match)))
     : retainedMarkets;
   const stamped = scopeBoardPayload(value.matches?.length
     ? { ...value, matches: retained || value.matches, liveCount: (retained || value.matches).filter((match) => match.state === "in").length, generatedAt: value.generatedAt || new Date().toISOString() }

@@ -1,5 +1,5 @@
 import { mergeMatchStats } from "./stats-store";
-import { aliasTeamsMatch } from "./fixture-alias";
+import { aliasTeamKey, aliasTeamsMatch } from "./fixture-alias";
 import { fixtureSidesMatch, kickoffWithinMinutes, matchGenderLabels, squadMarksAgree } from "./fixture-match";
 import { kickoffAgeMs, minuteExceedsKickoff, parseFootballMinute } from "./football-clock";
 import { futurePrematch, restoreFutureKickoff } from "./live-guard";
@@ -146,18 +146,79 @@ export function preserveMatchProgress<T extends Match>(previous: T | null | unde
   });
 }
 
+function heldIndexKeys(match: Match): string[] {
+  const keys = new Set<string>();
+  for (const side of [match.home, match.away]) {
+    for (const raw of [side.name, side.nameZh]) {
+      if (!raw) continue;
+      const ak = aliasTeamKey(raw);
+      if (ak && ak.length >= 2) keys.add("a:" + ak);
+      const norm = raw.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ").trim();
+      for (const tok of norm.split(/\s+/)) {
+        if (tok.length >= 4 && tok !== "fc" && tok !== "sc" && tok !== "club" && tok !== "riyadh") {
+          keys.add("t:" + tok);
+        }
+      }
+    }
+  }
+  return [...keys];
+}
+
+function buildHeldIndex<T extends Match>(rows: T[]): { byId: Map<string, T>; byKey: Map<string, T[]> } {
+  const byId = new Map<string, T>();
+  const byKey = new Map<string, T[]>();
+  for (const row of rows) {
+    if (row.id) byId.set(row.id, row);
+    if (row.betsEventId) {
+      const bfKey = "bf-" + row.betsEventId;
+      if (!byId.has(bfKey)) byId.set(bfKey, row);
+    }
+    for (const k of heldIndexKeys(row)) {
+      const list = byKey.get(k);
+      if (list) list.push(row);
+      else byKey.set(k, [row]);
+    }
+  }
+  return { byId, byKey };
+}
+
+function findHeldInIndex<T extends Match>(index: { byId: Map<string, T>; byKey: Map<string, T[]> }, target: Match, predicate?: (item: T) => boolean): T | undefined {
+  if (target.id) {
+    const direct = index.byId.get(target.id);
+    if (direct && (!predicate || predicate(direct))) return direct;
+  }
+  if (target.betsEventId) {
+    const byBets = index.byId.get("bf-" + target.betsEventId);
+    if (byBets && sameHeldFixture(byBets, target) && (!predicate || predicate(byBets))) return byBets;
+  }
+  const seen = new Set<T>();
+  for (const k of heldIndexKeys(target)) {
+    const list = index.byKey.get(k);
+    if (!list) continue;
+    for (const item of list) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      if (predicate && !predicate(item)) continue;
+      if (sameHeldFixture(item, target)) return item;
+    }
+  }
+  return undefined;
+}
+
 export function retainTrustedLive<T extends Match>(next: T[], previous: T[], now = Date.now()): T[] {
   if (!previous.length) return next;
+  const prevIdx = buildHeldIndex(previous);
   const merged = next.map((match) => {
-    const prev = previous.find((item) => sameHeldFixture(item, match));
+    const prev = findHeldInIndex(prevIdx, match);
     return prev ? preserveMatchProgress(prev, match) : match;
   });
-  for (const prev of previous) {
-    if (prev.state !== "in" || !liveHoldActive(prev, now)) continue;
-    const hit = merged.find((item) => sameHeldFixture(item, prev));
-    if (hit) continue;
-    const finished = next.find((item) => sameHeldFixture(item, prev) && (item.state === "post" || isExplicitExit(item)));
-    if (finished) continue;
+  const activePrev = previous.filter((prev) => prev.state === "in" && liveHoldActive(prev, now));
+  if (!activePrev.length) return merged;
+  const mergedIdx = buildHeldIndex(merged);
+  const nextIdx = buildHeldIndex(next);
+  for (const prev of activePrev) {
+    if (findHeldInIndex(mergedIdx, prev)) continue;
+    if (findHeldInIndex(nextIdx, prev, (item) => item.state === "post" || isExplicitExit(item))) continue;
     merged.push(prev);
   }
   return merged;

@@ -114,6 +114,7 @@ const SHORT_TAGS: Array<[RegExp, string]> = [
   [/promotion|relegation|附加|playoff/i, "附加"],
   [/friendly|友谊/i, "友谊赛"],
   [/english premier league|英格兰超级|英超/i, "英超"],
+  [/laliga\s*2|laliga2|西乙|西班牙乙/i, "西乙"],
   [/laliga|西甲/i, "西甲"],
   [/serie a|意甲/i, "意甲"],
   [/bundesliga|德甲/i, "德甲"],

@@ -7,7 +7,7 @@ import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
 import { localizeEventLines } from "./event-zh";
 import { playerDisplayName } from "./player-zh";
 import { mergeMatchEvents, normalizeUnnamedEvent } from "./finish";
-import { fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, reserveSquadMark, teamNamesMatch } from "./fixture-match";
+import { fixtureSidesMatch, gendersAgree, kickoffWithinMinutes, matchGenderLabels, reserveMarksAgree, reserveSquadMark, teamNamesMatch } from "./fixture-match";
 import { holdPrematureLive } from "./live-guard";
 import { formatSingaporeDate, inFootballMatchday, shiftSingaporeDate } from "./time";
 import type { Match, MatchDetail, MatchEvent, MatchState, MatchStats, PeriodScore, SportId, TeamSide } from "./types";
@@ -204,8 +204,8 @@ const LEAGUE_RULES: Array<{ country?: RegExp; league: RegExp; zh: string }> = [
   { country: /morocco|摩洛哥/i, league: /botola/i, zh: "摩洛哥超" },
   { country: /jamaica|牙买加/i, league: /premier league/i, zh: "牙买加超" },
   { country: /libya|利比亚/i, league: /premier league/i, zh: "利比亚超" },
+  { country: /spain|西班牙/i, league: /segunda|laliga\s*2|laliga2/i, zh: "西乙" },
   { country: /spain|西班牙/i, league: /laliga|la liga/i, zh: "西甲" },
-  { country: /spain|西班牙/i, league: /segunda|laliga 2/i, zh: "西乙" },
   { country: /germany|德国/i, league: /bundesliga/i, zh: "德甲" },
   { country: /france|法国/i, league: /ligue 1/i, zh: "法甲" },
   { country: /japan|日本/i, league: /emperor|天皇杯/i, zh: "天皇杯" },
@@ -1013,9 +1013,9 @@ function namesCloseUncached(a: TeamSide, b: TeamSide): boolean {
   if (!gendersAgree([a.name, a.nameZh, a.shortName, a.abbr], [b.name, b.nameZh, b.shortName, b.abbr])) return false;
   const labelsLeft = [a.name, a.nameZh, a.shortName, a.abbr];
   const labelsRight = [b.name, b.nameZh, b.shortName, b.abbr];
-  const leftMark = reserveSquadMark(a.name) || reserveSquadMark(a.nameZh);
-  const rightMark = reserveSquadMark(b.name) || reserveSquadMark(b.nameZh);
-  if (leftMark !== rightMark) return false;
+  const leftMarks = [a.name, a.nameZh].filter(Boolean);
+  const rightMarks = [b.name, b.nameZh].filter(Boolean);
+  if (leftMarks.length && rightMarks.length && !leftMarks.some((left) => rightMarks.some((right) => reserveMarksAgree(left, right)))) return false;
   if (labelsLeft.some((left) => labelsRight.some((right) => teamNamesMatch(left, right, true)))) return true;
   const left = labelsLeft.map(normName).filter((item) => item.length >= 2);
   const right = labelsRight.map(normName).filter((item) => item.length >= 2);

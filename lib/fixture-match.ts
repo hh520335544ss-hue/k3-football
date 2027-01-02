@@ -221,8 +221,12 @@ export function reserveSquadMark(value: string): string {
   return mark;
 }
 
+function reserveClass(mark: string): string {
+  return mark === "b" || mark === "ii" ? "reserve" : mark;
+}
+
 export function reserveMarksAgree(left: string, right: string): boolean {
-  return reserveSquadMark(left) === reserveSquadMark(right);
+  return reserveClass(reserveSquadMark(left)) === reserveClass(reserveSquadMark(right));
 }
 
 function collapseInitials(value: string): string {

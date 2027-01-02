@@ -7,6 +7,7 @@ export interface ClubRef {
 }
 
 const CLUB_ALIAS_GROUPS = [
+  ["manchester united", "man utd", "man united", "manchester utd"],
   ["al nasr", "al nasr sc", "al nasr dubai", "dubai al nasr", "nasr dubai"],
   ["sharjah", "sharjah scc", "sharjah cultural", "sharjah cultural club"],
   ["al hamriyah", "hamriyah", "al hamriya", "hamriya"],
@@ -44,12 +45,30 @@ export function englishClubsMatch(left: string, right: string): boolean {
   return Boolean(groupA && groupA === groupB);
 }
 
+function chineseSourceName(club: ClubRef): string {
+  const name = (club.name || "").trim();
+  return /[\u4e00-\u9fff]/.test(name) ? name.replace(/\s+/g, "") : "";
+}
+
+function chineseLabel(club: ClubRef): string {
+  return (club.nameZh || "").replace(/\s+/g, "");
+}
+
+function chineseClubsMatch(left: ClubRef, right: ClubRef): boolean {
+  const leftSource = chineseSourceName(left);
+  const rightSource = chineseSourceName(right);
+  if (leftSource && rightSource && leftSource === rightSource) return true;
+  if (leftSource && leftSource === chineseLabel(right)) return true;
+  if (rightSource && rightSource === chineseLabel(left)) return true;
+  return false;
+}
+
 export function sameClubIdentity(left: ClubRef, right: ClubRef): boolean {
   if (left.id && right.id && left.id === right.id) return true;
   const leftEn = left.name || "";
   const rightEn = right.name || "";
-  if (/[a-z]/i.test(leftEn) && /[a-z]/i.test(rightEn)) return englishClubsMatch(leftEn, rightEn);
-  return false;
+  if (/[a-z]/i.test(leftEn) && /[a-z]/i.test(rightEn) && englishClubsMatch(leftEn, rightEn)) return true;
+  return chineseClubsMatch(left, right);
 }
 
 export function historyHomeRef(row: HistoryMatch): ClubRef {

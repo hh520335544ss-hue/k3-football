@@ -26,7 +26,7 @@ const RULES: HeatRule[] = [
   { tier: 1, score: 95, zh: ["亚冠精英", "亚冠"], slugs: ["afc.champions"], pattern: /afc champions|亚冠精英|亚冠/i, country: /afc|亚洲|亚冠/i, reject: /女|青年|u-?\d|二级|two/i },
   { tier: 1, score: 94, zh: ["英超"], slugs: ["eng.1"], pattern: /english premier league|英格兰超级|英超/i, country: /英格兰|england|英超/i, reject: /女|青年|u-?\d|championship|英冠|伊拉克|iraq|埃及|egypt|印度|india|俄罗斯|russia|乌克兰|ukraine|苏格兰|scotland|威尔士|wales/i },
   { tier: 1, score: 93, zh: ["美职篮", "NBA"], slugs: ["nba"], pattern: /\bnba\b|美职篮/i, country: /nba|美职篮|美国|usa|united states/i, reject: /女|发展|g league|夏季/i },
-  { tier: 1, score: 92, zh: ["西甲"], slugs: ["esp.1"], pattern: /laliga|la liga|西甲/i, country: /西班牙|spain|西甲/i, reject: /女|青年|u-?\d|laliga 2|西乙/i },
+  { tier: 1, score: 92, zh: ["西甲"], slugs: ["esp.1"], pattern: /laliga|la liga|西甲/i, country: /西班牙|spain|西甲/i, reject: /女|青年|u-?\d|laliga\s*2|laliga2|西乙|西班牙乙/i },
   { tier: 1, score: 90, zh: ["意甲"], slugs: ["ita.1"], pattern: /serie a|意甲/i, country: /意大利|italy|意甲/i, reject: /女|青年|u-?\d|serie b|意乙|巴西|brazil/i },
   { tier: 1, score: 88, zh: ["德甲"], slugs: ["ger.1"], pattern: /bundesliga|德甲/i, country: /德国|germany|德甲/i, reject: /女|青年|u-?\d|2\.?\s*bundesliga|德乙|奥地利|austria/i },
   { tier: 1, score: 86, zh: ["法甲"], slugs: ["fra.1"], pattern: /ligue 1|法甲/i, country: /法国|france|法甲/i, reject: /女|青年|u-?\d|ligue 2|法乙/i },

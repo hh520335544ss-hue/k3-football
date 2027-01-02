@@ -230,6 +230,10 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "na hussein dey": "侯赛因戴",
   "tt tt ii ninh binh": "宁平二队",
   "ninh binh": "宁平",
+  "real sociedad ii": "皇家社会II队",
+  "real sociedad b": "皇家社会B队",
+  "juventus turin": "尤文图斯",
+  "inter milano": "国际米兰",
   "tay ninh": "西宁",
   "dong nai": "同奈",
   "bac ninh": "北宁",
@@ -1492,9 +1496,11 @@ function dedupeSquadSuffixes(name: string): string {
     .replace(/女足(?:\s*FC)?\s*女足/gi, "女足")
     .replace(/女足FC$/i, "女足")
     .replace(/(U\d{2})(?:\s*\1)+/gi, "$1")
-    .replace(/二队\s*II队/g, "二队")
+    .replace(/二队(?:\s*(?:II队|二队))+/g, "二队")
+    .replace(/II队(?:\s*二队)+/g, "二队")
     .replace(/II队(?:\s*II队)+/g, "II队")
     .replace(/II队队/g, "II队")
+    .replace(/B队(?:\s*B队)+/g, "B队")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1517,7 +1523,8 @@ function unreliableChinese(source: string, english: string): boolean {
   if ((source.replace(/女足|U\d{2}|II队|B队/g, "").match(/[\u4e00-\u9fff]/g) || []).length === 1) return true;
   const sourceDigits = source.replace(/U-?(1[5-9]|2[0-3])/gi, "").replace(/\b(?:19|20)\d{2}\b/g, "");
   const englishDigits = english.replace(/U-?(1[5-9]|2[0-3])/gi, "").replace(/\b(?:19|20)\d{2}\b/g, "");
-  if (/\d/.test(sourceDigits) && /\d/.test(englishDigits) && /[\u4e00-\u9fff]/.test(source)) return true;
+  const leadingClubNumber = /^\d+[\u4e00-\u9fff]/.test(source) && !/[A-Za-z]/.test(source);
+  if (!leadingClubNumber && /\d/.test(sourceDigits) && /\d/.test(englishDigits) && /[\u4e00-\u9fff]/.test(source)) return true;
   if (/homosha\s*shen[gk]a/i.test(english) || source.replace(/\s/g, "") === "霍莫沙申加") return true;
   if (/布队/.test(source) && /\bB\b/i.test(english)) return true;
   if (/^尔/.test(source.replace(/女足|U\d{2}/g, ""))) return true;
@@ -1586,8 +1593,8 @@ export function localizeTeamName(english: string, chinese = "", context = ""): s
 }
 
 function withReserveMark(name: string, english: string): string {
-  if (/\bII\b/i.test(english) && !/II/.test(name)) return `${name}II队`;
-  if (/\bB\b/.test(english) && !/B队/.test(name) && !/\bB\b/.test(name)) return `${name}B队`;
+  if (/\bII\b/i.test(english) && !/II|二队/.test(name)) return `${name}II队`;
+  if (/\bB\b/.test(english) && !/B队|二队/.test(name) && !/\bB\b/.test(name)) return `${name}B队`;
   return keepReserveMarks(name);
 }
 

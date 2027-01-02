@@ -217,3 +217,34 @@ async function run() {
 }
 
 run();
+
+// v2.8.32 regressions (integrated from Origin d73dd18 + O(N) retainTrustedLive)
+import { isHotMatch } from "../lib/heat";
+import { reserveMarksAgree } from "../lib/fixture-match";
+import { sameClubIdentity } from "../lib/history-side";
+import { canonicalLeagueLabel } from "../lib/league-labels";
+import { retainTrustedLive } from "../lib/live-progress";
+
+assert.equal(canonicalLeagueLabel("西班牙 - LaLiga2"), "西乙");
+assert.equal(canonicalLeagueLabel("Spanish LALIGA 2"), "西乙");
+assert.equal(isHotMatch({
+  leagueSlug: "ls:西班牙:LaLiga2",
+  leagueName: "西班牙 - LaLiga2",
+  leagueNameZh: "西乙",
+  home: { name: "Girona", nameZh: "杰罗纳" },
+  away: { name: "Sabadell", nameZh: "萨巴德尔" },
+} as Match), false, "LaLiga2 must not be marked hot");
+assert.equal(reserveMarksAgree("Real Sociedad B", "Real Sociedad II"), true);
+assert.equal(reserveMarksAgree("Real Sociedad", "Real Sociedad B"), false);
+assert.equal(sameClubIdentity({ name: "Man Utd", nameZh: "曼联" }, { name: "Manchester United", nameZh: "曼联" }), true);
+assert.equal(sameClubIdentity({ name: "曼联", nameZh: "曼联" }, { name: "Manchester United", nameZh: "曼联" }), true);
+assert.equal(localizeTeamName("Juventus Turin U20"), "尤文图斯 U20");
+assert.equal(localizeTeamName("Inter Milano U20"), "国际米兰 U20");
+
+const synthBoard = Array.from({ length: 460 }, (_, i) => mkMatch({ id: `ls-${i}`, homeName: `ClubH${i}`, homeZh: `主${i}`, awayName: `ClubA${i}`, awayZh: `客${i}`, kickoff: "2027-01-02T15:00:00.000Z", leagueName: "英格兰 - Premier League", leagueNameZh: "英超" }));
+const tRet0 = performance.now();
+const retainedBoard = retainTrustedLive(synthBoard, synthBoard);
+const tRetMs = performance.now() - tRet0;
+assert.equal(retainedBoard.length, 460);
+assert.ok(tRetMs < 200, `retainTrustedLive too slow: ${tRetMs}ms`);
+console.log(`v2.8.32 regressions passed (retainTrustedLive 460x460: ${Math.round(tRetMs)}ms)`);

@@ -1763,7 +1763,7 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
   const merged: Match[] = [];
   for (let index = 0; index < base.length; index += 1) {
     const match = base[index];
-    if (index > 0 && index % 16 === 0) await yieldEventLoop();
+    if (index > 0 && index % 4 === 0) await yieldEventLoop();
     const b = kickBucket(match);
     const hits: Match[] = [];
     if (b !== null) {
@@ -1878,7 +1878,7 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
   const dedupedByToken = new Map<string, number[]>();
   for (let indexAt = 0; indexAt < merged.length; indexAt += 1) {
     const match = merged[indexAt];
-    if (indexAt > 0 && indexAt % 16 === 0) await yieldEventLoop();
+    if (indexAt > 0 && indexAt % 4 === 0) await yieldEventLoop();
     const b = kickBucket(match);
     const mKeys = mergeCandidateKeys(match);
     let index = -1;

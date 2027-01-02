@@ -240,6 +240,7 @@ function uniqueMatchNames(match: Match): string[] {
 }
 
 export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.now()): T[] {
+  if (!matches.some((match) => isPendingFixture(match))) return matches;
   if (!matches.some(isPendingFixture)) return matches;
   const validEntries = matches
     .filter(validConflictFixture)
