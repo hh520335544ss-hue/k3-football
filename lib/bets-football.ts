@@ -1599,60 +1599,79 @@ const GENERAL_STRIP_SUFFIX = new Set([
   "town", "borough", "ath", "athletic",
 ]);
 
-const GENERAL_TOKEN_CACHE = new Map<string, string[]>();
+type GeneralSideInfo = {
+  tokens: string[];
+  joined: string;
+  compact: string;
+  zh: string;
+  aliasKey: string;
+  aliasKeyZh: string;
+};
 
-function generalMergeTokens(raw: string): string[] {
-  if (!raw) return [];
-  const cached = GENERAL_TOKEN_CACHE.get(raw);
+const GENERAL_SIDE_CACHE = new Map<string, GeneralSideInfo>();
+
+function generalSideInfo(side: Match["home"]): GeneralSideInfo {
+  const name = side.name || "";
+  const nameZh = side.nameZh || "";
+  const cacheKey = name + "\u0000" + nameZh;
+  const cached = GENERAL_SIDE_CACHE.get(cacheKey);
   if (cached) return cached;
-  const cleaned = raw
+  const cleaned = name
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/\bnext\s+gen\b/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim();
-  if (!cleaned) {
-    GENERAL_TOKEN_CACHE.set(raw, []);
-    return [];
+  let tokens: string[] = [];
+  if (cleaned) {
+    const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+    const filtered = rawTokens.filter((t) => !GENERAL_STRIP_SUFFIX.has(t));
+    tokens = filtered.length ? filtered : rawTokens;
+    while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el")) tokens.shift();
   }
-  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
-  const filtered = rawTokens.filter((t) => !GENERAL_STRIP_SUFFIX.has(t));
-  const tokens = filtered.length ? filtered : rawTokens;
-  while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el")) tokens.shift();
-  if (GENERAL_TOKEN_CACHE.size > 20_000) GENERAL_TOKEN_CACHE.clear();
-  GENERAL_TOKEN_CACHE.set(raw, tokens);
-  return tokens;
+  const info: GeneralSideInfo = {
+    tokens,
+    joined: tokens.join(" "),
+    compact: tokens.join(""),
+    zh: nameZh ? nameZh.replace(/\s+/g, "") : "",
+    aliasKey: name ? aliasTeamKey(name) : "",
+    aliasKeyZh: nameZh ? aliasTeamKey(nameZh) : "",
+  };
+  if (GENERAL_SIDE_CACHE.size > 20_000) GENERAL_SIDE_CACHE.clear();
+  GENERAL_SIDE_CACHE.set(cacheKey, info);
+  return info;
 }
 
-function generalSideExact(a: Match["home"], b: Match["home"]): boolean {
-  if (aliasTeamsMatch(a.name, b.name) || aliasTeamsMatch(a.nameZh, b.nameZh)) return true;
-  const aT = generalMergeTokens(a.name);
-  const bT = generalMergeTokens(b.name);
-  if (aT.length && bT.length && aT.join(" ") === bT.join(" ")) return true;
-  if (a.nameZh && b.nameZh && a.nameZh.replace(/\s+/g, "") === b.nameZh.replace(/\s+/g, "")) return true;
+function generalSideExactInfo(a: Match["home"], b: Match["home"], aI: GeneralSideInfo, bI: GeneralSideInfo): boolean {
+  if (aI.joined && aI.joined === bI.joined) return true;
+  if (aI.zh && aI.zh === bI.zh) return true;
+  if (aI.aliasKey.length >= 2 && aI.aliasKey === bI.aliasKey && aliasTeamsMatch(a.name, b.name)) return true;
+  if (aI.aliasKeyZh.length >= 2 && aI.aliasKeyZh === bI.aliasKeyZh && aliasTeamsMatch(a.nameZh, b.nameZh)) return true;
   return false;
 }
 
-function generalSideLoose(a: Match["home"], b: Match["home"]): boolean {
-  if (generalSideExact(a, b)) return true;
+function generalSideLooseInfo(a: Match["home"], b: Match["home"], aI: GeneralSideInfo, bI: GeneralSideInfo): boolean {
+  if (generalSideExactInfo(a, b, aI, bI)) return true;
   if (englishSideMatch(a, b)) return true;
-  const aT = generalMergeTokens(a.name);
-  const bT = generalMergeTokens(b.name);
+  const aT = aI.tokens;
+  const bT = bI.tokens;
   if (!aT.length || !bT.length) return false;
   const shorter = aT.length <= bT.length ? aT : bT;
   const longer = aT.length <= bT.length ? bT : aT;
   const isPrefix = shorter.every((tok, idx) => longer[idx] === tok);
   const isContained = shorter.every((tok) => longer.includes(tok));
   if (isPrefix || isContained) {
-    // Require at least one token of length >= 4 (covers "united" in "dubai united", "milan", "phu tho", "morphou", etc.)
     if (shorter.some((tok) => tok.length >= 4)) return true;
   }
-  const sharedDistinct = aT.filter((tok) => tok.length >= 4 && bT.includes(tok));
-  if (sharedDistinct.length >= 2) return true;
-  const aJoin = aT.join("");
-  const bJoin = bT.join("");
-  if (aJoin.length >= 5 && bJoin.length >= 5 && (aJoin.startsWith(bJoin) || bJoin.startsWith(aJoin))) return true;
+  let sharedDistinct = 0;
+  for (const tok of aT) {
+    if (tok.length >= 4 && bT.includes(tok)) {
+      sharedDistinct += 1;
+      if (sharedDistinct >= 2) return true;
+    }
+  }
+  if (aI.compact.length >= 5 && bI.compact.length >= 5 && (aI.compact.startsWith(bI.compact) || bI.compact.startsWith(aI.compact))) return true;
   return false;
 }
 
@@ -1662,14 +1681,14 @@ function sameKickoffGeneralMerge(base: Match, bets: Match): boolean {
   if (!genderCompatible(base, bets)) return false;
   if (virtualSide(base.home.name) !== virtualSide(bets.home.name) || virtualSide(base.away.name) !== virtualSide(bets.away.name)) return false;
   // Same kickoff + one team matches strictly + other team is prefix/containment/alias (ignoring FC, U20/U23, B, II, Castilla, Next Gen, Town, Borough, Ath, Athletic)
-  const straightExactH = generalSideExact(base.home, bets.home);
-  const straightExactA = generalSideExact(base.away, bets.away);
-  if (straightExactH && generalSideLoose(base.away, bets.away)) return true;
-  if (straightExactA && generalSideLoose(base.home, bets.home)) return true;
-  const swapExactH = generalSideExact(base.home, bets.away);
-  const swapExactA = generalSideExact(base.away, bets.home);
-  if (swapExactH && generalSideLoose(base.away, bets.home)) return true;
-  if (swapExactA && generalSideLoose(base.home, bets.away)) return true;
+  const bh = generalSideInfo(base.home);
+  const ba = generalSideInfo(base.away);
+  const th = generalSideInfo(bets.home);
+  const ta = generalSideInfo(bets.away);
+  if (generalSideExactInfo(base.home, bets.home, bh, th) && generalSideLooseInfo(base.away, bets.away, ba, ta)) return true;
+  if (generalSideExactInfo(base.away, bets.away, ba, ta) && generalSideLooseInfo(base.home, bets.home, bh, th)) return true;
+  if (generalSideExactInfo(base.home, bets.away, bh, ta) && generalSideLooseInfo(base.away, bets.home, ba, th)) return true;
+  if (generalSideExactInfo(base.away, bets.home, ba, th) && generalSideLooseInfo(base.home, bets.away, bh, ta)) return true;
   return false;
 }
 

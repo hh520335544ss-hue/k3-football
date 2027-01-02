@@ -46,6 +46,7 @@ const globalBoard = globalThis as typeof globalThis & {
     lastWrite: number;
     writing: boolean;
     refreshSeq: number;
+    keySeq?: Map<string, number>;
   };
 };
 const store = globalBoard.__k3BoardStore ?? new Map<string, Slot>();
@@ -255,8 +256,10 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
     pending.delete(key);
   }
   const seq = ++boardDisk.refreshSeq;
+  const slotSeq = (boardDisk.keySeq ??= new Map<string, number>());
+  slotSeq.set(key, seq);
   const loadPromise = loader().then((value) => {
-    if (seq === boardDisk.refreshSeq) remember(key, value);
+    if (slotSeq.get(key) === seq) remember(key, value);
     return value;
   });
   const inflight = loadPromise
@@ -267,7 +270,7 @@ function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fal
       throw error;
     })
     .finally(() => {
-      if (seq === boardDisk.refreshSeq) releaseRefresh(key, inflight);
+      if (slotSeq.get(key) === seq) releaseRefresh(key, inflight);
     });
   pending.set(key, inflight);
   if (hit) {

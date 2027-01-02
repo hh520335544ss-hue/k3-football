@@ -42,6 +42,7 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
     return grp ? `意丙${grp[1].toUpperCase()}组` : "意丙";
   }
   if (/cyprus|塞浦路斯/i.test(blob) && /(?:2\.\s*division|division\s*2|second division|塞浦路斯乙)/i.test(blob)) return "塞浦路斯乙";
+  if (/cyprus|塞浦路斯/i.test(blob) && /(?:cyprus league|1\.\s*division|first division|division\s*1|塞浦路斯甲)/i.test(blob)) return "塞浦路斯甲";
   if (/england northern league division one|英格兰北部联盟甲/i.test(blob)) return "英北超";
   if (/rwanda|卢旺达/i.test(blob) && /national league|卢旺达超|英议联/i.test(blob)) return "卢旺达超";
   if (/algeria|阿尔及/i.test(blob) && /u-?20/i.test(blob)) return /cup|杯/i.test(blob) ? "阿尔及U20杯" : "阿尔及U20";
