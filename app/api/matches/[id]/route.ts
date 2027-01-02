@@ -279,12 +279,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }
   }
 
-  if (!/^\d{5,12}$/.test(id)) {
+  const espnRawId = /^espn-\d{5,12}$/.test(id) ? id.slice(5) : /^\d{5,12}$/.test(id) ? id : "";
+  if (!espnRawId) {
     return liveJson({ ok: false, error: "比赛编号无效" }, 400);
   }
   try {
     const match = await loadDetailSwr(detailCacheKey(id, paid), async () => {
-      const loaded = await loadMatchDetail(id);
+      const loaded = await loadMatchDetail(espnRawId);
       return finishFootballDetail(loaded, request, hostedBets, footballKey);
     });
     return liveJson({ ok: true, match, fetchedAt: new Date().toISOString() });

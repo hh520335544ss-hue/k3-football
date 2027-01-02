@@ -23,6 +23,7 @@ import { StandingsPanel } from "@/components/StandingsPanel";
 import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { kickoffCountdown } from "@/lib/kickoff-countdown";
+import { computeResultPanlu } from "@/lib/result-panlu";
 import type { PanluPayload, PanluTeamSummary } from "@/lib/types";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import {
@@ -604,6 +605,7 @@ function PitchHeader({
           : "未开";
   const ht = halfScoreReady(match) ? `(${match.htHome}:${match.htAway})` : "";
   const cupLine = finishSubline(match);
+  const resultPanlu = computeResultPanlu(match);
   const homeCorners = match.corners?.home ?? match.home.corners ?? match.stats?.corners[0];
   const awayCorners = match.corners?.away ?? match.away.corners ?? match.stats?.corners[1];
   const copy = phaseCopy(match, phase);
@@ -624,6 +626,12 @@ function PitchHeader({
             <span className={match.state === "other" && /^(中断|腰斩|暂停)$/.test(match.statusText || "") ? "status stop" : undefined}>{status} {ht}</span>
             {countdown ? <em className="kickoff-countdown">{countdown}</em> : null}
             <strong className={goalBurst ? "goal-score" : undefined}>{boardScoreText(match, true)}</strong>
+            {resultPanlu ? (
+              <span className="result-panlu-badges detail" aria-label="赛果盘路">
+                {resultPanlu.ah ? <em className={`rp-chip ${resultPanlu.ah === "赢" ? "win" : resultPanlu.ah === "赢半" ? "win-half" : resultPanlu.ah === "输" ? "loss" : resultPanlu.ah === "输半" ? "loss-half" : "push"}`}>{resultPanlu.ah}</em> : null}
+                {resultPanlu.ou ? <em className={`rp-chip ${resultPanlu.ou === "大" ? "over" : resultPanlu.ou === "大半" ? "over-half" : resultPanlu.ou === "小" ? "under" : resultPanlu.ou === "小半" ? "under-half" : "push"}`}>{resultPanlu.ou}</em> : null}
+              </span>
+            ) : null}
             {cupLine ? <em className="finish-subline">{cupLine}</em> : null}
           </div>
           <div className="pitch-team">

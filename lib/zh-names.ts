@@ -7,6 +7,29 @@ import { teamNameZh } from "./teams-zh";
 import type { MatchAnalysis } from "./types";
 
 const TEAM_ZH_RAW: Record<string, string> = {
+
+  // v2.8.31: P1-2 mistranslations, leftover English, and 13-pair localization
+  "cambridge city": "剑桥城",
+  "cambridge city fc": "剑桥城",
+  "9 athletic": "9号竞技",
+  "9 athletic fc": "9号竞技",
+  "ask kouritenga": "库里滕加",
+  "trethomas bluebirds": "特雷托马斯蓝鸟",
+  "trethomas bluebirds afc": "特雷托马斯蓝鸟",
+  "hapoel aliya kfar saba": "卡法萨巴阿利亚夏普尔",
+  "dai hoc van hien": "文贤大学",
+  "van hien university": "文贤大学",
+  "phu tho": "富寿",
+  "phu tho fc": "富寿",
+  "xuan thien phu tho": "富寿",
+  "dubai united": "迪拜联",
+  "singida black stars": "辛基达黑星",
+  "real madrid castilla": "皇马卡斯蒂亚",
+  "carshalton athletic": "卡斯汉顿",
+  "carshalton ath": "卡斯汉顿",
+  "nuneaton town": "纳尼顿镇",
+  "nuneaton borough": "纳尼顿镇",
+  "digenis morphou": "莫尔富迪根尼斯",
   // v2.8.30: Tanzanian aliases + full Saturday board English/half-English cleanup
   "dodoma": "多多马城",
   "dodoma fc": "多多马城",
@@ -914,7 +937,6 @@ const TEAM_ZH_RAW: Record<string, string> = {
   baqaa: "巴卡",
   "shabab al ordon": "约旦青年",
   "shabab al ordun": "约旦青年",
-  "dubai united": "迪拜联",
   "maccabi kishronot hadera": "哈德拉马卡比",
   "kishronot hadera": "哈德拉马卡比",
   "negeri sembilan": "森美兰",
@@ -1469,6 +1491,7 @@ function dedupeSquadSuffixes(name: string): string {
     .replace(/女足(?:\s*FC)?\s*女足/gi, "女足")
     .replace(/女足FC$/i, "女足")
     .replace(/(U\d{2})(?:\s*\1)+/gi, "$1")
+    .replace(/二队\s*II队/g, "二队")
     .replace(/II队(?:\s*II队)+/g, "II队")
     .replace(/II队队/g, "II队")
     .replace(/\s+/g, " ")

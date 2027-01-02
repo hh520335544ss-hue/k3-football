@@ -1434,6 +1434,14 @@ const COUNTRY_KEY_RULES: Array<[RegExp, string]> = [
   [/portugal|葡萄牙|葡超|葡甲/i, "portugal"],
   [/brazil|巴西|巴甲/i, "brazil"],
   [/argentina|阿根廷|阿甲/i, "argentina"],
+  [/vietnam|越南/i, "vietnam"],
+  [/cyprus|塞浦路斯/i, "cyprus"],
+  [/israel|以色列/i, "israel"],
+  [/malaysia|马来西亚|马来超/i, "malaysia"],
+  [/hong kong|中国香港|香港|港超/i, "hongkong"],
+  [/libya|利比亚/i, "libya"],
+  [/cameroon|喀麦隆/i, "cameroon"],
+  [/gabon|加蓬/i, "gabon"],
 ];
 
 const COUNTRY_KEY_CACHE = new Map<string, string>();
@@ -1583,6 +1591,77 @@ function kickoffMaybeClose(base: Match, bets: Match): boolean {
   return bothSidesLooseMatch(base, bets);
 }
 
+
+const GENERAL_STRIP_SUFFIX = new Set([
+  "fc", "sc", "cf", "afc", "ac", "fk", "sk", "bk", "if", "club", "scc",
+  "u17", "u18", "u19", "u20", "u21", "u22", "u23",
+  "b", "ii", "iii", "castilla", "next", "gen", "nextgen",
+  "town", "borough", "ath", "athletic",
+]);
+
+function generalMergeTokens(raw: string): string[] {
+  const cleaned = (raw || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\bnext\s+gen\b/g, " ")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim();
+  if (!cleaned) return [];
+  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const filtered = rawTokens.filter((t) => !GENERAL_STRIP_SUFFIX.has(t));
+  const tokens = filtered.length ? filtered : rawTokens;
+  while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el")) tokens.shift();
+  return tokens;
+}
+
+function generalSideExact(a: Match["home"], b: Match["home"]): boolean {
+  if (aliasTeamsMatch(a.name, b.name) || aliasTeamsMatch(a.nameZh, b.nameZh)) return true;
+  const aT = generalMergeTokens(a.name);
+  const bT = generalMergeTokens(b.name);
+  if (aT.length && bT.length && aT.join(" ") === bT.join(" ")) return true;
+  if (a.nameZh && b.nameZh && a.nameZh.replace(/\s+/g, "") === b.nameZh.replace(/\s+/g, "")) return true;
+  return false;
+}
+
+function generalSideLoose(a: Match["home"], b: Match["home"]): boolean {
+  if (generalSideExact(a, b)) return true;
+  if (englishSideMatch(a, b)) return true;
+  const aT = generalMergeTokens(a.name);
+  const bT = generalMergeTokens(b.name);
+  if (!aT.length || !bT.length) return false;
+  const shorter = aT.length <= bT.length ? aT : bT;
+  const longer = aT.length <= bT.length ? bT : aT;
+  const isPrefix = shorter.every((tok, idx) => longer[idx] === tok);
+  const isContained = shorter.every((tok) => longer.includes(tok));
+  if (isPrefix || isContained) {
+    // Require at least one token of length >= 4 (covers "united" in "dubai united", "milan", "phu tho", "morphou", etc.)
+    if (shorter.some((tok) => tok.length >= 4)) return true;
+  }
+  const sharedDistinct = aT.filter((tok) => tok.length >= 4 && bT.includes(tok));
+  if (sharedDistinct.length >= 2) return true;
+  const aJoin = aT.join("");
+  const bJoin = bT.join("");
+  if (aJoin.length >= 5 && bJoin.length >= 5 && (aJoin.startsWith(bJoin) || bJoin.startsWith(aJoin))) return true;
+  return false;
+}
+
+function sameKickoffGeneralMerge(base: Match, bets: Match): boolean {
+  if (!kickoffWithinMinutes(base.kickoff, bets.kickoff, 5)) return false;
+  if (!genderCompatible(base, bets)) return false;
+  if (virtualSide(base.home.name) !== virtualSide(bets.home.name) || virtualSide(base.away.name) !== virtualSide(bets.away.name)) return false;
+  // Same kickoff + one team matches strictly + other team is prefix/containment/alias (ignoring FC, U20/U23, B, II, Castilla, Next Gen, Town, Borough, Ath, Athletic)
+  const straightExactH = generalSideExact(base.home, bets.home);
+  const straightExactA = generalSideExact(base.away, bets.away);
+  if (straightExactH && generalSideLoose(base.away, bets.away)) return true;
+  if (straightExactA && generalSideLoose(base.home, bets.home)) return true;
+  const swapExactH = generalSideExact(base.home, bets.away);
+  const swapExactA = generalSideExact(base.away, bets.home);
+  if (swapExactH && generalSideLoose(base.away, bets.home)) return true;
+  if (swapExactA && generalSideLoose(base.home, bets.away)) return true;
+  return false;
+}
+
 function sameBetsFixture(base: Match, bets: Match): boolean {
   if (mergeBySharedNames(base, bets)) return true;
   if (crossedBetsBinding(base, bets)) return false;
@@ -1592,6 +1671,7 @@ function sameBetsFixture(base: Match, bets: Match): boolean {
   const kickB = Date.parse(bets.kickoff);
   const closeKick = kickoffWithinHalfHour(base.kickoff, bets.kickoff, 30);
   if (!Number.isFinite(kickA) || !Number.isFinite(kickB) || !closeKick) return false;
+  if (sameKickoffGeneralMerge(base, bets)) return true;
   if (!fixtureSquadAgrees(base, bets)) return false;
   if (oneSideCrossSource(base, bets)) return true;
   if (countryCrossSource(base, bets)) return true;
@@ -1675,7 +1755,7 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const hitOdds = Boolean(hit.market || hit.referenceLine || hit.hasLiveOdds);
     const oddsHome = swapped ? hit.away : hit.home;
     const oddsAway = swapped ? hit.home : hit.away;
-    const preferHitNames = hitOdds && !baseOdds;
+    const preferHitNames = !match.id.startsWith("ls-") && hitOdds && !baseOdds;
     const hitHasKickoffEvidence = ((hit.home.score ?? 0) + (hit.away.score ?? 0) > 0)
       || (hit.events && hit.events.length > 0)
       || Boolean(hit.stats && [hit.stats.possession, hit.stats.shots, hit.stats.shotsOnTarget, hit.stats.corners, hit.stats.fouls].some((pair) => pair && (pair[0] != null || pair[1] != null)))
@@ -1802,15 +1882,16 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       state: inplay ? "in" : primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.state : primary.state,
       minute: inplay?.minute || (primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.minute : primary.minute),
       statusText: inplay?.statusText || (primary.state === "pre" && (drop.state === "in" || drop.state === "post") ? drop.statusText : primary.statusText),
+      leagueNameZh: liveScore && /[\u4e00-\u9fff]/.test(liveScore.leagueNameZh) ? liveScore.leagueNameZh : primary.leagueNameZh,
       home: {
         ...liveSide.home,
-        nameZh: liveSide.home.nameZh || drop.home.nameZh,
+        nameZh: (liveScore && /[\u4e00-\u9fff]/.test(liveScore.home.nameZh) ? liveScore.home.nameZh : liveSide.home.nameZh) || drop.home.nameZh,
         logo: preferCrest(liveSide.home.logo, drop.home.logo),
         score: (inplay && !primary.id.startsWith("ls-") ? inplay.home.score : primary.home.score) ?? drop.home.score,
       },
       away: {
         ...liveSide.away,
-        nameZh: liveSide.away.nameZh || drop.away.nameZh,
+        nameZh: (liveScore && /[\u4e00-\u9fff]/.test(liveScore.away.nameZh) ? liveScore.away.nameZh : liveSide.away.nameZh) || drop.away.nameZh,
         logo: preferCrest(liveSide.away.logo, drop.away.logo),
         score: (inplay && !primary.id.startsWith("ls-") ? inplay.away.score : primary.away.score) ?? drop.away.score,
       },

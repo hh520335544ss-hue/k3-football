@@ -5743,3 +5743,76 @@ html[data-theme="light"] .goal-net-mesh { stroke: rgba(51, 65, 85, 0.72); }
   color: rgba(235, 240, 248, 0.58);
   white-space: nowrap;
 }
+
+/* v2.8.31: 599-style 赛果盘路 badges on finished matches */
+.result-panlu-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.result-panlu-badges.detail {
+  margin-left: 0;
+  margin-top: 4px;
+  justify-content: center;
+}
+.rp-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  min-width: 20px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+}
+.rp-chip.win {
+  background: rgba(239, 68, 68, 0.24);
+  color: #ff7b7b;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+}
+.rp-chip.win-half {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.rp-chip.loss {
+  background: rgba(16, 185, 129, 0.2);
+  color: #5eead4;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+.rp-chip.loss-half {
+  background: rgba(16, 185, 129, 0.12);
+  color: #99f6e4;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+.rp-chip.push {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+}
+.rp-chip.over {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+}
+.rp-chip.over-half {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.rp-chip.under {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+.rp-chip.under-half {
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}

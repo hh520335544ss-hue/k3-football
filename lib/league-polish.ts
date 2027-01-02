@@ -9,9 +9,12 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
       if (continental !== "欧冠" || zh === "欧冠" || /uefa|欧洲|champions league/i.test(blob)) return continental;
     }
   }
+  const isFootball = sport === "football" || /primera federacion|primera division rfef|serie c|primavera|cyprus|2\.\s*division|division 2|northern league|isthmian|pro league|laliga/i.test(blob);
   const basketball = sport === "basketball"
-    || /^(日赛|土赛|德赛|立陶宛赛|芬兰赛|西赛|奥地利赛|大不列颠赛|哈萨克斯坦赛|亚得里亚海赛|意篮甲|日篮B1|土篮超|德篮甲|立陶甲|芬篮甲|西篮甲|西篮乙|奥篮超|英篮超|哈萨克篮|亚海联)$/.test(zh)
-    || /B\.?\s*League|\bBBL\b|\bBSL\b|\bLKL\b|Korisliiga|ABA League|\bSLB\b|Primera FEB|篮球/i.test(blob);
+    || (!isFootball && (
+      /^(日赛|土赛|德赛|立陶宛赛|芬兰赛|西赛|奥地利赛|大不列颠赛|哈萨克斯坦赛|亚得里亚海赛|意篮甲|日篮B1|土篮超|德篮甲|立陶甲|芬篮甲|西篮甲|西篮乙|奥篮超|英篮超|哈萨克篮|亚海联)$/.test(zh)
+      || /B\.?\s*League|\bBBL\b|\bBSL\b|\bLKL\b|Korisliiga|ABA League|\bSLB\b|Primera FEB|篮球/i.test(blob)
+    ));
 
   if (basketball) {
     if (/亚得里亚|ABA League|亚海联/i.test(blob)) return "亚海联";
@@ -28,6 +31,18 @@ export function polishLeagueName(nameZh: string, source = "", sport = ""): strin
     if (/西班牙|ACB|Liga Endesa|西篮甲|西赛/i.test(blob)) return "西篮甲";
   }
 
+  // v2.8.31: General "国家 - English" and specific football league fixes
+  if (/primera federaci[oó]n|primera divisi[oó]n rfef|西班牙皇家足协甲/i.test(blob)) {
+    const grp = blob.match(/(?:group|grp\.?|第)\s*([12])/i);
+    return grp ? `西甲联（第${grp[1]}组）` : "西甲联";
+  }
+  if (/campionato primavera\s*1|primavera\s*1/i.test(blob)) return "意青年";
+  if (/(?:italy|意大利|意赛|意联赛|意大利丙级).*serie c|serie c\s*(?:grp\.?|group)?\s*[abc]?/i.test(blob)) {
+    const grp = blob.match(/(?:grp\.?|group)\s*([abc])/i) || blob.match(/([ABC])组/);
+    return grp ? `意丙${grp[1].toUpperCase()}组` : "意丙";
+  }
+  if (/cyprus|塞浦路斯/i.test(blob) && /(?:2\.\s*division|division\s*2|second division|塞浦路斯乙)/i.test(blob)) return "塞浦路斯乙";
+  if (/england northern league division one|英格兰北部联盟甲/i.test(blob)) return "英北超";
   if (/rwanda|卢旺达/i.test(blob) && /national league|卢旺达超|英议联/i.test(blob)) return "卢旺达超";
   if (/algeria|阿尔及/i.test(blob) && /u-?20/i.test(blob)) return /cup|杯/i.test(blob) ? "阿尔及U20杯" : "阿尔及U20";
   if (/saudi|沙特/i.test(blob) && /u-?21/i.test(blob)) return /cup|杯/i.test(blob) ? "沙特U21杯" : "沙特U21";

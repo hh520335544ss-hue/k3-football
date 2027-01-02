@@ -51,6 +51,7 @@ import { isPendingFixture } from "@/lib/live-guard";
 import { freshLiveTicks } from "@/lib/live-fresh";
 import { leagueBySlug, shortLeagueTag } from "@/lib/leagues";
 import { kickoffCountdown } from "@/lib/kickoff-countdown";
+import { computeResultPanlu } from "@/lib/result-panlu";
 import { formatSingaporeClock, formatSingaporeDate, formatSingaporeWeekday, shiftSingaporeDate } from "@/lib/time";
 import type {
   AlertRule,
@@ -2684,9 +2685,11 @@ const MatchRow = memo(function MatchRow({
     ? match.periods.map((period) => `${period.home ?? "-"}-${period.away ?? "-"}`).join(" ")
     : "";
   const cupLine = finishSubline(match);
+  const isFootballCard = !match.sport || match.sport === "football";
+  const resultPanlu = computeResultPanlu(match);
   const meta = [
     halfScoreLabel(match),
-    !upcoming && cornersKnown ? `角 ${cornerHome}-${cornerAway}` : "",
+    !upcoming && isFootballCard ? (cornersKnown ? `角 ${cornerHome}-${cornerAway}` : "角 —") : (!upcoming && cornersKnown ? `角 ${cornerHome}-${cornerAway}` : ""),
     periodMeta,
   ].filter(Boolean).join("   ");
   return (
@@ -2742,6 +2745,12 @@ const MatchRow = memo(function MatchRow({
           {cupLine ? <span className="finish-subline">{cupLine}</span> : null}
           {cupLine && meta ? "   " : null}
           {meta}
+          {resultPanlu ? (
+            <span className="result-panlu-badges" aria-label="赛果盘路">
+              {resultPanlu.ah ? <em className={`rp-chip ${resultPanlu.ah === "赢" ? "win" : resultPanlu.ah === "赢半" ? "win-half" : resultPanlu.ah === "输" ? "loss" : resultPanlu.ah === "输半" ? "loss-half" : "push"}`}>{resultPanlu.ah}</em> : null}
+              {resultPanlu.ou ? <em className={`rp-chip ${resultPanlu.ou === "大" ? "over" : resultPanlu.ou === "大半" ? "over-half" : resultPanlu.ou === "小" ? "under" : resultPanlu.ou === "小半" ? "under-half" : "push"}`}>{resultPanlu.ou}</em> : null}
+            </span>
+          ) : null}
           {match.state === "in" && lastGoalText(match) ? <span className="last-goal"> · {lastGoalText(match)}</span> : null}
         </div>
         {oddsView ? (
