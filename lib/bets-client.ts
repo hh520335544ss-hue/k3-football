@@ -458,13 +458,13 @@ async function readJson(res: Response, signal: AbortSignal): Promise<Json> {
   });
 }
 
-export async function fetchBetsApi(path: string, token: string, chinese = false, date = ""): Promise<Json> {
+export async function fetchBetsApi(path: string, token: string, chinese = false, date = "", kindOverride?: BetsKind): Promise<Json> {
   ensureHourLogger();
   const state = betsApiSingleton();
   const key = `${token.slice(-6)}:${chinese ? "zh" : "en"}:${path}`;
   const pending = state.inflight.get(key);
   if (pending) return pending;
-  const kind = classifyBetsRequest(path);
+  const kind = kindOverride || classifyBetsRequest(path);
   const scopeDate = date || betsDayFromPath(path);
   const job = (async () => {
     if (!betsBudgetAllows(kind, scopeDate)) throw new Error(betsCoolingDown() || (state.remaining != null && state.remaining <= 0) ? "betsapi 429" : "betsapi budget");

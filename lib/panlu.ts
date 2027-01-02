@@ -319,12 +319,14 @@ async function fetchPastEventOdds(eventId: string, token: string): Promise<PastC
   if (existing) return existing;
 
   const promise = (async (): Promise<PastClosingOdds | null> => {
-    if (!token || betsCoolingDown() || !betsBudgetAllows("history")) return null;
+    if (!token || betsCoolingDown() || !betsBudgetAllows("detail")) return null;
     try {
       const payload = await fetchBetsApi(
         `/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`,
         token,
         false,
+        "",
+        "detail",
       );
       const parsed = parsePastSummaryOdds(payload);
       writeCachedPastOdds(eventId, parsed);
@@ -370,7 +372,7 @@ export async function loadMatchPanlu(match: Match, token: string): Promise<Panlu
   const queue = [...uncachedIds];
   const worker = async () => {
     while (queue.length > 0) {
-      if (betsCoolingDown() || !betsBudgetAllows("history")) break;
+      if (betsCoolingDown() || !betsBudgetAllows("detail")) break;
       const id = queue.shift();
       if (!id) break;
       const res = await fetchPastEventOdds(id, token);
