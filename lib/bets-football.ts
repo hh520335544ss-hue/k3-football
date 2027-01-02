@@ -1721,14 +1721,27 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     const ms = Date.parse(match.kickoff || "");
     return Number.isFinite(ms) ? Math.floor(ms / BUCKET_MS) : null;
   };
-  const betsByBucket = new Map<number, Match[]>();
+  const mergeCandidateKeys = (match: Match): string[] => {
+    const keys = new Set<string>(collapseTokens(match));
+    for (const side of [match.home, match.away]) {
+      const info = generalSideInfo(side);
+      if (info.aliasKey.length >= 2) keys.add("ak:" + info.aliasKey);
+      if (info.aliasKeyZh.length >= 2) keys.add("az:" + info.aliasKeyZh);
+      if (info.zh.length >= 2) keys.add("zh:" + info.zh);
+      for (const tok of info.tokens) {
+        if (tok.length >= 3) keys.add("gt:" + tok);
+        if (tok.length >= 4) keys.add("gp:" + tok.slice(0, 4));
+      }
+    }
+    return [...keys];
+  };
+  const betsByToken = new Map<string, Match[]>();
   const betsByCountry = new Map<string, Match[]>();
   for (const item of bets) {
-    const b = kickBucket(item);
-    if (b !== null) {
-      const list = betsByBucket.get(b);
+    for (const k of mergeCandidateKeys(item)) {
+      const list = betsByToken.get(k);
       if (list) list.push(item);
-      else betsByBucket.set(b, [item]);
+      else betsByToken.set(k, [item]);
     }
     const c = fixtureCountryKey(item);
     if (c) {
@@ -1750,15 +1763,20 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
   const merged: Match[] = [];
   for (let index = 0; index < base.length; index += 1) {
     const match = base[index];
-    if (index > 0) await yieldEventLoop();
+    if (index > 0 && index % 16 === 0) await yieldEventLoop();
     const b = kickBucket(match);
     const hits: Match[] = [];
     if (b !== null) {
-      for (let off = -1; off <= 1; off += 1) {
-        const bucket = betsByBucket.get(b + off);
+      const seen = new Set<string>();
+      for (const k of mergeCandidateKeys(match)) {
+        const bucket = betsByToken.get(k);
         if (!bucket) continue;
         for (const item of bucket) {
-          if (!used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item)) {
+          if (used.has(item.id) || seen.has(item.id)) continue;
+          seen.add(item.id);
+          const ib = kickBucket(item);
+          if (ib === null || Math.abs(ib - b) > 1) continue;
+          if (kickoffMaybeClose(match, item) && sameBetsFixture(match, item)) {
             hits.push(item);
           }
         }
@@ -1857,18 +1875,25 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     if (!used.has(item.id)) merged.push(item);
   }
   const deduped: Match[] = [];
-  const dedupedByBucket = new Map<number, number[]>();
+  const dedupedByToken = new Map<string, number[]>();
   for (let indexAt = 0; indexAt < merged.length; indexAt += 1) {
     const match = merged[indexAt];
-    if (indexAt > 0 && indexAt % 4 === 0) await yieldEventLoop();
+    if (indexAt > 0 && indexAt % 16 === 0) await yieldEventLoop();
     const b = kickBucket(match);
+    const mKeys = mergeCandidateKeys(match);
     let index = -1;
     if (b !== null) {
-      for (let off = -1; off <= 1 && index < 0; off += 1) {
-        const indices = dedupedByBucket.get(b + off);
+      const seen = new Set<number>();
+      for (const k of mKeys) {
+        if (index >= 0) break;
+        const indices = dedupedByToken.get(k);
         if (!indices) continue;
         for (const i of indices) {
+          if (seen.has(i)) continue;
+          seen.add(i);
           const item = deduped[i];
+          const ib = kickBucket(item);
+          if (ib === null || Math.abs(ib - b) > 1) continue;
           if (kickoffMaybeClose(item, match) && sameBetsFixture(item, match)) {
             index = i;
             break;
@@ -1880,9 +1905,11 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
       const nextIdx = deduped.length;
       deduped.push(match);
       if (b !== null) {
-        const list = dedupedByBucket.get(b);
-        if (list) list.push(nextIdx);
-        else dedupedByBucket.set(b, [nextIdx]);
+        for (const k of mKeys) {
+          const list = dedupedByToken.get(k);
+          if (list) list.push(nextIdx);
+          else dedupedByToken.set(k, [nextIdx]);
+        }
       }
       continue;
     }
