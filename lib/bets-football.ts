@@ -1572,7 +1572,9 @@ function genderCompatible(left: Match, right: Match): boolean {
 
 function kickoffMaybeClose(base: Match, bets: Match): boolean {
   if (fixtureKickoffAgrees(base, bets)) return true;
-  return bothSidesLooseMatch(base, bets) && kickoffWithinHours(base, bets, 3) && fixtureSquadAgrees(base, bets);
+  if (!kickoffWithinHours(base, bets, 3)) return false;
+  if (!fixtureSquadAgrees(base, bets)) return false;
+  return bothSidesLooseMatch(base, bets);
 }
 
 function sameBetsFixture(base: Match, bets: Match): boolean {
@@ -1598,20 +1600,62 @@ function yieldEventLoop(): Promise<void> {
 }
 
 export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBaseLive = false): Promise<Match[]> {
+  const BUCKET_MS = 3 * 60 * 60 * 1000;
+  const kickBucket = (match: Match): number | null => {
+    const ms = Date.parse(match.kickoff || "");
+    return Number.isFinite(ms) ? Math.floor(ms / BUCKET_MS) : null;
+  };
+  const betsByBucket = new Map<number, Match[]>();
+  const betsByCountry = new Map<string, Match[]>();
+  for (const item of bets) {
+    const b = kickBucket(item);
+    if (b !== null) {
+      const list = betsByBucket.get(b);
+      if (list) list.push(item);
+      else betsByBucket.set(b, [item]);
+    }
+    const c = fixtureCountryKey(item);
+    if (c) {
+      const list = betsByCountry.get(c);
+      if (list) list.push(item);
+      else betsByCountry.set(c, [item]);
+    }
+  }
+  const baseByCountry = new Map<string, Match[]>();
+  for (const item of base) {
+    const c = fixtureCountryKey(item);
+    if (c) {
+      const list = baseByCountry.get(c);
+      if (list) list.push(item);
+      else baseByCountry.set(c, [item]);
+    }
+  }
   const used = new Set<string>();
   const merged: Match[] = [];
   for (let index = 0; index < base.length; index += 1) {
     const match = base[index];
     if (index > 0) await yieldEventLoop();
-    const hits = bets.filter((item) => !used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item));
+    const b = kickBucket(match);
+    const hits: Match[] = [];
+    if (b !== null) {
+      for (let off = -1; off <= 1; off += 1) {
+        const bucket = betsByBucket.get(b + off);
+        if (!bucket) continue;
+        for (const item of bucket) {
+          if (!used.has(item.id) && kickoffMaybeClose(match, item) && sameBetsFixture(match, item)) {
+            hits.push(item);
+          }
+        }
+      }
+    }
     let hit = hits.sort((a, b) => betsActivityRank(b) - betsActivityRank(a))[0];
     if (!hit) {
       const country = fixtureCountryKey(match);
       const peers = country
-        ? base.filter((item) => fixtureCountryKey(item) === country && countrySidesAgree(match, item))
+        ? (baseByCountry.get(country) || []).filter((item) => countrySidesAgree(match, item))
         : [];
       const candidates = country
-        ? bets.filter((item) => !used.has(item.id) && fixtureCountryKey(item) === country && countrySidesAgree(match, item))
+        ? (betsByCountry.get(country) || []).filter((item) => !used.has(item.id) && countrySidesAgree(match, item))
         : [];
       if (peers.length === 1 && candidates.length === 1 && fixtureKickoffAgrees(match, candidates[0]) && fixtureSquadAgrees(match, candidates[0]) && crossSourceEvidence(match, candidates[0])) hit = candidates[0];
     }
@@ -1697,12 +1741,33 @@ export async function mergeBetsIntoBoard(base: Match[], bets: Match[], preferBas
     if (!used.has(item.id)) merged.push(item);
   }
   const deduped: Match[] = [];
+  const dedupedByBucket = new Map<number, number[]>();
   for (let indexAt = 0; indexAt < merged.length; indexAt += 1) {
     const match = merged[indexAt];
     if (indexAt > 0 && indexAt % 4 === 0) await yieldEventLoop();
-    const index = deduped.findIndex((item) => kickoffMaybeClose(item, match) && sameBetsFixture(item, match));
+    const b = kickBucket(match);
+    let index = -1;
+    if (b !== null) {
+      for (let off = -1; off <= 1 && index < 0; off += 1) {
+        const indices = dedupedByBucket.get(b + off);
+        if (!indices) continue;
+        for (const i of indices) {
+          const item = deduped[i];
+          if (kickoffMaybeClose(item, match) && sameBetsFixture(item, match)) {
+            index = i;
+            break;
+          }
+        }
+      }
+    }
     if (index < 0) {
+      const nextIdx = deduped.length;
       deduped.push(match);
+      if (b !== null) {
+        const list = dedupedByBucket.get(b);
+        if (list) list.push(nextIdx);
+        else dedupedByBucket.set(b, [nextIdx]);
+      }
       continue;
     }
     const current = deduped[index];

@@ -231,15 +231,57 @@ function kickoffAlreadyPassed(match: Match, now = Date.now()): boolean {
   return Number.isFinite(kick) && now - kick > 3 * HOUR_MS;
 }
 
+function uniqueMatchNames(match: Match): string[] {
+  const out: string[] = [];
+  for (const name of [match.home.name, match.home.nameZh, match.home.shortName, match.away.name, match.away.nameZh, match.away.shortName]) {
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
 export function hideConflictingGhosts<T extends Match>(matches: T[], now = Date.now()): T[] {
+  if (!matches.some(isPendingFixture)) return matches;
+  const validEntries = matches
+    .filter(validConflictFixture)
+    .map((m) => ({ match: m, names: uniqueMatchNames(m) }));
+  const byAlias = new Map<string, typeof validEntries>();
+  for (const entry of validEntries) {
+    for (const name of entry.names) {
+      const k = aliasTeamKey(name);
+      if (k && k.length >= 2) {
+        const list = byAlias.get(k);
+        if (list) list.push(entry);
+        else byAlias.set(k, [entry]);
+      }
+      const c = compactClub(name);
+      if (c && c.length >= 5 && c !== k) {
+        const list = byAlias.get(c);
+        if (list) list.push(entry);
+        else byAlias.set(c, [entry]);
+      }
+    }
+  }
   return matches.filter((match) => {
     if (!isPendingFixture(match)) return true;
     if (kickoffAlreadyPassed(match, now)) return false;
-    const conflict = matches.some((other) => {
-      if (other.id === match.id) return false;
-      if (!validConflictFixture(other)) return false;
-      if (!sameFixtureDay(match, other)) return false;
-      return sharesTeam(match, other);
+    const names = uniqueMatchNames(match);
+    // Fast O(1) alias/compact index check first
+    for (const name of names) {
+      for (const key of [aliasTeamKey(name), compactClub(name)]) {
+        if (!key || key.length < 2) continue;
+        const hits = byAlias.get(key);
+        if (!hits) continue;
+        for (const entry of hits) {
+          if (entry.match.id === match.id) continue;
+          if (!sameFixtureDay(match, entry.match)) continue;
+          if (entry.names.some((other) => sameClubName(name, other))) return false;
+        }
+      }
+    }
+    const conflict = validEntries.some((entry) => {
+      if (entry.match.id === match.id) return false;
+      if (!sameFixtureDay(match, entry.match)) return false;
+      return names.some((name) => entry.names.some((other) => sameClubName(name, other)));
     });
     return !conflict;
   });
