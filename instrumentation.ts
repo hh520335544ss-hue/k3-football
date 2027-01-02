@@ -3,6 +3,8 @@ export async function register() {
   if (process.env.npm_lifecycle_event !== "build" && process.env.NEXT_PHASE !== "phase-production-build") {
     const { warmFootballBoard } = await import("@/lib/ensure-warm");
     const { startNewsWarmup } = await import("@/lib/news");
+    const { startLoopLagMonitor } = await import("@/lib/loop-lag");
+    startLoopLagMonitor();
     // v2.7.4: wait for the first board snapshot (max 20 s) before warming the rest.
     await Promise.race([
       warmFootballBoard(),

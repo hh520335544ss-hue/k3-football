@@ -10,7 +10,7 @@ import type { Match, ScoreboardPayload } from "./types";
 const BOARD_INTERVAL_MS = 20_000;
 const LIVE_INTERVAL_MS = 6_000;
 const IDLE_LIVE_INTERVAL_MS = 18_000;
-const BOARD_TIMEOUT_MS = 32_000;
+const BOARD_TIMEOUT_MS = 90_000;
 const LIVE_TIMEOUT_MS = 12_000;
 const WARM_WAIT_MS = 20_000;
 
@@ -73,9 +73,9 @@ export function startFootballWarmup(loader: (date: string, betsToken: string, fo
     const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
     const footballKey = serverApiFootballKey();
     const key = hostedBoardKey(date);
-    const job = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey))
-      .then(() => {
-        markLoop("list");
+    const job = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey), peekBoardPayload(key) || undefined)
+      .then((payload) => {
+        if (payload?.matches?.length) markLoop("list");
       })
       .catch(() => undefined);
     globalWarm.__k3FootballWarmBoardJob = job;
@@ -161,11 +161,13 @@ export function kickFootballLoops(loader: (date: string, betsToken: string, foot
   const betsToken = process.env.BETSAPI_TOKEN?.trim() || "";
   const footballKey = serverApiFootballKey();
   const key = hostedBoardKey(date);
-  globalWarm.__k3FootballWarmBoardJob = null;
+  if (globalWarm.__k3FootballWarmBoardJob && Date.now() - (globalWarm.__k3FootballWarmBoardAt || 0) < BOARD_TIMEOUT_MS) {
+    return;
+  }
   globalWarm.__k3FootballWarmLiveJob = null;
-  const boardJob = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey))
-    .then(() => {
-      markLoop("list");
+  const boardJob = refreshBoardInBackground(key, () => loader(date, betsToken, footballKey), peekBoardPayload(key) || undefined)
+    .then((payload) => {
+      if (payload?.matches?.length) markLoop("list");
     })
     .catch(() => undefined);
   globalWarm.__k3FootballWarmBoardJob = boardJob;

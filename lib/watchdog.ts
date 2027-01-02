@@ -29,7 +29,8 @@ function stale(last: number, limit: number, now: number, started: number): boole
 
 export function tickWatchdog(now = Date.now()): string[] {
   const health = loopHealthSingleton();
-  const started = health.watchdog || now;
+  if (!health.startedAt) health.startedAt = health.watchdog || now;
+  const started = health.startedAt;
   const loops = loopHealthSnapshot();
   const fired: string[] = [];
   ensureBetsApiTimers();

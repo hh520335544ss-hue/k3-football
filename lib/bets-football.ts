@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFile, writeFileSync } from "node:fs";
 import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { cacheGet, cacheGetStale, cacheSet } from "./cache";
 import { canonicalLeagueLabel, championsLeagueZh } from "./league-labels";
@@ -2176,12 +2176,19 @@ function hydrateBetsBoardDisk(): void {
   }
 }
 
+let betsBoardDiskWriting = false;
+
 function persistBetsBoardDisk(): void {
+  if (betsBoardDiskWriting) return;
   try {
     mkdirSync("/tmp", { recursive: true });
-    writeFileSync(BETS_BOARD_DISK, JSON.stringify([...lastBoard.entries()]));
+    const body = JSON.stringify([...lastBoard.entries()]);
+    betsBoardDiskWriting = true;
+    writeFile(BETS_BOARD_DISK, body, () => {
+      betsBoardDiskWriting = false;
+    });
   } catch {
-    /* disk snapshot is best-effort */
+    betsBoardDiskWriting = false;
   }
 }
 

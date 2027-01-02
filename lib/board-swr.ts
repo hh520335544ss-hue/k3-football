@@ -57,7 +57,9 @@ globalBoard.__k3BoardDisk = boardDisk;
 const MAX_SLOTS = 40;
 export const BOARD_FRESH_MS = 20_000;
 const FRESH_MS = BOARD_FRESH_MS;
-const REFRESH_TIMEOUT_MS = 40_000;
+// A full day board can take longer than 40 s when the list cache expires.
+// Keep the in-flight load until it finishes; only a hard ceiling allows a replacement.
+const REFRESH_HARD_MS = 90_000;
 const COLD_WAIT_MS = 2_200;
 const DISK_PATH = "/tmp/k3-football-board.json";
 const DISK_WRITE_GAP_MS = 20_000;
@@ -244,34 +246,28 @@ function newestSibling(key: string): ScoreboardPayload | null {
 function startRefresh(key: string, loader: () => Promise<ScoreboardPayload>, fallback?: ScoreboardPayload): Promise<ScoreboardPayload> {
   const hit = store.get(key);
   const now = Date.now();
-  if (hit?.inflight && hit.inflightAt && now - hit.inflightAt < REFRESH_TIMEOUT_MS) return hit.inflight;
+  if (hit?.inflight && hit.inflightAt && now - hit.inflightAt < REFRESH_HARD_MS) return hit.inflight;
+  const waiting = pending.get(key);
+  if (waiting && hit?.inflightAt && now - hit.inflightAt < REFRESH_HARD_MS) return waiting;
   if (hit?.inflight) {
     hit.inflight = undefined;
     hit.inflightAt = undefined;
     pending.delete(key);
   }
-  const waiting = pending.get(key);
-  if (waiting) return waiting;
   const seq = ++boardDisk.refreshSeq;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const loadPromise = loader().then((value) => {
-    remember(key, value);
+    if (seq === boardDisk.refreshSeq) remember(key, value);
     return value;
   });
-  void loadPromise.catch(() => undefined);
-  const inflight = Promise.race([
-    loadPromise,
-    new Promise<ScoreboardPayload>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("board refresh timeout")), REFRESH_TIMEOUT_MS);
-    }),
-  ])
+  const inflight = loadPromise
     .catch((error) => {
       if (fallback?.matches?.length) return fallback;
+      const kept = store.get(key)?.value;
+      if (kept?.matches?.length) return kept;
       throw error;
     })
     .finally(() => {
-      if (timer) clearTimeout(timer);
-      if (seq) releaseRefresh(key, inflight);
+      if (seq === boardDisk.refreshSeq) releaseRefresh(key, inflight);
     });
   pending.set(key, inflight);
   if (hit) {

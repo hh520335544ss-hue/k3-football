@@ -6,13 +6,14 @@ export interface LoopHealthState {
   odds: number;
   corners: number;
   watchdog: number;
+  startedAt: number;
   watchdogTimer?: ReturnType<typeof setInterval>;
 }
 
 const globalHealth = globalThis as typeof globalThis & { __k3LoopHealth?: LoopHealthState };
 
 function createHealth(): LoopHealthState {
-  return { live: 0, list: 0, odds: 0, corners: 0, watchdog: 0 };
+  return { live: 0, list: 0, odds: 0, corners: 0, watchdog: 0, startedAt: Date.now() };
 }
 
 export function loopHealthSingleton(): LoopHealthState {
@@ -42,4 +43,5 @@ export function resetLoopHealthForTest(): void {
   state.odds = 0;
   state.corners = 0;
   state.watchdog = 0;
+  state.startedAt = Date.now();
 }

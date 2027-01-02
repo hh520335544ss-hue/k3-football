@@ -145,6 +145,7 @@ export async function loadAutoFootballBoard(options: {
   });
   const withCachedBooks = betsToken ? applyCachedPrematchBooks(withMarkets, betsToken) : withMarkets;
   const withLiveBooks = betsToken ? await attachLiveBet365Summaries(withCachedBooks, betsToken) : withCachedBooks;
+  await new Promise<void>((resolve) => setImmediate(resolve));
   const guarded = guardFootballBoard(collapseBetsFixtures(await overlayLiveClocks(await finishFootball(withLiveBooks, tab), betsToken)), dateParam);
   const aligned = guarded.map((match) => {
     const snap = findMatchSnapshot(match);

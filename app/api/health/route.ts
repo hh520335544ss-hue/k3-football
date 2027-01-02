@@ -2,6 +2,7 @@ import { betsBudgetSnapshot, betsCoolingDown } from "@/lib/bets-client";
 import { boardCacheKey, peekBoardBytes } from "@/lib/board-swr";
 import { warmTimerSnapshot } from "@/lib/board-warm";
 import { loopHealthSnapshot } from "@/lib/loop-health";
+import { loopLagSnapshot } from "@/lib/loop-lag";
 import { marketLockSnapshot } from "@/lib/market";
 import { formatSingaporeDate } from "@/lib/time";
 import { APP_VERSION } from "@/lib/version";
@@ -27,6 +28,7 @@ export async function GET() {
   const budget = betsBudgetSnapshot();
   const locks = marketLockSnapshot();
   const timers = warmTimerSnapshot();
+  const lag = loopLagSnapshot();
   return Response.json({
     ok: true,
     version: APP_VERSION,
@@ -57,6 +59,7 @@ export async function GET() {
       cornerBusy: locks.cornerBusy,
     },
     timers,
+    eventLoop: lag,
   }, {
     headers: { "Cache-Control": "no-store" },
   });
