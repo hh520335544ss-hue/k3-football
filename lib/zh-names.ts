@@ -14,6 +14,7 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "9 athletic": "9号竞技",
   "9 athletic fc": "9号竞技",
   "ask kouritenga": "库里滕加",
+  "ask kourittenga": "库里滕加",
   "trethomas bluebirds": "特雷托马斯蓝鸟",
   "trethomas bluebirds afc": "特雷托马斯蓝鸟",
   "hapoel aliya kfar saba": "卡法萨巴阿利亚夏普尔",
