@@ -6,10 +6,12 @@ import { loopHealthSingleton, loopHealthSnapshot, markLoop } from "./loop-health
 import { marketLockSnapshot, resetMarketLocks } from "./market";
 
 const WATCHDOG_MS = 5_000;
-const LIVE_STALE_MS = 18_000;
-const LIST_STALE_MS = 60_000;
-const ODDS_STALE_MS = 60_000;
+const LIVE_STALE_MS = 45_000;
+const LIST_STALE_MS = 90_000;
+const ODDS_STALE_MS = 120_000;
 const CORNER_STALE_MS = 270_000;
+const BETS_RESET_COOLDOWN_MS = 60_000;
+let lastBetsResetAt = 0;
 
 function loader(date: string, betsToken: string, footballKey: string) {
   return loadAutoFootballBoard({
@@ -43,19 +45,28 @@ export function tickWatchdog(now = Date.now()): string[] {
   if (locks.cornerBusy && locks.cornerAt && now - locks.cornerAt >= 60_000) fired.push("corner-lock");
   health.watchdog = now;
   if (!fired.length) return fired;
-  resetBetsApiLocks(fired.join(","));
-  resetMarketLocks(fired.join(","));
-  resetDayRefreshLocks();
-  console.info(`[watchdog] stale=${fired.join(",")} live=${loops.live || 0} list=${loops.list || 0} odds=${loops.odds || 0} corners=${loops.corners || 0}`);
-  try {
-    kickFootballLoops(loader);
-  } catch (error) {
-    console.info(`[watchdog] reschedule failed ${error instanceof Error ? error.message : "error"}`);
+  const reason = fired.join(",");
+  const marketStale = fired.includes("odds-lock") || fired.includes("corner-lock") || fired.includes("odds") || fired.includes("corners");
+  const listStale = fired.includes("list") || fired.includes("timers");
+  const betsStale = fired.includes("live") || listStale;
+  if (betsStale && now - lastBetsResetAt >= BETS_RESET_COOLDOWN_MS) {
+    lastBetsResetAt = now;
+    resetBetsApiLocks(reason);
   }
-  markLoop("live", now);
-  markLoop("list", now);
-  markLoop("odds", now);
-  markLoop("corners", now);
+  if (marketStale) resetMarketLocks(reason);
+  if (listStale) resetDayRefreshLocks();
+  console.info(`[watchdog] stale=${reason} live=${loops.live || 0} list=${loops.list || 0} odds=${loops.odds || 0} corners=${loops.corners || 0}`);
+  if (listStale || fired.includes("live")) {
+    try {
+      kickFootballLoops(loader);
+    } catch (error) {
+      console.info(`[watchdog] reschedule failed ${error instanceof Error ? error.message : "error"}`);
+    }
+  }
+  if (fired.includes("live")) markLoop("live", now);
+  if (listStale) markLoop("list", now);
+  if (fired.includes("odds") || fired.includes("odds-lock")) markLoop("odds", now);
+  if (fired.includes("corners") || fired.includes("corner-lock")) markLoop("corners", now);
   return fired;
 }
 

@@ -55,12 +55,20 @@ export async function loadStandings(slug: string): Promise<{ slug: string; nameZ
   const cached = cacheGet<{ slug: string; nameZh: string; rows: StandingRow[] }>(cacheKey);
   if (cached) return cached;
 
-  const res = await fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`, {
-    headers: { "User-Agent": UA, Accept: "application/json" },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error("积分榜暂时不可用");
-  const json = (await res.json()) as Record<string, unknown>;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  let json: Record<string, unknown>;
+  try {
+    const res = await fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`, {
+      headers: { "User-Agent": UA, Accept: "application/json" },
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error("积分榜暂时不可用");
+    json = (await res.json()) as Record<string, unknown>;
+  } finally {
+    clearTimeout(timer);
+  }
   const groups = asArray(json.children);
   const tables = groups.length ? groups.map((group) => asRecord(asRecord(group).standings)) : [asRecord(json.standings)];
   const rows: StandingRow[] = [];
