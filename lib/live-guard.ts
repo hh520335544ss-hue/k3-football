@@ -203,8 +203,8 @@ function sameClubName(left: string, right: string): boolean {
 }
 
 function sharesTeam(left: Match, right: Match): boolean {
-  const leftNames = [left.home.name, left.home.nameZh, left.home.shortName, left.away.name, left.away.nameZh, left.away.shortName];
-  const rightNames = [right.home.name, right.home.nameZh, right.home.shortName, right.away.name, right.away.nameZh, right.away.shortName];
+  const leftNames = [left.home.name, left.home.nameZh, left.away.name, left.away.nameZh];
+  const rightNames = [right.home.name, right.home.nameZh, right.away.name, right.away.nameZh];
   return leftNames.some((name) => rightNames.some((other) => sameClubName(name, other)));
 }
 
@@ -233,7 +233,7 @@ function kickoffAlreadyPassed(match: Match, now = Date.now()): boolean {
 
 function uniqueMatchNames(match: Match): string[] {
   const out: string[] = [];
-  for (const name of [match.home.name, match.home.nameZh, match.home.shortName, match.away.name, match.away.nameZh, match.away.shortName]) {
+  for (const name of [match.home.name, match.home.nameZh, match.away.name, match.away.nameZh]) {
     if (name && !out.includes(name)) out.push(name);
   }
   return out;

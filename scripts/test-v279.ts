@@ -176,7 +176,7 @@ const names: Array<[string, string]> = [
   ["JRB Taghit", "塔吉特"],
   ["JS Azazga", "阿扎兹加"],
   ["BUL FC", "BUL"],
-  ["UPDF FC", "UPDF"],
+  ["UPDF FC", "乌干达国防军"],
   ["Ras Al Khaimah", "哈伊马角"],
   ["Hatta", "哈塔"],
   ["AS Douanes", "海关"],

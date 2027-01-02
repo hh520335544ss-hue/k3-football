@@ -23,6 +23,7 @@ import { StandingsPanel } from "@/components/StandingsPanel";
 import { playerDisplayName, playerNameZh } from "@/lib/player-zh";
 import { telegramHaptic } from "@/lib/telegram";
 import { kickoffCountdown } from "@/lib/kickoff-countdown";
+import type { PanluPayload, PanluTeamSummary } from "@/lib/types";
 import { getLiveClock, liveMinuteLabel, subscribeLiveClock } from "@/lib/live-clock";
 import {
   buildMomentum,
@@ -1716,6 +1717,105 @@ function IntelPanel({ match }: { match: MatchDetail }) {
   );
 }
 
+
+function PanluTeamRow({ team }: { team: PanluTeamSummary }) {
+  return (
+    <div className="panlu-team">
+      <div className="panlu-team-head">
+        <strong>{team.nameZh}</strong>
+        <span className="panlu-rates">
+          {team.ahWinRate != null ? <em>赢盘率 <b>{team.ahWinRate}%</b></em> : null}
+          {team.ouOverRate != null ? <em>大球率 <b>{team.ouOverRate}%</b></em> : null}
+        </span>
+      </div>
+      {team.ahChips.length > 0 ? (
+        <div className="panlu-row">
+          <span className="panlu-label">让球</span>
+          <div className="panlu-chips" aria-label={`${team.nameZh}近10场让球盘路`}>
+            {team.ahChips.map((chip, idx) => (
+              <span key={idx} className={`panlu-chip ${chip === "赢" ? "win" : chip === "输" ? "loss" : "push"}`}>{chip}</span>
+            ))}
+          </div>
+          <span className="panlu-tally">{team.ahWin}赢{team.ahPush}走{team.ahLoss}输</span>
+        </div>
+      ) : null}
+      {team.ouChips.length > 0 ? (
+        <div className="panlu-row">
+          <span className="panlu-label">大小</span>
+          <div className="panlu-chips" aria-label={`${team.nameZh}近10场大小球盘路`}>
+            {team.ouChips.map((chip, idx) => (
+              <span key={idx} className={`panlu-chip ${chip === "大" ? "over" : chip === "小" ? "under" : "push"}`}>{chip}</span>
+            ))}
+          </div>
+          <span className="panlu-tally">{team.ouOver}大{team.ouPush}走{team.ouUnder}小</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PanluSection({ match }: { match: Match }) {
+  const [data, setData] = useState<PanluPayload | null>(null);
+  const [loading, setLoading] = useState(match.sport === "football");
+
+  useEffect(() => {
+    if (match.sport !== "football") {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const params = new URLSearchParams({ matchId: match.id });
+    if (match.betsEventId) params.set("betsEventId", match.betsEventId);
+    if (match.home.id) params.set("homeId", match.home.id);
+    if (match.home.name) params.set("homeName", match.home.name);
+    if (match.home.nameZh) params.set("homeNameZh", match.home.nameZh);
+    if (match.away.id) params.set("awayId", match.away.id);
+    if (match.away.name) params.set("awayName", match.away.name);
+    if (match.away.nameZh) params.set("awayNameZh", match.away.nameZh);
+
+    fetch(`/api/panlu?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: PanluPayload | null) => {
+        if (!cancelled) {
+          setData(json);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setData(null);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id, match.sport, match.betsEventId, match.home.id, match.home.name, match.home.nameZh, match.away.id, match.away.name, match.away.nameZh]);
+
+  if (match.sport !== "football") return null;
+  const hasAny = Boolean(data?.home || data?.away);
+
+  return (
+    <section className="panlu-section" aria-label="近10场盘路">
+      <div className="analysis-head">
+        <h3>盘路</h3>
+        {data?.source ? <span className="panlu-source">赔率来源：{data.source}</span> : null}
+      </div>
+      {loading ? (
+        <p className="empty-detail">加载中</p>
+      ) : hasAny ? (
+        <div className="panlu-card">
+          {data?.home ? <PanluTeamRow team={data.home} /> : null}
+          {data?.away ? <PanluTeamRow team={data.away} /> : null}
+        </div>
+      ) : (
+        <p className="empty-detail">暂无数据</p>
+      )}
+    </section>
+  );
+}
+
 function AnalysisPanel({ match, analysis, pending = false }: { match: Match; analysis?: MatchAnalysis | null; pending?: boolean }) {
   const halves = match.stats?.halves;
   const hasHalves = Boolean(halves?.first || halves?.second);
@@ -1781,6 +1881,7 @@ function AnalysisPanel({ match, analysis, pending = false }: { match: Match; ana
         <CrownTrend home={analysis?.formHome || null} away={analysis?.formAway || null} h2h={analysis?.h2h || []} />
       </section>
 
+      <PanluSection match={match} />
       <section>
         <h3>历史交锋</h3>
         <div className="h2h-scope" role="group" aria-label="交锋范围">

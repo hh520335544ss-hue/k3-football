@@ -53,7 +53,7 @@ check("beyoglu", localizeTeamName("Beyoglu Yeni Carsi FK U19") === "贝伊奥卢
 check("coffee madrid is chinese", localizeTeamName("Coffee de Madrid SK U19") === "马德里咖啡 U19", localizeTeamName("Coffee de Madrid SK U19"));
 check("as armee", localizeTeamName("AS Armee") === "国家军队", localizeTeamName("AS Armee"));
 check("morvant", localizeTeamName("Morvant Caledonia Utd") === "莫尔万特喀里多尼亚联", localizeTeamName("Morvant Caledonia Utd"));
-check("queens park curly apostrophe", localizeTeamName("Queen’s Park CC") === "女王公园CC", localizeTeamName("Queen’s Park CC"));
+check("queens park curly apostrophe", localizeTeamName("Queen’s Park CC") === "女王公园板球", localizeTeamName("Queen’s Park CC"));
 
 const live = match({
   id: "live-1",

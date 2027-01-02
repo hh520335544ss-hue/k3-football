@@ -194,6 +194,7 @@ export interface StandingCompare {
 }
 
 export interface HistoryMatch {
+  eventId?: string;
   date: string;
   competition: string;
   homeZh: string;
@@ -410,4 +411,47 @@ export interface LiveTick {
   timerRunning?: boolean;
   period?: number;
   kickoff?: string;
+}
+
+export type PanluAhResult = "赢" | "走" | "输";
+export type PanluOuResult = "大" | "走" | "小";
+
+export interface PanluMatchRow {
+  eventId?: string;
+  date: string;
+  competition: string;
+  homeZh: string;
+  awayZh: string;
+  homeScore: number;
+  awayScore: number;
+  isHome: boolean;
+  ahLine: number | null;
+  ahResult: PanluAhResult | null;
+  ouLine: number | null;
+  ouResult: PanluOuResult | null;
+  source?: string;
+}
+
+export interface PanluTeamSummary {
+  nameZh: string;
+  sampleCount: number;
+  ahChips: PanluAhResult[];
+  ouChips: PanluOuResult[];
+  ahWin: number;
+  ahPush: number;
+  ahLoss: number;
+  ahWinRate: number | null;
+  ouOver: number;
+  ouPush: number;
+  ouUnder: number;
+  ouOverRate: number | null;
+  source: string;
+  matches: PanluMatchRow[];
+}
+
+export interface PanluPayload {
+  matchId: string;
+  source: string;
+  home: PanluTeamSummary | null;
+  away: PanluTeamSummary | null;
 }

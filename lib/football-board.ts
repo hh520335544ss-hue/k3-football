@@ -16,6 +16,7 @@ import { alignKickoffDate, formatSingaporeDate, scopeFootballDateList } from "./
 import type { Match, ScoreboardPayload } from "./types";
 import { localizeMatchNames } from "./zh-names";
 import { preserveMatchProgress, retainTrustedLive } from "./live-progress";
+import { aliasTeamKey } from "./fixture-alias";
 import { attachBoardGoals } from "./goal-fallback";
 import { scheduleGoalSync } from "./goal-sync";
 
@@ -169,7 +170,29 @@ export async function loadAutoFootballBoard(options: {
   });
   const dated = scopeFootballDateList(collapseBetsFixtures(aligned.map((match) => alignKickoffDate(match))), dateParam, today);
   const enriched = await enrichFootballStats(dated);
-  const overlaid = attachBoardGoals(enriched, enriched.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
+  const crestIndex = new Map<string, string>();
+  for (const pool of [liveScoreMatches, betsMatches, espnMatches, enriched]) {
+    for (const row of pool) {
+      for (const side of [row.home, row.away]) {
+        if (!side.logo) continue;
+        for (const nm of [side.name, side.nameZh]) {
+          const k = aliasTeamKey(nm);
+          if (k && k.length >= 2 && !crestIndex.has(k)) crestIndex.set(k, side.logo);
+        }
+      }
+    }
+  }
+  const withCrests = enriched.map((match) => {
+    const homeLogo = match.home.logo || crestIndex.get(aliasTeamKey(match.home.name)) || crestIndex.get(aliasTeamKey(match.home.nameZh)) || "";
+    const awayLogo = match.away.logo || crestIndex.get(aliasTeamKey(match.away.name)) || crestIndex.get(aliasTeamKey(match.away.nameZh)) || "";
+    if (homeLogo === match.home.logo && awayLogo === match.away.logo) return match;
+    return {
+      ...match,
+      home: { ...match.home, logo: homeLogo },
+      away: { ...match.away, logo: awayLogo },
+    };
+  });
+  const overlaid = attachBoardGoals(withCrests, withCrests.map((match) => peekMatchSnapshot(match.id) || findMatchSnapshot(match)));
   scheduleMarketBackfill(overlaid, betsToken);
   scheduleGoalSync(overlaid, betsToken);
   rememberMatchIds(overlaid);

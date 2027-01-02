@@ -86,6 +86,7 @@ function toHistory(row: Json, match: Match, perspective?: Match["home"]): Histor
   const half = halfScore(row);
   const context = historyContext(row, match);
   const item: HistoryMatch = {
+    eventId: str(row.id) || undefined,
     date: historyDate(row.time),
     competition: historyLeague(row),
     homeZh: localizeTeamName(homeName, str(home.zh_name), context),
@@ -149,7 +150,7 @@ async function fetchHistory(eventId: string, token: string, chinese: boolean): P
 export async function loadBetsHistoryResult(match: Match, token: string): Promise<BetsHistoryLoad> {
   const eventId = eventIdOf(match);
   if (!token || !/^\d{1,12}$/.test(eventId)) return { status: "empty" };
-  const cacheKey = `bets:history:v3:${eventId}`;
+  const cacheKey = `bets:history:v4:${eventId}`;
   const cached = cacheGet<BetsHistoryLoad>(cacheKey);
   if (cached) return cached;
   try {

@@ -5627,3 +5627,119 @@ html[data-theme="light"] .goal-net-mesh { stroke: rgba(51, 65, 85, 0.72); }
   font-size: 11px;
   font-weight: 800;
 }
+
+/* v2.8.30: 599-style 盘路 (handicap & O/U record) */
+.panlu-section {
+  margin-top: 12px;
+}
+.panlu-source {
+  font-size: 11px;
+  color: rgba(235, 240, 248, 0.58);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.panlu-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.panlu-team {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.panlu-team + .panlu-team {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.panlu-team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.panlu-team-head strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f4f7fb;
+}
+.panlu-rates {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: rgba(235, 240, 248, 0.72);
+}
+.panlu-rates em {
+  font-style: normal;
+}
+.panlu-rates b {
+  color: #f5b731;
+  font-weight: 700;
+}
+.panlu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panlu-label {
+  flex: 0 0 28px;
+  font-size: 11px;
+  color: rgba(235, 240, 248, 0.6);
+}
+.panlu-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.panlu-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.panlu-chip.win {
+  background: rgba(239, 68, 68, 0.22);
+  color: #ff7b7b;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+}
+.panlu-chip.loss {
+  background: rgba(16, 185, 129, 0.18);
+  color: #5eead4;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+.panlu-chip.push {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.panlu-chip.over {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.panlu-chip.under {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.panlu-tally {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: rgba(235, 240, 248, 0.58);
+  white-space: nowrap;
+}

@@ -188,6 +188,22 @@ const TEAM_ALIAS: Record<string, string> = {
   neomsc: "neomsc",
   neomsportsclub: "neomsc",
   内奥姆: "neomsc",
+  // Tanzania Premier League: Dodoma FC == Dodoma Jiji FC; Kitayosce FC == Tabora United == TRA United
+  dodoma: "dodomajiji",
+  dodomafc: "dodomajiji",
+  dodomajiji: "dodomajiji",
+  dodomajijifc: "dodomajiji",
+  多多马: "dodomajiji",
+  多多马城: "dodomajiji",
+  多多马城fc: "dodomajiji",
+  kitayosce: "traunited",
+  kitayoscefc: "traunited",
+  taboraunited: "traunited",
+  taboraunitedfc: "traunited",
+  traunited: "traunited",
+  traunitedfc: "traunited",
+  基塔约斯: "traunited",
+  塔博拉联: "traunited",
 };
 
 type AliasMeta = { key: string; women: boolean; youth: string; reserve: string };
