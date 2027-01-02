@@ -344,7 +344,7 @@ async function fetchPastEventOdds(eventId: string, token: string): Promise<PastC
 
 export async function loadMatchPanlu(match: Match, token: string): Promise<PanluPayload> {
   const empty: PanluPayload = { matchId: match.id, source: "", home: null, away: null };
-  if (match.sport !== "football" || !token) return empty;
+  if ((match.sport && match.sport !== "football") || !token) return empty;
 
   const history = await loadBetsHistoryResult(match, token);
   if (history.status !== "ok") return empty;
