@@ -68,6 +68,8 @@ const TEAM_ZH_RAW: Record<string, string> = {
   "queen’s park cc": "女王公园板球",
   "aa francana": "弗兰卡纳",
   "uniao to": "托坎廷斯联",
+  "uniao ac to": "托坎廷斯联",
+  "rodez aveyron football": "罗德兹",
   "perak fa": "霹雳",
   "aak unisel": "雪兰莪大学",
   "aak unisel fc": "雪兰莪大学",

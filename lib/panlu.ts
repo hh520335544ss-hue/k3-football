@@ -4,7 +4,6 @@ import { DatabaseSync } from "node:sqlite";
 import { betsBudgetAllows, betsCoolingDown, fetchBetsApi } from "./bets-client";
 import { loadBetsHistoryResult } from "./bets-history";
 import { sameClubIdentity } from "./history-side";
-import { bookFromSummary } from "./market";
 import type {
   HistoryMatch,
   Match,
@@ -114,6 +113,31 @@ function prettyBookSource(raw: string): string {
   return clean;
 }
 
+function parseLineNumber(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return null;
+  if (text.includes(",")) {
+    const parts = text.split(",").map((p) => Number(p.trim())).filter((n) => Number.isFinite(n));
+    if (parts.length === 2) return (parts[0] + parts[1]) / 2;
+  }
+  const num = Number(text);
+  return Number.isFinite(num) ? num : null;
+}
+
+function pickClosingLine(odds: Json, marketKey: "1_2" | "1_3"): number | null {
+  // For past events, odds.kickoff is the true pre-match closing line (odds.end is often 88' in-play).
+  for (const stage of ["kickoff", "start", "end"] as const) {
+    const bucket = odds[stage];
+    if (!bucket || typeof bucket !== "object") continue;
+    const row = (bucket as Json)[marketKey];
+    if (!row || typeof row !== "object") continue;
+    const line = parseLineNumber((row as Json).handicap);
+    if (line != null) return line;
+  }
+  return null;
+}
+
 export function parsePastSummaryOdds(payload: unknown): PastClosingOdds {
   const root = payload && typeof payload === "object" ? (payload as Json) : {};
   const results = root.results && typeof root.results === "object" ? (root.results as Json) : root;
@@ -128,10 +152,10 @@ export function parsePastSummaryOdds(payload: unknown): PastClosingOdds {
   let bestSource = "";
 
   for (const key of ordered) {
-    const book = bookFromSummary({ results: { [key]: results[key] } }, key, "football");
-    if (!book) continue;
-    const ah = book.ahLive?.line ?? book.ahOpen?.line ?? null;
-    const ou = book.ouLive?.line ?? book.ouOpen?.line ?? null;
+    const block = results[key] as Json;
+    const odds = block.odds && typeof block.odds === "object" ? (block.odds as Json) : block;
+    const ah = pickClosingLine(odds, "1_2");
+    const ou = pickClosingLine(odds, "1_3");
     if (ah == null && ou == null) continue;
     if (bestAh == null && ah != null) {
       bestAh = ah;
@@ -146,7 +170,6 @@ export function parsePastSummaryOdds(payload: unknown): PastClosingOdds {
 
   return { ahLine: bestAh, ouLine: bestOu, source: bestSource };
 }
-
 /**
  * Grade Asian handicap from a team's perspective.
  * homeAhLine follows BetsAPI / market.ts convention: handicap applied to the home team
@@ -274,7 +297,7 @@ async function fetchPastEventOdds(eventId: string, token: string): Promise<PastC
   if (existing) return existing;
 
   const promise = (async (): Promise<PastClosingOdds | null> => {
-    if (!token || betsCoolingDown() || !betsBudgetAllows("odds")) return null;
+    if (!token || betsCoolingDown() || !betsBudgetAllows("history")) return null;
     try {
       const payload = await fetchBetsApi(
         `/v2/event/odds/summary?event_id=${encodeURIComponent(eventId)}`,
@@ -325,7 +348,7 @@ export async function loadMatchPanlu(match: Match, token: string): Promise<Panlu
   const queue = [...uncachedIds];
   const worker = async () => {
     while (queue.length > 0) {
-      if (betsCoolingDown() || !betsBudgetAllows("odds")) break;
+      if (betsCoolingDown() || !betsBudgetAllows("history")) break;
       const id = queue.shift();
       if (!id) break;
       const res = await fetchPastEventOdds(id, token);

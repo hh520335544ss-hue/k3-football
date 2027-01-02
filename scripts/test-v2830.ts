@@ -128,9 +128,13 @@ const parsedOdds = parsePastSummaryOdds({
   results: {
     Bet365: {
       odds: {
-        end: {
+        kickoff: {
           "1_2": { handicap: "-0.75", home_od: "1.95", away_od: "1.90" },
           "1_3": { handicap: "2.5", over_od: "1.88", under_od: "1.98" },
+        },
+        end: {
+          "1_2": { handicap: "0", home_od: "2.15", away_od: "1.72" },
+          "1_3": { handicap: "3.5", over_od: "9.50", under_od: "1.06" },
         },
       },
     },
