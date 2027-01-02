@@ -63,9 +63,32 @@ function historyContext(row: Json, match?: Match): string {
   return `${str(league.name)} ${str(league.zh_name)} ${str(league.cc)} ${historyLeague(row)} ${match?.leagueName || ""} ${match?.leagueNameZh || ""}`;
 }
 
-function perspectiveIsHome(home: Json, away: Json, perspective: Match["home"]): boolean | null {
+function inferMajorityTeamId(rows: Json[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const hId = str(asRecord(row.home).id);
+    const aId = str(asRecord(row.away).id);
+    if (hId) counts.set(hId, (counts.get(hId) || 0) + 1);
+    if (aId && aId !== hId) counts.set(aId, (counts.get(aId) || 0) + 1);
+  }
+  let bestId = "";
+  let bestCount = 0;
+  for (const [id, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestId = id;
+      bestCount = count;
+    }
+  }
+  return bestCount >= Math.max(2, Math.ceil(rows.length * 0.5)) ? bestId : "";
+}
+
+function perspectiveIsHome(home: Json, away: Json, perspective: Match["home"], inferredId = ""): boolean | null {
   const homeId = str(home.id);
   const awayId = str(away.id);
+  if (inferredId) {
+    if (homeId === inferredId && awayId !== inferredId) return true;
+    if (awayId === inferredId && homeId !== inferredId) return false;
+  }
   if (perspective.id && homeId && homeId === perspective.id) return true;
   if (perspective.id && awayId && awayId === perspective.id) return false;
   const homeHit = sameClubIdentity({ id: homeId, name: str(home.name) }, perspective);
@@ -75,7 +98,7 @@ function perspectiveIsHome(home: Json, away: Json, perspective: Match["home"]): 
   return null;
 }
 
-function toHistory(row: Json, match: Match, perspective?: Match["home"]): HistoryMatch | null {
+function toHistory(row: Json, match: Match, perspective?: Match["home"], inferredId = ""): HistoryMatch | null {
   const home = asRecord(row.home);
   const away = asRecord(row.away);
   const scores = scorePair(str(row.ss));
@@ -101,7 +124,7 @@ function toHistory(row: Json, match: Match, perspective?: Match["home"]): Histor
     awayName,
   };
   if (!perspective) return item;
-  const isHome = perspectiveIsHome(home, away, perspective);
+  const isHome = perspectiveIsHome(home, away, perspective, inferredId);
   if (isHome == null) return item;
   const scored = isHome ? item.homeScore : item.awayScore;
   const conceded = isHome ? item.awayScore : item.homeScore;
@@ -127,12 +150,16 @@ function formFromRows(rows: HistoryMatch[], team: Match["home"]): TeamForm | nul
 export function parseBetsHistory(payload: unknown, match: Match): BetsHistoryPayload | null {
   const results = asRecord(asRecord(payload).results || payload);
   const h2h = asArray(results.h2h).map(asRecord).map((row) => toHistory(row, match)).filter((row): row is HistoryMatch => Boolean(row)).slice(0, 10);
+  const rawHomeRows = asArray(results.home).map(asRecord);
+  const rawAwayRows = asArray(results.away).map(asRecord);
+  const homeBetsId = inferMajorityTeamId(rawHomeRows);
+  const awayBetsId = inferMajorityTeamId(rawAwayRows);
   const formHome = formFromRows(
-    asArray(results.home).map(asRecord).map((row) => toHistory(row, match, match.home)).filter((row): row is HistoryMatch => Boolean(row)),
+    rawHomeRows.map((row) => toHistory(row, match, match.home, homeBetsId)).filter((row): row is HistoryMatch => Boolean(row)),
     match.home,
   );
   const formAway = formFromRows(
-    asArray(results.away).map(asRecord).map((row) => toHistory(row, match, match.away)).filter((row): row is HistoryMatch => Boolean(row)),
+    rawAwayRows.map((row) => toHistory(row, match, match.away, awayBetsId)).filter((row): row is HistoryMatch => Boolean(row)),
     match.away,
   );
   if (!h2h.length && !formHome && !formAway) return null;
@@ -150,7 +177,7 @@ async function fetchHistory(eventId: string, token: string, chinese: boolean): P
 export async function loadBetsHistoryResult(match: Match, token: string): Promise<BetsHistoryLoad> {
   const eventId = eventIdOf(match);
   if (!token || !/^\d{1,12}$/.test(eventId)) return { status: "empty" };
-  const cacheKey = `bets:history:v4:${eventId}`;
+  const cacheKey = `bets:history:v5:${eventId}`;
   const cached = cacheGet<BetsHistoryLoad>(cacheKey);
   if (cached) return cached;
   try {

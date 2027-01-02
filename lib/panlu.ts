@@ -196,7 +196,28 @@ export function gradeOverUnder(homeScore: number, awayScore: number, ouLine: num
   return "走";
 }
 
-function rowIsHome(row: HistoryMatch, team: Match["home"]): boolean | null {
+function inferHistoryTeamId(rows: HistoryMatch[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.homeId) counts.set(row.homeId, (counts.get(row.homeId) || 0) + 1);
+    if (row.awayId && row.awayId !== row.homeId) counts.set(row.awayId, (counts.get(row.awayId) || 0) + 1);
+  }
+  let bestId = "";
+  let bestCount = 0;
+  for (const [id, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestId = id;
+      bestCount = count;
+    }
+  }
+  return bestCount >= Math.max(2, Math.ceil(rows.length * 0.5)) ? bestId : "";
+}
+
+function rowIsHome(row: HistoryMatch, team: Match["home"], inferredId = ""): boolean | null {
+  if (inferredId) {
+    if (row.homeId === inferredId && row.awayId !== inferredId) return true;
+    if (row.awayId === inferredId && row.homeId !== inferredId) return false;
+  }
   if (team.id && row.homeId && row.homeId === team.id) return true;
   if (team.id && row.awayId && row.awayId === team.id) return false;
   const homeHit = sameClubIdentity({ id: row.homeId, name: row.homeName || row.homeZh }, team);
@@ -213,6 +234,7 @@ export function summarizeTeamPanlu(
 ): PanluTeamSummary | null {
   const recent = historyRows.slice(0, 10);
   if (!recent.length) return null;
+  const inferredId = inferHistoryTeamId(recent);
 
   const ahChips: PanluAhResult[] = [];
   const ouChips: PanluOuResult[] = [];
@@ -220,7 +242,7 @@ export function summarizeTeamPanlu(
   const sourceCounts = new Map<string, number>();
 
   for (const row of recent) {
-    const isHome = rowIsHome(row, team);
+    const isHome = rowIsHome(row, team, inferredId);
     if (isHome == null) continue;
     const odds = row.eventId ? oddsByEventId.get(row.eventId) : undefined;
     const ahLine = odds?.ahLine ?? null;
