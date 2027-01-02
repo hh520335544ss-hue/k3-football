@@ -1599,19 +1599,29 @@ const GENERAL_STRIP_SUFFIX = new Set([
   "town", "borough", "ath", "athletic",
 ]);
 
+const GENERAL_TOKEN_CACHE = new Map<string, string[]>();
+
 function generalMergeTokens(raw: string): string[] {
-  const cleaned = (raw || "")
+  if (!raw) return [];
+  const cached = GENERAL_TOKEN_CACHE.get(raw);
+  if (cached) return cached;
+  const cleaned = raw
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/\bnext\s+gen\b/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim();
-  if (!cleaned) return [];
+  if (!cleaned) {
+    GENERAL_TOKEN_CACHE.set(raw, []);
+    return [];
+  }
   const rawTokens = cleaned.split(/\s+/).filter(Boolean);
   const filtered = rawTokens.filter((t) => !GENERAL_STRIP_SUFFIX.has(t));
   const tokens = filtered.length ? filtered : rawTokens;
   while (tokens.length > 1 && (tokens[0] === "al" || tokens[0] === "el")) tokens.shift();
+  if (GENERAL_TOKEN_CACHE.size > 20_000) GENERAL_TOKEN_CACHE.clear();
+  GENERAL_TOKEN_CACHE.set(raw, tokens);
   return tokens;
 }
 
@@ -1647,7 +1657,8 @@ function generalSideLoose(a: Match["home"], b: Match["home"]): boolean {
 }
 
 function sameKickoffGeneralMerge(base: Match, bets: Match): boolean {
-  if (!kickoffWithinMinutes(base.kickoff, bets.kickoff, 5)) return false;
+  if (base.id.slice(0, 3) === bets.id.slice(0, 3)) return false;
+  if (base.kickoff !== bets.kickoff && !kickoffWithinMinutes(base.kickoff, bets.kickoff, 5)) return false;
   if (!genderCompatible(base, bets)) return false;
   if (virtualSide(base.home.name) !== virtualSide(bets.home.name) || virtualSide(base.away.name) !== virtualSide(bets.away.name)) return false;
   // Same kickoff + one team matches strictly + other team is prefix/containment/alias (ignoring FC, U20/U23, B, II, Castilla, Next Gen, Town, Borough, Ath, Athletic)
