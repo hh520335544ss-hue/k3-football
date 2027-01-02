@@ -1756,10 +1756,11 @@ function PanluTeamRow({ team }: { team: PanluTeamSummary }) {
 
 function PanluSection({ match }: { match: Match }) {
   const [data, setData] = useState<PanluPayload | null>(null);
-  const [loading, setLoading] = useState(match.sport === "football");
+  const isFootball = !match.sport || match.sport === "football";
+  const [loading, setLoading] = useState(isFootball);
 
   useEffect(() => {
-    if (match.sport !== "football") {
+    if (!isFootball) {
       setLoading(false);
       return;
     }
@@ -1793,7 +1794,7 @@ function PanluSection({ match }: { match: Match }) {
     };
   }, [match.id, match.sport, match.betsEventId, match.home.id, match.home.name, match.home.nameZh, match.away.id, match.away.name, match.away.nameZh]);
 
-  if (match.sport !== "football") return null;
+  if (!isFootball) return null;
   const hasAny = Boolean(data?.home || data?.away);
 
   return (
