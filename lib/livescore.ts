@@ -1203,12 +1203,45 @@ function preferLiveScore(live: Match, espn: Match): Match {
 }
 
 export async function mergeBoards(primary: Match[], secondary: Match[]): Promise<Match[]> {
+  const BUCKET_MS = 30 * 60_000;
+  const byBucket = new Map<number, Match[]>();
+  const byDateUndated = new Map<string, Match[]>();
+  const kickBucket = (match: Match): number | null => {
+    const ms = Date.parse(match.kickoff || "");
+    return Number.isFinite(ms) ? Math.floor(ms / BUCKET_MS) : null;
+  };
+  for (const item of secondary) {
+    const b = kickBucket(item);
+    if (b !== null) {
+      const list = byBucket.get(b);
+      if (list) list.push(item);
+      else byBucket.set(b, [item]);
+    } else if (item.singaporeDate) {
+      const list = byDateUndated.get(item.singaporeDate);
+      if (list) list.push(item);
+      else byDateUndated.set(item.singaporeDate, [item]);
+    }
+  }
   const used = new Set<string>();
   const merged: Match[] = [];
   for (let index = 0; index < primary.length; index += 1) {
     const live = primary[index];
     if (index > 0 && index % 2 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
-    const espn = secondary.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
+    const b = kickBucket(live);
+    let espn: Match | undefined;
+    if (b !== null) {
+      for (let off = -1; off <= 1 && !espn; off += 1) {
+        const bucket = byBucket.get(b + off);
+        if (!bucket) continue;
+        espn = bucket.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
+      }
+      if (!espn && live.singaporeDate) {
+        const undated = byDateUndated.get(live.singaporeDate);
+        if (undated) espn = undated.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
+      }
+    } else {
+      espn = secondary.find((item) => !used.has(item.id) && kickoffClose(live, item) && sameFixture(live, item));
+    }
     if (espn) {
       used.add(espn.id);
       merged.push(unifyMergedFixture(preferLiveScore(live, espn), live, espn));

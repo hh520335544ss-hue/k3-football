@@ -203,12 +203,22 @@ export function stripGenderMarks(value: string): string {
     .trim();
 }
 
+const RESERVE_CACHE = new Map<string, string>();
+const RAW_NAME_CACHE = new Map<string, string>();
+const CORE_TOKENS_CACHE = new Map<string, string[]>();
+
 export function reserveSquadMark(value: string): string {
+  const cached = RESERVE_CACHE.get(value);
+  if (cached !== undefined) return cached;
   const text = (value || "").trim();
-  if (!text) return "";
-  if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(text) || /(?:II|二)队$/i.test(text)) return "ii";
-  if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(text) || /B队$/i.test(text) || /布队$/.test(text)) return "b";
-  return "";
+  let mark = "";
+  if (text) {
+    if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(text) || /(?:II|二)队$/i.test(text)) mark = "ii";
+    else if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(text) || /B队$/i.test(text) || /布队$/.test(text)) mark = "b";
+  }
+  if (RESERVE_CACHE.size > 16_000) RESERVE_CACHE.clear();
+  RESERVE_CACHE.set(value, mark);
+  return mark;
 }
 
 export function reserveMarksAgree(left: string, right: string): boolean {
@@ -239,13 +249,18 @@ function collapseInitials(value: string): string {
 }
 
 function rawTeamName(value: string): string {
-  return collapseInitials(stripGenderMarks(value)
+  const cached = RAW_NAME_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  const out = collapseInitials(stripGenderMarks(value)
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/&/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim());
+  if (RAW_NAME_CACHE.size > 16_000) RAW_NAME_CACHE.clear();
+  RAW_NAME_CACHE.set(value, out);
+  return out;
 }
 
 function stripClubSuffixes(value: string): string {
@@ -261,7 +276,7 @@ const MATCH_CACHE = new Map<string, boolean>();
 const SUFFIX_CACHE = new Map<string, boolean>();
 
 function rememberCache<T>(cache: Map<string, T>, key: string, value: T): T {
-  if (cache.size > 200_000) cache.clear();
+  if (cache.size > 40_000) cache.clear();
   cache.set(key, value);
   return value;
 }
@@ -336,10 +351,14 @@ function tokensMatch(left: string[], right: string[]): boolean {
 }
 
 function clubCoreTokens(value: string): string[] {
+  const cached = CORE_TOKENS_CACHE.get(value);
+  if (cached) return cached;
   const tokens = rawTeamName(value).split(/\s+/).filter((token) => token && token !== "w");
   while (tokens.length > 1 && (CLUB_TAIL.has(tokens[tokens.length - 1]) || SUFFIX_ONLY.has(tokens[tokens.length - 1]) || DROP.has(tokens[tokens.length - 1]))) {
     tokens.pop();
   }
+  if (CORE_TOKENS_CACHE.size > 16_000) CORE_TOKENS_CACHE.clear();
+  CORE_TOKENS_CACHE.set(value, tokens);
   return tokens;
 }
 

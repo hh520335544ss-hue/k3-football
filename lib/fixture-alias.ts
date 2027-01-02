@@ -190,39 +190,45 @@ const TEAM_ALIAS: Record<string, string> = {
   内奥姆: "neomsc",
 };
 
-export function aliasTeamKey(name: string): string {
-  const raw = (name || "")
+type AliasMeta = { key: string; women: boolean; youth: string; reserve: string };
+const ALIAS_META_CACHE = new Map<string, AliasMeta>();
+
+function aliasMeta(name: string): AliasMeta {
+  const cached = ALIAS_META_CACHE.get(name);
+  if (cached) return cached;
+  const text = name || "";
+  const raw = text
     .toLowerCase()
     .replace(/\(w\)|\bwomen\b|\bwoman\b|\bladies\b|\bw\b|女足|女子/gi, " ")
     .replace(/足球俱乐部/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
-  return TEAM_ALIAS[raw] || raw;
+  const trimmed = text.trim();
+  let reserve = "";
+  if (trimmed) {
+    if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(trimmed) || /(?:II|二)队$/i.test(trimmed)) reserve = "ii";
+    else if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(trimmed) || /B队$/i.test(trimmed) || /布队$/.test(trimmed)) reserve = "b";
+  }
+  const meta: AliasMeta = {
+    key: TEAM_ALIAS[raw] || raw,
+    women: /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(text),
+    youth: (text.match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "",
+    reserve,
+  };
+  if (ALIAS_META_CACHE.size > 16_000) ALIAS_META_CACHE.clear();
+  ALIAS_META_CACHE.set(name, meta);
+  return meta;
 }
 
-function aliasWomen(value: string): boolean {
-  return /\b(women|ladies|wfc|fem|feminino|femenino)\b|\(\s*w\s*\)|\sW$|女足|女子/i.test(value || "");
-}
-
-function aliasYouth(value: string): string {
-  return ((value || "").match(/\bU-?(1[5-9]|2[0-3])\b/i) || [])[1] || "";
-}
-
-function aliasReserve(value: string): string {
-  const text = (value || "").trim();
-  if (!text) return "";
-  if (/(?:^|[\s·.\-])(?:II|2)(?:\s*队)?$/i.test(text) || /(?:II|二)队$/i.test(text)) return "ii";
-  if (/(?:^|[\s·.\-])B(?:\s*队)?$/i.test(text) || /B队$/i.test(text) || /布队$/.test(text)) return "b";
-  return "";
+export function aliasTeamKey(name: string): string {
+  return aliasMeta(name).key;
 }
 
 export function aliasTeamsMatch(left: string, right: string): boolean {
-  if (aliasWomen(left) !== aliasWomen(right)) return false;
-  if (aliasYouth(left) !== aliasYouth(right)) return false;
-  if (aliasReserve(left) !== aliasReserve(right)) return false;
-  const a = aliasTeamKey(left);
-  const b = aliasTeamKey(right);
-  if (!a || !b || a.length < 2 || b.length < 2) return false;
-  return a === b;
+  const a = aliasMeta(left);
+  const b = aliasMeta(right);
+  if (a.women !== b.women || a.youth !== b.youth || a.reserve !== b.reserve) return false;
+  if (!a.key || !b.key || a.key.length < 2 || b.key.length < 2) return false;
+  return a.key === b.key;
 }
 
 export function mappedAliasKey(name: string): string {

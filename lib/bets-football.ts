@@ -801,9 +801,12 @@ function bothTeamNamesMatch(left: Match, right: Match): boolean {
 }
 
 const SIDE_TOKEN_DROP = new Set(["al", "el", "fc", "sc", "cf", "club", "the", "riyadh"]);
+const SIDE_TOKENS_CACHE = new Map<string, string[]>();
 
 function sideTokens(value: string): string[] {
-  return value
+  const cached = SIDE_TOKENS_CACHE.get(value);
+  if (cached) return cached;
+  const out = value
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -811,6 +814,9 @@ function sideTokens(value: string): string[] {
     .trim()
     .split(/\s+/)
     .filter((token) => token.length >= 4 && !SIDE_TOKEN_DROP.has(token));
+  if (SIDE_TOKENS_CACHE.size > 16_000) SIDE_TOKENS_CACHE.clear();
+  SIDE_TOKENS_CACHE.set(value, out);
+  return out;
 }
 
 function tokenOverlap(left: string, right: string): boolean {
